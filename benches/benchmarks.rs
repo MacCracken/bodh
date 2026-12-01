@@ -332,6 +332,111 @@ fn bench_profile_distance(c: &mut Criterion) {
     });
 }
 
+// ── Coverage added in 1.1.0: transcendental paths (std vs libm) and slices ──
+
+fn bench_t_to_d_prime(c: &mut Criterion) {
+    c.bench_function("bridge/t_statistic_to_d_prime", |b| {
+        b.iter(|| bodh::bridge::t_statistic_to_d_prime(black_box(3.2), black_box(40)))
+    });
+}
+
+fn bench_z_to_valence(c: &mut Criterion) {
+    c.bench_function("bridge/z_score_to_valence", |b| {
+        b.iter(|| bodh::bridge::z_score_to_valence(black_box(1.3)))
+    });
+}
+
+fn bench_classify_emotion(c: &mut Criterion) {
+    let affect = bodh::emotion::Affect::new(-0.6, 0.7).unwrap();
+    c.bench_function("emotion/classify_emotion", |b| {
+        b.iter(|| bodh::emotion::classify_emotion(black_box(affect)))
+    });
+}
+
+fn bench_spreading_activation(c: &mut Criterion) {
+    let associations = [(0.5, 1.2), (0.3, 0.8), (0.2, 1.5)];
+    c.bench_function("memory/spreading_activation", |b| {
+        b.iter(|| bodh::memory::spreading_activation(black_box(0.4), black_box(&associations)))
+    });
+}
+
+fn bench_retrieval_latency(c: &mut Criterion) {
+    c.bench_function("memory/retrieval_latency", |b| {
+        b.iter(|| bodh::memory::retrieval_latency(black_box(0.5), black_box(1.0), black_box(1.0)))
+    });
+}
+
+fn bench_split_half(c: &mut Criterion) {
+    let items: Vec<Vec<f32>> = (0..10)
+        .map(|i| (0..50).map(|j| ((i * 7 + j * 3) % 5 + 1) as f32).collect())
+        .collect();
+    c.bench_function("psychometrics/split_half_reliability_10x50", |b| {
+        b.iter(|| bodh::psychometrics::split_half_reliability(black_box(&items)))
+    });
+}
+
+fn bench_expected_utility(c: &mut Criterion) {
+    let outcomes = [(0.2, 100.0), (0.5, 20.0), (0.3, -40.0)];
+    c.bench_function("decision/expected_utility", |b| {
+        b.iter(|| bodh::decision::expected_utility(black_box(&outcomes)))
+    });
+}
+
+fn bench_social_impact_diffusion(c: &mut Criterion) {
+    c.bench_function("social/social_impact_diffusion", |b| {
+        b.iter(|| {
+            bodh::social::social_impact_diffusion(black_box(10.0), black_box(8), black_box(0.5))
+        })
+    });
+}
+
+fn bench_resource_depletion(c: &mut Criterion) {
+    c.bench_function("stress/resource_depletion", |b| {
+        b.iter(|| {
+            bodh::stress::resource_depletion(
+                black_box(1.0),
+                black_box(0.6),
+                black_box(4.0),
+                black_box(0.1),
+            )
+        })
+    });
+}
+
+fn bench_power_law_of_practice(c: &mut Criterion) {
+    c.bench_function("learning/power_law_of_practice", |b| {
+        b.iter(|| {
+            bodh::learning::power_law_of_practice(black_box(25), black_box(10.0), black_box(0.4))
+        })
+    });
+}
+
+fn bench_conservative_updating(c: &mut Criterion) {
+    c.bench_function("bayesian/conservative_updating", |b| {
+        b.iter(|| {
+            bodh::bayesian::conservative_updating(
+                black_box(0.3),
+                black_box(0.8),
+                black_box(0.2),
+                black_box(0.5),
+            )
+        })
+    });
+}
+
+fn bench_item_info_3pl(c: &mut Criterion) {
+    c.bench_function("irt/item_information_3pl", |b| {
+        b.iter(|| {
+            bodh::irt::item_information_3pl(
+                black_box(0.5),
+                black_box(0.0),
+                black_box(1.2),
+                black_box(0.2),
+            )
+        })
+    });
+}
+
 criterion_group!(
     benches,
     bench_weber_fechner,
@@ -371,4 +476,19 @@ criterion_group!(
     bench_burnout_risk,
     bench_profile_distance,
 );
-criterion_main!(benches);
+criterion_group!(
+    coverage_benches,
+    bench_t_to_d_prime,
+    bench_z_to_valence,
+    bench_classify_emotion,
+    bench_spreading_activation,
+    bench_retrieval_latency,
+    bench_split_half,
+    bench_expected_utility,
+    bench_social_impact_diffusion,
+    bench_resource_depletion,
+    bench_power_law_of_practice,
+    bench_conservative_updating,
+    bench_item_info_3pl,
+);
+criterion_main!(benches, coverage_benches);

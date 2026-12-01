@@ -13,6 +13,14 @@ Part of the [AGNOS](https://github.com/MacCracken/agnosticos) science crate ecos
 - **Perception**: Signal detection theory (d-prime), Gestalt principles
 - **Psychometrics**: Cronbach's alpha, split-half reliability, Big Five measurement
 - **Development**: Piaget stages, Erikson psychosocial stages
+- **Emotion**: Russell circumplex, Ekman basic emotions, Scherer appraisal, Gross regulation, Yerkes-Dodson
+- **Memory**: ACT-R base-level and spreading activation, retrieval probability/latency, levels of processing
+- **Bayesian cognition**: Bayes' theorem, sequential updating, base-rate neglect, conservatism
+- **Social**: Asch conformity, Latané social impact, Kelley attribution, social comparison
+- **Motivation**: Self-determination theory, expectancy-value, flow, goal gradient
+- **Attention**: Posner cueing, inhibition of return, visual search, attentional blink
+- **Item Response Theory**: 1PL/2PL/3PL, item and test information
+- **Stress**: Lazarus transactional model, coping fit, resource depletion, burnout risk
 
 ## Quick Start
 
@@ -37,11 +45,17 @@ assert!(loss.abs() > gain.abs()); // loss aversion
 
 | Feature | Default | Description |
 |---------|---------|-------------|
-| `std` | Yes | Standard library support |
-| `hisab` | No | Advanced math via hisab |
-| `pramana` | No | Statistics via pramana |
-| `logging` | No | Tracing subscriber |
-| `full` | No | All features |
+| `std` | Yes | Standard library; platform float intrinsics (fastest) |
+| *(none)* | — | `no_std + alloc` for embedded and WASM; float math via `libm` |
+| `full` | No | All features (currently just `std`) |
+| `logging`, `hisab`, `pramana` | No | Deprecated no-ops, kept so existing builds compile |
+
+```toml
+# no_std + alloc
+bodh = { version = "1.1", default-features = false }
+```
+
+Minimum supported Rust version: **1.100**.
 
 ## Consumers
 

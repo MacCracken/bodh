@@ -5,6 +5,147 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [1.1.0] - 2026-12-01
+
+P(-1) audit release: toolchain and dependency refresh, genuine `no_std`
+support, and correctness repairs from a formula-by-formula review against the
+cited literature. No public items were removed or changed signature.
+
+### Behaviour changes (outputs differ for valid inputs)
+
+- `bayesian::conservative_updating` now implements the Edwards (1968) /
+  Phillips & Edwards (1966) model it cites: conservatism scales the update in
+  log-odds (`ln O_post = ln O_prior + c·ln LR`) instead of interpolating
+  linearly in probability (prior 0.5, LR 9, c = 0.5: 0.75, was 0.70). Doc
+  range for `c` corrected to Edwards' 0.2–0.5.
+- `bridge::t_statistic_to_cohens_d` uses the exact independent-groups
+  conversion `d = t·√(1/n1 + 1/n2)`; the `2t/√df` shortcut was only valid
+  for equal groups (t = 3, n = 10 vs 90: 1.000, was 0.606).
+- `bridge::smoothing_alpha_to_stability` returns the exact EWMA time constant
+  `−1/ln(1 − α)` instead of `1/α` (α = 0.9: 0.434, was 1.11); α ≥ 1 gives
+  0.0 and NaN gives NaN.
+- `emotion::appraise` arousal is `0.6·novelty − 0.4·coping_potential`. Coping
+  was inverted as if it were on a [0, 1] scale, so a neutral appraisal gave
+  arousal 0.4 (classified as Surprise).
+- `stress::coping_effectiveness`: problem- and emotion-focused coping now
+  mirror each other and cross at controllability 0.5, as the goodness-of-fit
+  hypothesis requires (they crossed at ≈ 0.29).
+- `perception::d_prime` / `criterion_c` use Wichura's AS241 probit (~1e-16
+  relative error) instead of Abramowitz & Stegun 26.2.23 (4.5e-4), and no
+  longer clamp rates to [1e-10, 1 − 1e-10].
+- `stress::stress_intensity` clamps each secondary-appraisal component before
+  averaging, so one out-of-range value cannot cancel the others.
+
+### Fixed
+
+- `bayesian::sequential_update` multiplies odds by likelihood ratios (falling
+  back to log-odds outside the normal `f64` range). Chaining probabilities
+  saturated at exactly 1.0 once the odds passed ~2^53, after which
+  disconfirming evidence could not move the belief (e.g. 17 × LR 9 then
+  17 × LR 1/9 returned 1.0 instead of 0.5). It now also validates the prior
+  with empty evidence, and keeps `InvalidParameter` for invalid likelihoods.
+- `bayesian::bayes_posterior` no longer rejects valid rare evidence:
+  P(E) is checked against zero instead of `f64::EPSILON`.
+- `learning::spaced_repetition_interval`: `repetition as i32 - 1` panicked in
+  debug builds at 2^31 and wrapped negative above it; the exponent now
+  saturates and overflow returns `ComputationError`.
+- `bridge::t_statistic_to_cohens_d`: `n1 + n2` overflow (debug panic) for
+  huge sample sizes.
+- `cognition::WorkingMemory::total_capacity` saturates instead of
+  overflowing; `available_capacity` clamps the executive load to [0, 1]
+  (NaN → idle).
+- `memory::base_level_activation` falls back to log-sum-exp when the direct
+  sum over- or underflows (large decay with extreme ages).
+- `psychometrics::cronbachs_alpha`, `split_half_reliability`,
+  `score_dimension` reject non-finite scores (they returned `Ok(NaN)`);
+  `split_half_reliability` requires ≥ 2 respondents and errors on a
+  zero-variance half (it returned `Ok(0.0)`); zero-variance checks are
+  scale-aware, so data in small units is no longer rejected;
+  `score_dimension` rejects out-of-range reverse-key indices.
+- `psychophysics::weber_fechner` handles ratios that overflow (`1e300 /
+  1e-300`) by differencing logs.
+- `bayesian::odds_to_probability` returns NaN for negative or NaN odds.
+- `emotion::mood_congruent_bias` rejects NaN affect states.
+- `bridge::f_statistic_to_eta_squared` returns 1.0 for F = +∞ and 0.0 for
+  NaN; `bridge::variance_to_arousal` maps NaN to 0.0.
+- Input validation now matches the documentation: `decision::expected_utility`
+  (probabilities in [0, 1], summing to ≤ 1), `decision::probability_weighting`
+  (γ ≥ 0.28, below which w(p) is non-monotone), `learning::rescorla_wagner`
+  (α, β in [0, 1]), `memory::partial_matching` (penalty ≥ 0),
+  `attention::posner_cueing_rt` (non-negative effects, positive RT),
+  `attention::visual_search_rt` (non-negative base and slope),
+  `attention::attentional_blink` (baseline in [0, 1]; depth 0 allowed as a
+  control), `cognition::nback_accuracy` (decay ≥ 0),
+  `cognition::updating_cost` (non-negative costs),
+  `psychophysics::stevens_power_law` (exponent > 0),
+  `psychophysics::weber_fraction` (Δ ≥ 0), `social::social_impact` and
+  `social_impact_diffusion` (0 < t ≤ 1, non-negative strength),
+  `social::social_comparison_shift` (direction consistent with abilities),
+  `motivation::expectancy_value` (expectancy in [0, 1]),
+  `motivation::goal_gradient` (non-negative base and gradient).
+- Overflow is reported as `ComputationError` instead of `Ok(±inf)` across
+  `decision`, `cognition`, `memory`, `attention`, `irt`, `psychophysics`,
+  `social`, `stress` and `bayesian::posterior_odds`.
+- Documentation corrected where it contradicted the code or the literature:
+  `attention::orienting_effect` (cost *plus* benefit), attentional-blink lag
+  convention, `cognition::WorkingMemory::total_capacity` (not Miller's 7 ± 2),
+  `bridge::variance_explained_to_reliability` (not a lower bound),
+  `psychometrics::profile_similarity` (elevation-sensitive cosine),
+  `emotion::RegulationStrategy::effectiveness` (Webb et al. 2012 effect
+  sizes), `motivation::MotivationType` ordering, `irt` (logistic metric,
+  D = 1), Asch `k` guidance, Hick's `log2(n + 1)` original, and others.
+
+### Added
+
+- `no_std` support: without the default `std` feature the crate is
+  `#![no_std]` + `alloc`, with float math through `libm`. CI builds for
+  `thumbv7em-none-eabihf` and `wasm32-unknown-unknown` and tests the `libm`
+  path.
+- `bridge::correlation_effect_size` and `bridge::EffectSize` (Cohen's
+  categories), which `correlation_to_determination` documented but never
+  returned.
+- `decision::TK92_ALPHA`, `TK92_LAMBDA`, `TK92_GAMMA_GAINS`,
+  `TK92_GAMMA_LOSSES`, `PROBABILITY_WEIGHTING_MIN_GAMMA`.
+- `PartialEq` on `WorkingMemory`, `DualProcess`, `ChunkHistory`,
+  `SignalDetection`, `ItemResponse`, `BigFiveProfile`, `ItemParameters`,
+  `Affect`, `AppraisalDimensions`, `CovariationInfo`, `SecondaryAppraisal`,
+  `BasicNeeds`, `TaskValue`.
+- Reference-value tests from published sources (TK92 weighting table, Lord
+  1980 3PL information maximum, Stevens 1975 exponent table, exact Cronbach's
+  alpha and split-half values, AS241 probit cross-checked bit-for-bit against
+  CPython's `NormalDist.inv_cdf`, Rescorla-Wagner closed form and blocking,
+  ACT-R base-level and retrieval values); serde round-trips now compare whole
+  values and cover every enum variant.
+- 12 benchmarks covering transcendental paths and slice inputs.
+
+### Changed
+
+- MSRV raised to 1.100; dependency floors raised to the latest releases
+  (`serde` 1.0.229, `thiserror` 2.0.21, `criterion` 0.8.2, `serde_json`
+  1.0.154); `libm` 0.2.16 added.
+- CI: current action versions, MSRV job pinned with `cargo +1.100`,
+  `--no-default-features` clippy and tests, `no_std`/WASM job; release
+  checks that VERSION, Cargo.toml and the tag agree.
+- `deny.toml` allow-list pruned to the licenses actually in the graph.
+- `scripts/bench-history.sh` labels runs on an uncommitted tree as
+  `<sha>-dirty`.
+- Performance (criterion, vs the 1.0.0 baseline in `bench-history.csv`):
+  29 of 36 existing benchmarks are more than 5% faster despite the added
+  validation. `#[inline]` on hot paths, cold out-of-line error construction,
+  and the AS241 probit give e.g. `d_prime` −68%, `criterion_c` −58%,
+  `stress_intensity` −75%, `flow_state` −77%, `visual_search_rt` −65%;
+  `sequential_update` is ~8% faster while no longer saturating. No measured
+  regression beyond run-to-run noise.
+
+### Deprecated
+
+- `bridge::correlation_to_determination` (returned r² twice); use
+  `bridge::correlation_effect_size`.
+- Features `logging`, `hisab`, `pramana` are now no-ops kept for
+  compatibility. bodh never used these crates (`bridge` takes primitives
+  only and bodh emits no tracing events), so `tracing`,
+  `tracing-subscriber`, `hisab` and `pramana` are no longer dependencies.
+
 ## [1.0.0] - 2026-03-30
 
 ### Added

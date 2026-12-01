@@ -14,7 +14,10 @@ use crate::error::{BodhError, Result, validate_finite};
 /// Basic psychological needs from Self-Determination Theory.
 ///
 /// Each need is rated on a \[0, 1\] scale where 1 = fully satisfied.
-#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+/// Fields are public and not validated; NaN or out-of-range values give
+/// unspecified results from [`BasicNeeds::most_deprived`] and
+/// [`predict_motivation`].
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct BasicNeeds {
     /// Sense of volition and choice (0 = controlled, 1 = autonomous).
     pub autonomy: f64,
@@ -32,7 +35,9 @@ impl BasicNeeds {
         (self.autonomy + self.competence + self.relatedness) / 3.0
     }
 
-    /// The most deprived need (lowest value).
+    /// The most deprived need (lowest value; ties go to autonomy, then
+    /// competence).
+    #[inline]
     #[must_use]
     pub fn most_deprived(&self) -> NeedType {
         if self.autonomy <= self.competence && self.autonomy <= self.relatedness {
@@ -59,7 +64,8 @@ pub enum NeedType {
 
 /// Motivation type along the SDT continuum.
 ///
-/// Ordered from most autonomous to most controlled.
+/// The derived ordering (`Ord`) runs from least to most self-determined:
+/// `Amotivation < ExternalRegulation < … < IntrinsicMotivation`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[non_exhaustive]
 pub enum MotivationType {
@@ -79,8 +85,11 @@ pub enum MotivationType {
 
 /// Predict motivation type from need satisfaction.
 ///
-/// Higher need satisfaction → more autonomous motivation.
-/// Thresholds based on SDT empirical findings.
+/// Higher need satisfaction → more autonomous motivation, as SDT predicts.
+/// The cut-offs (0.15, 0.30, 0.45, 0.60, 0.80 on mean satisfaction) are a
+/// heuristic banding of that monotone relation; SDT publishes no such
+/// thresholds. Each band's lower bound belongs to the band.
+#[inline]
 #[must_use]
 pub fn predict_motivation(needs: &BasicNeeds) -> MotivationType {
     let sat = needs.satisfaction();
@@ -135,21 +144,24 @@ pub fn relative_autonomy_index(
 /// `motivation = expectancy × value`
 ///
 /// where `expectancy` is the belief about future success (0–1) and
-/// `value` is the subjective importance of the task.
+/// `value` is the subjective importance of the task. `value` may be negative
+/// (e.g. a [`TaskValue::net_value`] where cost outweighs benefit), giving
+/// avoidance motivation.
 ///
 /// # Errors
 ///
-/// Returns [`BodhError::InvalidParameter`] if inputs are non-finite.
+/// Returns [`BodhError::InvalidParameter`] if expectancy is outside `[0, 1]`
+/// or either input is non-finite.
 #[inline]
 #[must_use = "returns the motivation strength without side effects"]
 pub fn expectancy_value(expectancy: f64, value: f64) -> Result<f64> {
-    validate_finite(expectancy, "expectancy")?;
+    crate::error::validate_unit(expectancy, "expectancy")?;
     validate_finite(value, "value")?;
     Ok(expectancy * value)
 }
 
 /// Task value components from Eccles' expectancy-value theory.
-#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct TaskValue {
     /// How interesting/enjoyable (intrinsic value), 0–1.
     pub intrinsic_value: f64,
@@ -191,6 +203,7 @@ impl TaskValue {
 ///
 /// Returns [`BodhError::InvalidParameter`] if challenge or skill is
 /// outside \[0, 1\] or non-finite.
+#[inline]
 #[must_use = "returns the flow intensity without side effects"]
 pub fn flow_state(challenge: f64, skill: f64) -> Result<f64> {
     validate_finite(challenge, "challenge")?;
@@ -223,13 +236,17 @@ pub enum FlowChannel {
     Boredom,
     /// High challenge, low skill → anxiety.
     Anxiety,
-    /// Matched challenge and skill → flow.
+    /// High challenge, high skill → flow (quadrant model: (0.5, 1.0) is Flow
+    /// here even though [`flow_state`] rates that mismatch only 0.375).
     Flow,
 }
 
 /// Classify the psychological state from challenge and skill levels.
 ///
-/// Uses a midpoint threshold of 0.5 for high/low classification.
+/// Uses a midpoint threshold of 0.5 for high/low classification (the
+/// four-channel model; values exactly at 0.5 count as high). NaN inputs
+/// compare false and count as low.
+#[inline]
 #[must_use]
 pub fn classify_flow_channel(challenge: f64, skill: f64) -> FlowChannel {
     let high_challenge = challenge >= 0.5;
@@ -252,17 +269,20 @@ pub fn classify_flow_channel(challenge: f64, skill: f64) -> FlowChannel {
 ///
 /// where `progress` is in \[0, 1) and `gradient` controls the
 /// acceleration (typically 0.5–2.0). As progress → 1, motivation
-/// accelerates sharply (the "last mile" effect).
+/// accelerates sharply (the "last mile" effect). The hyperbola diverges at
+/// the goal; `ε = 1e-6` caps the boost at about `gradient × 10⁶`, so clamp
+/// the result if a bounded motivation scale is needed.
 ///
 /// # Errors
 ///
-/// Returns [`BodhError::InvalidParameter`] if inputs are invalid.
+/// Returns [`BodhError::InvalidParameter`] if progress is outside `[0, 1)`,
+/// `base_motivation` or `gradient` is negative, or any input is non-finite.
 #[inline]
 #[must_use = "returns the motivation level without side effects"]
 pub fn goal_gradient(progress: f64, base_motivation: f64, gradient: f64) -> Result<f64> {
     validate_finite(progress, "progress")?;
-    validate_finite(base_motivation, "base_motivation")?;
-    validate_finite(gradient, "gradient")?;
+    crate::error::validate_non_negative(base_motivation, "base_motivation")?;
+    crate::error::validate_non_negative(gradient, "gradient")?;
     if !(0.0..1.0).contains(&progress) {
         return Err(BodhError::InvalidParameter(
             "progress must be in [0, 1)".into(),
@@ -468,23 +488,36 @@ mod tests {
         };
         let json = serde_json::to_string(&needs).unwrap();
         let back: BasicNeeds = serde_json::from_str(&json).unwrap();
-        assert!((needs.autonomy - back.autonomy).abs() < 1e-10);
+        assert_eq!(needs, back);
     }
 
     #[test]
     fn test_need_type_serde_roundtrip() {
-        let n = NeedType::Competence;
-        let json = serde_json::to_string(&n).unwrap();
-        let back: NeedType = serde_json::from_str(&json).unwrap();
-        assert_eq!(n, back);
+        for n in [
+            NeedType::Autonomy,
+            NeedType::Competence,
+            NeedType::Relatedness,
+        ] {
+            let json = serde_json::to_string(&n).unwrap();
+            let back: NeedType = serde_json::from_str(&json).unwrap();
+            assert_eq!(n, back);
+        }
     }
 
     #[test]
     fn test_motivation_type_serde_roundtrip() {
-        let m = MotivationType::IdentifiedRegulation;
-        let json = serde_json::to_string(&m).unwrap();
-        let back: MotivationType = serde_json::from_str(&json).unwrap();
-        assert_eq!(m, back);
+        for m in [
+            MotivationType::Amotivation,
+            MotivationType::ExternalRegulation,
+            MotivationType::IntrojectedRegulation,
+            MotivationType::IdentifiedRegulation,
+            MotivationType::IntegratedRegulation,
+            MotivationType::IntrinsicMotivation,
+        ] {
+            let json = serde_json::to_string(&m).unwrap();
+            let back: MotivationType = serde_json::from_str(&json).unwrap();
+            assert_eq!(m, back);
+        }
     }
 
     #[test]
@@ -497,14 +530,51 @@ mod tests {
         };
         let json = serde_json::to_string(&tv).unwrap();
         let back: TaskValue = serde_json::from_str(&json).unwrap();
-        assert!((tv.cost - back.cost).abs() < 1e-10);
+        assert_eq!(tv, back);
+    }
+
+    #[test]
+    fn test_predict_motivation_band_boundaries() {
+        let at = |sat: f64| {
+            predict_motivation(&BasicNeeds {
+                autonomy: sat,
+                competence: sat,
+                relatedness: sat,
+            })
+        };
+        assert_eq!(at(0.14), MotivationType::Amotivation);
+        assert_eq!(at(0.15), MotivationType::ExternalRegulation);
+        assert_eq!(at(0.30), MotivationType::IntrojectedRegulation);
+        assert_eq!(at(0.45), MotivationType::IdentifiedRegulation);
+        assert_eq!(at(0.60), MotivationType::IntegratedRegulation);
+        assert_eq!(at(0.80), MotivationType::IntrinsicMotivation);
+        // Ord runs from least to most self-determined.
+        assert!(MotivationType::Amotivation < MotivationType::IntrinsicMotivation);
+    }
+
+    #[test]
+    fn test_expectancy_value_and_goal_gradient_validation() {
+        // Regression: (-0.5, -2) returned +1.0.
+        assert!(expectancy_value(-0.5, -2.0).is_err());
+        assert!((expectancy_value(0.5, -2.0).unwrap() + 1.0).abs() < 1e-12);
+        assert!(goal_gradient(0.9, 1.0, -1.0).is_err());
+        assert!(goal_gradient(0.5, -1.0, 1.0).is_err());
+        // 1 + 0.5 / (0.5 + 1e-6).
+        let g = goal_gradient(0.5, 1.0, 1.0).unwrap();
+        assert!((g - (1.0 + 0.5 / (0.5 + 1e-6))).abs() < 1e-12);
     }
 
     #[test]
     fn test_flow_channel_serde_roundtrip() {
-        let f = FlowChannel::Anxiety;
-        let json = serde_json::to_string(&f).unwrap();
-        let back: FlowChannel = serde_json::from_str(&json).unwrap();
-        assert_eq!(f, back);
+        for f in [
+            FlowChannel::Apathy,
+            FlowChannel::Boredom,
+            FlowChannel::Anxiety,
+            FlowChannel::Flow,
+        ] {
+            let json = serde_json::to_string(&f).unwrap();
+            let back: FlowChannel = serde_json::from_str(&json).unwrap();
+            assert_eq!(f, back);
+        }
     }
 }

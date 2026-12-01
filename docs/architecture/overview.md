@@ -20,8 +20,18 @@ bodh/
 ├── irt.rs            — Item Response Theory (1PL/2PL/3PL), information
 ├── stress.rs         — Transactional stress, coping, burnout
 ├── bridge.rs         — Cross-crate pramana bridges (primitives only)
-└── error.rs          — BodhError enum
+├── math.rs           — Float math shims (std intrinsics or libm; crate-private)
+└── error.rs          — BodhError enum, input validation helpers
 ```
+
+## `no_std` Support
+
+The crate is `#![no_std]` (plus `alloc`) unless the default `std` feature is
+enabled. Every transcendental call (`exp`, `ln`, `powf`, `sqrt`, ...) goes
+through the private `math` module, which uses the platform intrinsic under
+`std` and `libm` otherwise. Dispatch is on the feature, so
+`cargo test --no-default-features` exercises the `libm` path; CI also builds
+for `thumbv7em-none-eabihf` (no `std` at all) and `wasm32-unknown-unknown`.
 
 ## Data Flow
 

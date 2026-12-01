@@ -2,9 +2,12 @@
 //!
 //! Implements Weber-Fechner law, Stevens' power law, Fitts' law, and Hick's law.
 
+use crate::math;
 use serde::{Deserialize, Serialize};
 
-use crate::error::{BodhError, Result, validate_finite, validate_positive};
+use crate::error::{
+    BodhError, Result, finite_result, validate_finite, validate_non_negative, validate_positive,
+};
 
 /// Weber-Fechner law: perceived intensity as logarithmic function of stimulus.
 ///
@@ -15,27 +18,41 @@ use crate::error::{BodhError, Result, validate_finite, validate_positive};
 ///
 /// # Errors
 ///
-/// Returns [`BodhError::InvalidParameter`] if any input is non-positive or non-finite.
+/// Returns [`BodhError::InvalidParameter`] if an intensity is non-positive or
+/// any input is non-finite; [`BodhError::ComputationError`] if the result
+/// overflows.
 #[inline]
 #[must_use = "returns the perceived intensity without side effects"]
 pub fn weber_fechner(stimulus_intensity: f64, reference: f64, k: f64) -> Result<f64> {
     validate_positive(stimulus_intensity, "stimulus_intensity")?;
     validate_positive(reference, "reference")?;
     validate_finite(k, "k")?;
-    Ok(k * (stimulus_intensity / reference).ln())
+    let ratio = stimulus_intensity / reference;
+    let log_ratio = if ratio.is_finite() && ratio >= f64::MIN_POSITIVE {
+        math::ln(ratio)
+    } else {
+        // The ratio over/underflowed (e.g. 1e300 / 1e-300): take the
+        // difference of logs instead.
+        math::ln(stimulus_intensity) - math::ln(reference)
+    };
+    finite_result(k * log_ratio, "perceived intensity")
 }
 
 /// Weber fraction: the just-noticeable difference (JND) ratio.
 ///
 /// `w = delta_I / I`
 ///
+/// `delta_I` is a just-noticeable difference, a magnitude (≥ 0), for
+/// increments and decrements alike.
+///
 /// # Errors
 ///
-/// Returns [`BodhError::InvalidParameter`] if reference intensity is non-positive.
+/// Returns [`BodhError::InvalidParameter`] if `delta_intensity` is negative or
+/// non-finite, or reference intensity is non-positive.
 #[inline]
 #[must_use = "returns the Weber fraction without side effects"]
 pub fn weber_fraction(delta_intensity: f64, reference_intensity: f64) -> Result<f64> {
-    validate_finite(delta_intensity, "delta_intensity")?;
+    validate_non_negative(delta_intensity, "delta_intensity")?;
     validate_positive(reference_intensity, "reference_intensity")?;
     Ok(delta_intensity / reference_intensity)
 }
@@ -50,14 +67,17 @@ pub fn weber_fraction(delta_intensity: f64, reference_intensity: f64) -> Result<
 ///
 /// # Errors
 ///
-/// Returns [`BodhError::InvalidParameter`] if stimulus is negative or inputs are non-finite.
+/// Returns [`BodhError::InvalidParameter`] if stimulus is negative, the
+/// exponent is non-positive (every Stevens exponent is positive; a negative
+/// one gives `0^n = ∞`), or inputs are non-finite;
+/// [`BodhError::ComputationError`] if the result overflows.
 #[inline]
 #[must_use = "returns the sensation magnitude without side effects"]
 pub fn stevens_power_law(stimulus: f64, k: f64, exponent: f64) -> Result<f64> {
-    crate::error::validate_non_negative(stimulus, "stimulus")?;
+    validate_non_negative(stimulus, "stimulus")?;
     validate_finite(k, "k")?;
-    validate_finite(exponent, "exponent")?;
-    Ok(k * stimulus.powf(exponent))
+    validate_positive(exponent, "exponent")?;
+    finite_result(k * math::powf(stimulus, exponent), "sensation magnitude")
 }
 
 /// Stevens' power law exponents for common modalities.
@@ -103,6 +123,9 @@ impl StevensExponent {
 /// This is Fitts' original 1954 formulation. For the ISO 9241-411 standard
 /// formulation preferred in modern HCI, see [`fitts_law_shannon`].
 ///
+/// The ID is negative when `D < W / 2` (the start point is already inside
+/// the target), one of the reasons the Shannon form is preferred.
+///
 /// # Errors
 ///
 /// Returns [`BodhError::InvalidParameter`] if distance or width is non-positive.
@@ -111,7 +134,7 @@ impl StevensExponent {
 pub fn fitts_law(distance: f64, width: f64) -> Result<f64> {
     validate_positive(distance, "distance")?;
     validate_positive(width, "width")?;
-    Ok((2.0 * distance / width).log2())
+    Ok(math::log2(2.0 * distance / width))
 }
 
 /// Fitts' law (Shannon formulation, ISO 9241-411).
@@ -133,7 +156,7 @@ pub fn fitts_law(distance: f64, width: f64) -> Result<f64> {
 pub fn fitts_law_shannon(distance: f64, width: f64) -> Result<f64> {
     crate::error::validate_non_negative(distance, "distance")?;
     validate_positive(width, "width")?;
-    Ok((distance / width + 1.0).log2())
+    Ok(math::log2(distance / width + 1.0))
 }
 
 /// Fitts' law with custom intercept and slope (original formulation).
@@ -178,6 +201,8 @@ pub fn fitts_law_shannon_full(distance: f64, width: f64, a: f64, b: f64) -> Resu
 /// reaction time, and `b` is the processing time per bit.
 ///
 /// With `a=0`, returns just the information-theoretic component `b * log2(n)`.
+/// Hick's (1952) original fit used `log2(n + 1)`, counting "no signal" as an
+/// extra alternative; Hyman (1953) and most modern work use `log2(n)`.
 ///
 /// # Errors
 ///
@@ -191,7 +216,7 @@ pub fn hicks_law(choices: usize, b: f64) -> Result<f64> {
         ));
     }
     validate_finite(b, "b")?;
-    Ok(b * (choices as f64).log2())
+    Ok(b * math::log2(choices as f64))
 }
 
 /// Hick's law with custom intercept.
@@ -258,9 +283,18 @@ mod tests {
 
     #[test]
     fn test_stevens_exponent_values() {
-        assert!((StevensExponent::Brightness.value() - 0.33).abs() < 1e-10);
-        assert!((StevensExponent::Loudness.value() - 0.67).abs() < 1e-10);
-        assert!((StevensExponent::ElectricShock.value() - 3.5).abs() < 1e-10);
+        // Stevens (1975), Table 1.
+        let table = [
+            (StevensExponent::Brightness, 0.33),
+            (StevensExponent::Loudness, 0.67),
+            (StevensExponent::Vibration, 0.95),
+            (StevensExponent::ElectricShock, 3.5),
+            (StevensExponent::Heaviness, 1.45),
+            (StevensExponent::Temperature, 1.6),
+        ];
+        for (modality, exponent) in table {
+            assert!((modality.value() - exponent).abs() < 1e-12, "{modality:?}");
+        }
     }
 
     #[test]
@@ -352,9 +386,38 @@ mod tests {
 
     #[test]
     fn test_stevens_exponent_serde_roundtrip() {
-        let exp = StevensExponent::Loudness;
-        let json = serde_json::to_string(&exp).unwrap();
-        let back: StevensExponent = serde_json::from_str(&json).unwrap();
-        assert_eq!(exp, back);
+        for exp in [
+            StevensExponent::Brightness,
+            StevensExponent::Loudness,
+            StevensExponent::Vibration,
+            StevensExponent::ElectricShock,
+            StevensExponent::Heaviness,
+            StevensExponent::Temperature,
+        ] {
+            let json = serde_json::to_string(&exp).unwrap();
+            let back: StevensExponent = serde_json::from_str(&json).unwrap();
+            assert_eq!(exp, back);
+        }
+    }
+
+    #[test]
+    fn test_weber_fechner_extreme_ratio() {
+        // Regression: S / S0 overflowed to inf. ln(1e300 / 1e-300) = 600 ln 10.
+        let p = weber_fechner(1e300, 1e-300, 1.0).unwrap();
+        assert!((p - 600.0 * core::f64::consts::LN_10).abs() < 1e-9);
+        let p = weber_fechner(1e-300, 1e300, 1.0).unwrap();
+        assert!((p + 600.0 * core::f64::consts::LN_10).abs() < 1e-9);
+    }
+
+    #[test]
+    fn test_stevens_rejects_non_positive_exponent_and_overflow() {
+        assert!(stevens_power_law(0.0, 1.0, -0.5).is_err());
+        assert!(stevens_power_law(1.0, 1.0, 0.0).is_err());
+        assert!(stevens_power_law(1e100, 1.0, 3.5).is_err());
+    }
+
+    #[test]
+    fn test_weber_fraction_rejects_negative_delta() {
+        assert!(weber_fraction(-1.0, 100.0).is_err());
     }
 }

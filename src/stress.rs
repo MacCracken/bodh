@@ -3,6 +3,7 @@
 //! Lazarus & Folkman's transactional model of stress (1984),
 //! coping resource depletion, and stress-performance relationships.
 
+use crate::math;
 use serde::{Deserialize, Serialize};
 
 use crate::error::{BodhError, Result, validate_finite, validate_positive};
@@ -28,7 +29,7 @@ pub enum PrimaryAppraisal {
 }
 
 /// Secondary appraisal: evaluation of coping resources and options.
-#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct SecondaryAppraisal {
     /// Perceived control over the situation (0 = none, 1 = full).
     pub perceived_control: f64,
@@ -50,7 +51,13 @@ pub struct SecondaryAppraisal {
 ///
 /// # Errors
 ///
+/// Each secondary-appraisal component is clamped to \[0, 1\] before
+/// averaging, so one out-of-range value cannot cancel the others.
+///
+/// # Errors
+///
 /// Returns [`BodhError::InvalidParameter`] if inputs are non-finite.
+#[inline]
 #[must_use = "returns the stress intensity without side effects"]
 pub fn stress_intensity(primary: PrimaryAppraisal, secondary: &SecondaryAppraisal) -> Result<f64> {
     validate_finite(secondary.perceived_control, "perceived_control")?;
@@ -65,10 +72,10 @@ pub fn stress_intensity(primary: PrimaryAppraisal, secondary: &SecondaryAppraisa
         PrimaryAppraisal::HarmLoss => 1.0,
     };
 
-    let coping =
-        ((secondary.perceived_control + secondary.coping_resources + secondary.self_efficacy)
-            / 3.0)
-            .clamp(0.0, 1.0);
+    let coping = (secondary.perceived_control.clamp(0.0, 1.0)
+        + secondary.coping_resources.clamp(0.0, 1.0)
+        + secondary.self_efficacy.clamp(0.0, 1.0))
+        / 3.0;
 
     Ok(threat_level * (1.0 - coping))
 }
@@ -112,16 +119,24 @@ impl CopingStrategy {
 /// Coping effectiveness adjusted for controllability.
 ///
 /// Problem-focused coping works best for controllable stressors;
-/// emotion-focused works best for uncontrollable ones.
+/// emotion-focused works best for uncontrollable ones (the goodness-of-fit
+/// hypothesis; Folkman, 1984).
 ///
-/// `effectiveness = base × match_bonus`
+/// `effectiveness = peak × fit`
 ///
-/// where `match_bonus` rewards strategy–controllability fit.
+/// Problem- and emotion-focused coping are mirror images around
+/// controllability 0.5: both use the same peak (0.8) with fit `0.5 + 0.5c`
+/// and `0.5 + 0.5(1 − c)` respectively, so emotion-focused coping is the
+/// better choice exactly when `c < 0.5`. (Before 1.1.0 emotion-focused
+/// coping used a lower peak, which moved the crossover to `c ≈ 0.29`.)
+/// Social support is context-independent; avoidance helps a little only
+/// when the stressor is uncontrollable.
 ///
 /// # Errors
 ///
 /// Returns [`BodhError::InvalidParameter`] if controllability is
 /// outside \[0, 1\] or non-finite.
+#[inline]
 #[must_use = "returns the adjusted effectiveness without side effects"]
 pub fn coping_effectiveness(strategy: CopingStrategy, controllability: f64) -> Result<f64> {
     validate_finite(controllability, "controllability")?;
@@ -131,14 +146,20 @@ pub fn coping_effectiveness(strategy: CopingStrategy, controllability: f64) -> R
         ));
     }
 
-    let base = strategy.average_effectiveness();
-    let match_bonus = match strategy {
-        CopingStrategy::ProblemFocused => 0.5 + 0.5 * controllability,
-        CopingStrategy::EmotionFocused => 0.5 + 0.5 * (1.0 - controllability),
-        CopingStrategy::SocialSupport => 0.8, // effective across contexts
-        CopingStrategy::Avoidance => 0.3 + 0.4 * (1.0 - controllability),
+    // Problem- and emotion-focused coping share a peak so their fit curves
+    // mirror each other around c = 0.5.
+    let fit_peak = CopingStrategy::ProblemFocused.average_effectiveness();
+    let (peak, fit) = match strategy {
+        CopingStrategy::ProblemFocused => (fit_peak, 0.5 + 0.5 * controllability),
+        CopingStrategy::EmotionFocused => (fit_peak, 0.5 + 0.5 * (1.0 - controllability)),
+        // Effective across contexts.
+        CopingStrategy::SocialSupport => (strategy.average_effectiveness(), 0.8),
+        CopingStrategy::Avoidance => (
+            strategy.average_effectiveness(),
+            0.3 + 0.4 * (1.0 - controllability),
+        ),
     };
-    Ok((base * match_bonus).clamp(0.0, 1.0))
+    Ok((peak * fit).clamp(0.0, 1.0))
 }
 
 // ---------------------------------------------------------------------------
@@ -169,7 +190,10 @@ pub fn resource_depletion(
     validate_positive(depletion_rate, "depletion_rate")?;
 
     let effective_rate = depletion_rate * stress_level.clamp(0.0, 1.0);
-    Ok(initial_resources * (-effective_rate * duration).exp())
+    crate::error::finite_result(
+        initial_resources * math::exp(-effective_rate * duration),
+        "remaining resources",
+    )
 }
 
 // ---------------------------------------------------------------------------
@@ -203,7 +227,7 @@ pub fn stress_performance(
     validate_finite(peak_performance, "peak_performance")?;
 
     let deviation = stress - optimal_stress;
-    let perf = peak_performance * (1.0 - (deviation / spread).powi(2));
+    let perf = peak_performance * (1.0 - math::powi(deviation / spread, 2));
     Ok(perf.max(0.0))
 }
 
@@ -225,7 +249,7 @@ pub fn burnout_risk(stress_intensity: f64, duration: f64, resilience: f64) -> Re
     validate_positive(resilience, "resilience")?;
 
     let exposure = stress_intensity.max(0.0) * duration / resilience;
-    Ok((1.0 - (-exposure).exp()).clamp(0.0, 1.0))
+    Ok((1.0 - math::exp(-exposure)).clamp(0.0, 1.0))
 }
 
 #[cfg(test)]
@@ -298,6 +322,40 @@ mod tests {
         let eff = coping_effectiveness(CopingStrategy::EmotionFocused, 0.1).unwrap();
         let eff_ctrl = coping_effectiveness(CopingStrategy::EmotionFocused, 0.9).unwrap();
         assert!(eff > eff_ctrl); // more effective when uncontrollable
+    }
+
+    #[test]
+    fn test_coping_goodness_of_fit_crossover() {
+        // Regression: problem-focused beat emotion-focused for any c > 0.286.
+        let pf = |c| coping_effectiveness(CopingStrategy::ProblemFocused, c).unwrap();
+        let ef = |c| coping_effectiveness(CopingStrategy::EmotionFocused, c).unwrap();
+        assert!((pf(0.5) - ef(0.5)).abs() < 1e-12);
+        assert!(ef(0.4) > pf(0.4));
+        assert!(pf(0.6) > ef(0.6));
+        // Mirror images: PF(c) == EF(1 - c).
+        for c in [0.0, 0.1, 0.3, 0.7, 1.0] {
+            assert!((pf(c) - ef(1.0 - c)).abs() < 1e-12);
+        }
+    }
+
+    #[test]
+    fn test_stress_intensity_clamps_each_component() {
+        // Regression: one out-of-range field (control = 3) cancelled the
+        // others and reported zero stress for a harm/loss appraisal.
+        let secondary = SecondaryAppraisal {
+            perceived_control: 3.0,
+            coping_resources: 0.0,
+            self_efficacy: 0.0,
+        };
+        let s = stress_intensity(PrimaryAppraisal::HarmLoss, &secondary).unwrap();
+        assert!((s - 2.0 / 3.0).abs() < 1e-12);
+    }
+
+    #[test]
+    fn test_burnout_risk_reference_value() {
+        // 1 - e^-1 at unit intensity, duration and resilience.
+        let r = burnout_risk(1.0, 1.0, 1.0).unwrap();
+        assert!((r - (1.0 - (-1.0_f64).exp())).abs() < 1e-15);
     }
 
     #[test]
@@ -394,10 +452,17 @@ mod tests {
 
     #[test]
     fn test_primary_appraisal_serde_roundtrip() {
-        let a = PrimaryAppraisal::Threat;
-        let json = serde_json::to_string(&a).unwrap();
-        let back: PrimaryAppraisal = serde_json::from_str(&json).unwrap();
-        assert_eq!(a, back);
+        for a in [
+            PrimaryAppraisal::Irrelevant,
+            PrimaryAppraisal::BenignPositive,
+            PrimaryAppraisal::HarmLoss,
+            PrimaryAppraisal::Threat,
+            PrimaryAppraisal::Challenge,
+        ] {
+            let json = serde_json::to_string(&a).unwrap();
+            let back: PrimaryAppraisal = serde_json::from_str(&json).unwrap();
+            assert_eq!(a, back);
+        }
     }
 
     #[test]
@@ -409,14 +474,20 @@ mod tests {
         };
         let json = serde_json::to_string(&s).unwrap();
         let back: SecondaryAppraisal = serde_json::from_str(&json).unwrap();
-        assert!((s.perceived_control - back.perceived_control).abs() < 1e-10);
+        assert_eq!(s, back);
     }
 
     #[test]
     fn test_coping_strategy_serde_roundtrip() {
-        let c = CopingStrategy::SocialSupport;
-        let json = serde_json::to_string(&c).unwrap();
-        let back: CopingStrategy = serde_json::from_str(&json).unwrap();
-        assert_eq!(c, back);
+        for c in [
+            CopingStrategy::ProblemFocused,
+            CopingStrategy::EmotionFocused,
+            CopingStrategy::Avoidance,
+            CopingStrategy::SocialSupport,
+        ] {
+            let json = serde_json::to_string(&c).unwrap();
+            let back: CopingStrategy = serde_json::from_str(&json).unwrap();
+            assert_eq!(c, back);
+        }
     }
 }

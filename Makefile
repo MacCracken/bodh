@@ -1,16 +1,21 @@
-.PHONY: check fmt clippy test audit deny bench coverage build doc clean
+.PHONY: check fmt clippy test nostd audit deny bench coverage build doc clean
 
-check: fmt clippy test audit
+check: fmt clippy test nostd audit deny doc
 
 fmt:
 	cargo fmt --all -- --check
 
 clippy:
 	cargo clippy --all-features --all-targets -- -D warnings
+	cargo clippy --no-default-features --all-targets -- -D warnings
 
 test:
 	cargo test --all-features
 	cargo test --no-default-features
+
+nostd:
+	cargo build --lib --no-default-features --target thumbv7em-none-eabihf
+	cargo build --lib --target wasm32-unknown-unknown
 
 audit:
 	cargo audit

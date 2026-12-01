@@ -1,17 +1,21 @@
 //! Cognition — working memory, dual process theory, cognitive load.
 
+use crate::math;
+use alloc::{format, vec::Vec};
 use serde::{Deserialize, Serialize};
 
-use crate::error::{Result, validate_non_negative, validate_positive};
+use crate::error::{Result, finite_result, validate_non_negative, validate_positive};
 
 /// Working memory model based on Baddeley's multicomponent model.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct WorkingMemory {
     /// Phonological loop capacity (number of items, typically 4-7).
     pub phonological_loop_capacity: usize,
     /// Visuospatial sketchpad capacity (number of items, typically 3-4).
     pub visuospatial_capacity: usize,
-    /// Central executive load (0.0 = idle, 1.0 = saturated).
+    /// Central executive load (0.0 = idle, 1.0 = saturated). Values outside
+    /// `[0, 1]` are clamped and NaN is treated as idle when computing
+    /// [`available_capacity`](Self::available_capacity).
     pub central_executive_load: f32,
 }
 
@@ -26,11 +30,18 @@ impl Default for WorkingMemory {
 }
 
 impl WorkingMemory {
-    /// Total working memory capacity (Miller's law: 7 +/- 2).
+    /// Combined capacity of the two slave systems (phonological loop +
+    /// visuospatial sketchpad), in items.
+    ///
+    /// Baddeley's stores are separate, domain-specific buffers, so this is a
+    /// storage total, not a single span: Miller's 7 ± 2 is the verbal span
+    /// (phonological loop alone), and Cowan (2001) puts central capacity at
+    /// about 4 ± 1 chunks. Saturates at `usize::MAX` instead of overflowing.
     #[inline]
     #[must_use]
     pub fn total_capacity(&self) -> usize {
-        self.phonological_loop_capacity + self.visuospatial_capacity
+        self.phonological_loop_capacity
+            .saturating_add(self.visuospatial_capacity)
     }
 
     /// Available capacity accounting for central executive load.
@@ -38,12 +49,13 @@ impl WorkingMemory {
     #[must_use]
     pub fn available_capacity(&self) -> f64 {
         let total = self.total_capacity() as f64;
-        total * (1.0 - self.central_executive_load as f64)
+        let load = math::clamp01(f64::from(self.central_executive_load));
+        total * (1.0 - load)
     }
 }
 
 /// Dual process theory (Kahneman System 1 / System 2).
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct DualProcess {
     /// System 1 (fast, intuitive) response time in milliseconds.
     pub system1_speed_ms: f64,
@@ -83,8 +95,9 @@ impl DualProcess {
 ///
 /// # Errors
 ///
-/// Returns [`crate::BodhError::InvalidParameter`] if any load value is non-finite
-/// or capacity is zero.
+/// Returns [`crate::BodhError::InvalidParameter`] if any load value is negative
+/// or non-finite, or capacity is non-positive; [`crate::BodhError::ComputationError`]
+/// if the total overflows.
 #[must_use = "returns the cognitive load ratio without side effects"]
 pub fn cognitive_load(task_loads: &[(f64, f64)], working_memory_capacity: f64) -> Result<f64> {
     validate_positive(working_memory_capacity, "working_memory_capacity")?;
@@ -94,7 +107,7 @@ pub fn cognitive_load(task_loads: &[(f64, f64)], working_memory_capacity: f64) -
         validate_non_negative(*extraneous, "extraneous load")?;
         total += intrinsic + extraneous;
     }
-    Ok(total / working_memory_capacity)
+    finite_result(total / working_memory_capacity, "cognitive load")
 }
 
 /// Filter stimuli through an attention bottleneck.
@@ -137,10 +150,15 @@ pub fn attention_bottleneck(salience_scores: &[f64], capacity: usize) -> Result<
 /// At n=1, accuracy ≈ capacity_factor (near ceiling for most people).
 /// At n=3+, accuracy drops substantially.
 ///
+/// This is a heuristic capacity/decay model, not a fitted published one. It
+/// has no chance floor: in a target/non-target n-back, guessing alone
+/// scores ≥ 0.5, so treat low outputs as "at chance" rather than literal
+/// proportions correct.
+///
 /// # Errors
 ///
 /// Returns [`crate::BodhError::InvalidParameter`] if n is 0, capacity is
-/// non-positive, or decay is non-finite.
+/// non-positive, or decay is negative or non-finite.
 #[inline]
 #[must_use = "returns the predicted accuracy without side effects"]
 pub fn nback_accuracy(n: usize, capacity: f64, decay: f64) -> Result<f64> {
@@ -150,10 +168,10 @@ pub fn nback_accuracy(n: usize, capacity: f64, decay: f64) -> Result<f64> {
         ));
     }
     validate_positive(capacity, "capacity")?;
-    crate::error::validate_finite(decay, "decay")?;
+    validate_non_negative(decay, "decay")?;
 
     let capacity_factor = (capacity / n as f64).min(1.0);
-    let n_penalty = (-decay * (n as f64 - 1.0)).exp();
+    let n_penalty = math::exp(-decay * (n as f64 - 1.0));
     Ok((capacity_factor * n_penalty).clamp(0.0, 1.0))
 }
 
@@ -196,8 +214,9 @@ pub fn complex_span_capacity(
 ///
 /// # Errors
 ///
-/// Returns [`crate::BodhError::InvalidParameter`] if inputs are non-finite
-/// or `base_rt` is non-positive.
+/// Returns [`crate::BodhError::InvalidParameter`] if inputs are non-finite,
+/// `base_rt` is non-positive, or `switch_cost`/`interference` is negative;
+/// [`crate::BodhError::ComputationError`] if the result overflows.
 #[inline]
 #[must_use = "returns the updating RT without side effects"]
 pub fn updating_cost(
@@ -208,11 +227,14 @@ pub fn updating_cost(
     similarity: f64,
 ) -> Result<f64> {
     validate_positive(base_rt, "base_rt")?;
-    crate::error::validate_finite(switch_cost, "switch_cost")?;
-    crate::error::validate_finite(interference, "interference")?;
+    validate_non_negative(switch_cost, "switch_cost")?;
+    validate_non_negative(interference, "interference")?;
     crate::error::validate_finite(similarity, "similarity")?;
     let sim = similarity.clamp(0.0, 1.0);
-    Ok(base_rt + switch_cost * n_updates as f64 + interference * sim)
+    finite_result(
+        base_rt + switch_cost * n_updates as f64 + interference * sim,
+        "updating RT",
+    )
 }
 
 #[cfg(test)]
@@ -278,10 +300,56 @@ mod tests {
         let wm = WorkingMemory::default();
         let json = serde_json::to_string(&wm).unwrap();
         let back: WorkingMemory = serde_json::from_str(&json).unwrap();
+        assert_eq!(wm, back);
+        let loaded = WorkingMemory {
+            phonological_loop_capacity: 5,
+            visuospatial_capacity: 3,
+            central_executive_load: 0.25,
+        };
+        let json = serde_json::to_string(&loaded).unwrap();
         assert_eq!(
-            wm.phonological_loop_capacity,
-            back.phonological_loop_capacity
+            loaded,
+            serde_json::from_str::<WorkingMemory>(&json).unwrap()
         );
+    }
+
+    #[test]
+    fn test_working_memory_out_of_range_load_is_clamped() {
+        let mut wm = WorkingMemory {
+            central_executive_load: 1.5,
+            ..WorkingMemory::default()
+        };
+        assert_eq!(wm.available_capacity(), 0.0);
+        wm.central_executive_load = -0.5;
+        assert_eq!(wm.available_capacity(), 11.0);
+        wm.central_executive_load = f32::NAN;
+        assert_eq!(wm.available_capacity(), 11.0);
+    }
+
+    #[test]
+    fn test_working_memory_total_capacity_saturates() {
+        let wm = WorkingMemory {
+            phonological_loop_capacity: usize::MAX,
+            visuospatial_capacity: 1,
+            central_executive_load: 0.0,
+        };
+        assert_eq!(wm.total_capacity(), usize::MAX);
+    }
+
+    #[test]
+    fn test_nback_rejects_negative_decay() {
+        assert!(nback_accuracy(2, 2.0, -0.5).is_err());
+    }
+
+    #[test]
+    fn test_updating_cost_rejects_negative_costs() {
+        assert!(updating_cost(500.0, -100.0, 5, 0.0, 0.0).is_err());
+        assert!(updating_cost(500.0, 10.0, 5, -50.0, 0.5).is_err());
+    }
+
+    #[test]
+    fn test_cognitive_load_overflow_is_error() {
+        assert!(cognitive_load(&[(1e308, 1e308)], 1.0).is_err());
     }
 
     #[test]
@@ -317,7 +385,7 @@ mod tests {
         let dp = DualProcess::default();
         let json = serde_json::to_string(&dp).unwrap();
         let back: DualProcess = serde_json::from_str(&json).unwrap();
-        assert!((dp.system1_speed_ms - back.system1_speed_ms).abs() < 1e-10);
+        assert_eq!(dp, back);
     }
 
     // -- Working memory updating --

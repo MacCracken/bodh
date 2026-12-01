@@ -37,8 +37,26 @@
 //! let retention = bodh::learning::ebbinghaus_forgetting(0.0, 1.0).unwrap();
 //! assert!((retention - 1.0).abs() < 1e-10); // perfect at t=0
 //! ```
+//!
+//! ## Features
+//!
+//! | Feature | Default | Description |
+//! |---------|---------|-------------|
+//! | `std` | Yes | Standard library; platform float intrinsics |
+//! | *(none)* | — | `no_std + alloc`: embedded targets and WASM; float math via `libm` |
+//! | `full` | No | Everything (currently just `std`) |
+//! | `logging`, `hisab`, `pramana` | No | Deprecated no-ops, retained for compatibility |
+//!
+//! Float math: with `std`, bodh uses the platform's float intrinsics (fastest).
+//! Without it, transcendental functions fall back to `libm` — portable and
+//! bit-identical on every platform, but slower (notably `powf`).
 
+#![cfg_attr(not(any(feature = "std", test)), no_std)]
 #![warn(missing_docs)]
+
+extern crate alloc;
+
+mod math;
 
 pub mod attention;
 pub mod bayesian;

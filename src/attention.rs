@@ -3,9 +3,14 @@
 //! Models for spatial attention, feature-based selection, temporal
 //! attention limitations, and search efficiency.
 
+use crate::math;
+use alloc::format;
 use serde::{Deserialize, Serialize};
 
-use crate::error::{BodhError, Result, validate_finite, validate_positive};
+use crate::error::{
+    BodhError, Result, finite_result, validate_finite, validate_non_negative, validate_positive,
+    validate_unit,
+};
 
 // ---------------------------------------------------------------------------
 // Posner Cueing Paradigm (Posner, 1980)
@@ -37,7 +42,9 @@ pub enum CueValidity {
 ///
 /// # Errors
 ///
-/// Returns [`BodhError::InvalidParameter`] if inputs are non-finite or negative.
+/// Returns [`BodhError::InvalidParameter`] if inputs are non-finite or
+/// negative, `base_rt` is zero, or the benefit would make a valid-trial RT
+/// non-positive.
 #[inline]
 #[must_use = "returns the predicted reaction time without side effects"]
 pub fn posner_cueing_rt(
@@ -47,18 +54,25 @@ pub fn posner_cueing_rt(
     cost: f64,
 ) -> Result<f64> {
     validate_positive(base_rt, "base_rt")?;
-    validate_finite(benefit, "benefit")?;
-    validate_finite(cost, "cost")?;
+    validate_non_negative(benefit, "benefit")?;
+    validate_non_negative(cost, "cost")?;
 
     let effect = match validity {
         CueValidity::Valid => -benefit,
         CueValidity::Neutral => 0.0,
         CueValidity::Invalid => cost,
     };
-    Ok(base_rt + effect)
+    let rt = base_rt + effect;
+    if rt <= 0.0 {
+        return Err(BodhError::InvalidParameter(format!(
+            "benefit {benefit} must be smaller than base_rt {base_rt}"
+        )));
+    }
+    finite_result(rt, "reaction time")
 }
 
-/// Attentional orienting effect: cost minus benefit.
+/// Attentional orienting (cue-validity) effect: cost plus benefit, i.e.
+/// `RT_invalid − RT_valid`.
 ///
 /// Larger values indicate stronger spatial attention effects.
 /// Typical range: 50–130ms for endogenous cues.
@@ -83,6 +97,7 @@ pub fn orienting_effect(benefit: f64, cost: f64) -> f64 {
 ///
 /// Returns [`BodhError::InvalidParameter`] if inputs are non-finite or
 /// `scale` is non-positive.
+#[inline]
 #[must_use = "returns the IOR-adjusted RT effect without side effects"]
 pub fn inhibition_of_return(
     soa_ms: f64,
@@ -95,7 +110,7 @@ pub fn inhibition_of_return(
     validate_finite(crossover_ms, "crossover_ms")?;
     validate_positive(scale, "scale")?;
 
-    let sigmoid = 1.0 / (1.0 + (-((soa_ms - crossover_ms) / scale)).exp());
+    let sigmoid = 1.0 / (1.0 + math::exp(-((soa_ms - crossover_ms) / scale)));
     Ok(benefit * (1.0 - 2.0 * sigmoid))
 }
 
@@ -118,13 +133,16 @@ pub enum SearchType {
 /// Feature search: `RT = a` (flat, independent of set size).
 /// Conjunction search: `RT = a + b × set_size` (linear).
 ///
-/// For conjunction search, target-absent trials have slope ≈ 2× target-present
-/// (exhaustive vs self-terminating search).
+/// `per_item_ms` is the **target-present** slope `b` (≈ 20–30 ms/item; Treisman
+/// & Gelade report ~29). Target-absent trials use `2b` (exhaustive vs
+/// self-terminating search; T&G report ~67 ms/item).
 ///
 /// # Errors
 ///
-/// Returns [`BodhError::InvalidParameter`] if inputs are non-finite or
-/// `set_size` is zero.
+/// Returns [`BodhError::InvalidParameter`] if inputs are negative or
+/// non-finite, or `set_size` is zero; [`BodhError::ComputationError`] if the
+/// result overflows.
+#[inline]
 #[must_use = "returns the predicted search time without side effects"]
 pub fn visual_search_rt(
     search_type: SearchType,
@@ -133,8 +151,8 @@ pub fn visual_search_rt(
     per_item_ms: f64,
     target_present: bool,
 ) -> Result<f64> {
-    validate_finite(base_rt, "base_rt")?;
-    validate_finite(per_item_ms, "per_item_ms")?;
+    validate_non_negative(base_rt, "base_rt")?;
+    validate_non_negative(per_item_ms, "per_item_ms")?;
     if set_size == 0 {
         return Err(BodhError::InvalidParameter(
             "set_size must be at least 1".into(),
@@ -144,12 +162,14 @@ pub fn visual_search_rt(
     match search_type {
         SearchType::Feature => Ok(base_rt),
         SearchType::Conjunction => {
+            // Self-terminating search checks ~half the items on target-present
+            // trials; exhaustive search checks all of them, doubling the slope.
             let slope = if target_present {
-                per_item_ms // self-terminating: ~half items checked
+                per_item_ms
             } else {
-                per_item_ms * 2.0 // exhaustive: all items checked
+                per_item_ms * 2.0
             };
-            Ok(base_rt + slope * set_size as f64)
+            finite_result(base_rt + slope * set_size as f64, "search time")
         }
     }
 }
@@ -163,7 +183,8 @@ pub fn visual_search_rt(
 ///
 /// # Errors
 ///
-/// Returns [`BodhError::InvalidParameter`] if set sizes are equal.
+/// Returns [`BodhError::InvalidParameter`] if set sizes are equal or RTs are
+/// non-finite; [`BodhError::ComputationError`] if the slope overflows.
 #[inline]
 #[must_use = "returns the search slope without side effects"]
 pub fn search_slope(rt1: f64, set_size1: usize, rt2: f64, set_size2: usize) -> Result<f64> {
@@ -174,7 +195,10 @@ pub fn search_slope(rt1: f64, set_size1: usize, rt2: f64, set_size2: usize) -> R
             "set sizes must differ to compute slope".into(),
         ));
     }
-    Ok((rt2 - rt1) / (set_size2 as f64 - set_size1 as f64))
+    finite_result(
+        (rt2 - rt1) / (set_size2 as f64 - set_size1 as f64),
+        "search slope",
+    )
 }
 
 // ---------------------------------------------------------------------------
@@ -189,13 +213,16 @@ pub fn search_slope(rt1: f64, set_size1: usize, rt2: f64, set_size2: usize) -> R
 /// where `blink_curve` is a Gaussian-like dip centered around lag 3
 /// (≈ 270ms at typical RSVP rates).
 ///
-/// `lag` is the number of items between T1 and T2 (1-indexed).
-/// Lag 1 often shows "lag-1 sparing" (no deficit).
+/// `lag` is T2's serial position relative to T1 (Raymond et al., 1992):
+/// lag 1 means T2 immediately follows T1, with no items in between. Lag 1
+/// shows "lag-1 sparing" (no deficit).
 ///
 /// # Errors
 ///
-/// Returns [`BodhError::InvalidParameter`] if inputs are non-finite or
-/// `depth`/`spread` are non-positive.
+/// Returns [`BodhError::InvalidParameter`] if inputs are non-finite,
+/// `baseline_accuracy` is outside `[0, 1]`, `depth` is negative (0 is a
+/// no-blink control), `spread` is non-positive, or `lag` is 0.
+#[inline]
 #[must_use = "returns the T2 detection accuracy without side effects"]
 pub fn attentional_blink(
     lag: usize,
@@ -204,8 +231,8 @@ pub fn attentional_blink(
     blink_center: f64,
     spread: f64,
 ) -> Result<f64> {
-    validate_finite(baseline_accuracy, "baseline_accuracy")?;
-    validate_positive(depth, "depth")?;
+    validate_unit(baseline_accuracy, "baseline_accuracy")?;
+    validate_non_negative(depth, "depth")?;
     validate_finite(blink_center, "blink_center")?;
     validate_positive(spread, "spread")?;
 
@@ -219,7 +246,7 @@ pub fn attentional_blink(
     }
 
     let deviation = lag as f64 - blink_center;
-    let blink_curve = (-0.5 * (deviation / spread).powi(2)).exp();
+    let blink_curve = math::exp(-0.5 * math::powi(deviation / spread, 2));
     let accuracy = baseline_accuracy - depth * blink_curve;
     Ok(accuracy.max(0.0))
 }
@@ -393,26 +420,62 @@ mod tests {
 
     #[test]
     fn test_cue_validity_serde_roundtrip() {
-        let c = CueValidity::Invalid;
-        let json = serde_json::to_string(&c).unwrap();
-        let back: CueValidity = serde_json::from_str(&json).unwrap();
-        assert_eq!(c, back);
+        for c in [
+            CueValidity::Valid,
+            CueValidity::Neutral,
+            CueValidity::Invalid,
+        ] {
+            let json = serde_json::to_string(&c).unwrap();
+            let back: CueValidity = serde_json::from_str(&json).unwrap();
+            assert_eq!(c, back);
+        }
     }
 
     #[test]
     fn test_search_type_serde_roundtrip() {
-        let s = SearchType::Conjunction;
-        let json = serde_json::to_string(&s).unwrap();
-        let back: SearchType = serde_json::from_str(&json).unwrap();
-        assert_eq!(s, back);
+        for s in [SearchType::Feature, SearchType::Conjunction] {
+            let json = serde_json::to_string(&s).unwrap();
+            let back: SearchType = serde_json::from_str(&json).unwrap();
+            assert_eq!(s, back);
+        }
     }
 
     #[test]
-    fn test_flow_channel_serde_roundtrip() {
-        // Using FlowChannel would require importing from motivation, so test SearchType here
-        let s = SearchType::Feature;
-        let json = serde_json::to_string(&s).unwrap();
-        let back: SearchType = serde_json::from_str(&json).unwrap();
-        assert_eq!(s, back);
+    fn test_posner_rejects_negative_rt_and_effects() {
+        assert!(posner_cueing_rt(10.0, CueValidity::Valid, 50.0, 0.0).is_err());
+        assert!(posner_cueing_rt(300.0, CueValidity::Invalid, 30.0, -100.0).is_err());
+        assert!(posner_cueing_rt(300.0, CueValidity::Valid, -30.0, 50.0).is_err());
+    }
+
+    #[test]
+    fn test_orienting_effect_matches_posner_rt_difference() {
+        let valid = posner_cueing_rt(300.0, CueValidity::Valid, 30.0, 50.0).unwrap();
+        let invalid = posner_cueing_rt(300.0, CueValidity::Invalid, 30.0, 50.0).unwrap();
+        assert!((orienting_effect(30.0, 50.0) - (invalid - valid)).abs() < 1e-12);
+    }
+
+    #[test]
+    fn test_visual_search_treisman_gelade_slopes() {
+        // T&G 1980 conjunction search: ~29 ms/item present, ~2x absent.
+        let present_4 = visual_search_rt(SearchType::Conjunction, 4, 500.0, 29.0, true).unwrap();
+        let present_16 = visual_search_rt(SearchType::Conjunction, 16, 500.0, 29.0, true).unwrap();
+        let absent_4 = visual_search_rt(SearchType::Conjunction, 4, 500.0, 29.0, false).unwrap();
+        let absent_16 = visual_search_rt(SearchType::Conjunction, 16, 500.0, 29.0, false).unwrap();
+        assert!((search_slope(present_4, 4, present_16, 16).unwrap() - 29.0).abs() < 1e-9);
+        assert!((search_slope(absent_4, 4, absent_16, 16).unwrap() - 58.0).abs() < 1e-9);
+        assert!(visual_search_rt(SearchType::Conjunction, 4, -500.0, -10.0, true).is_err());
+    }
+
+    #[test]
+    fn test_search_slope_overflow_is_error() {
+        assert!(search_slope(-1e308, 1, 1e308, 2).is_err());
+    }
+
+    #[test]
+    fn test_attentional_blink_validation() {
+        // depth 0 is a valid no-blink control.
+        assert_eq!(attentional_blink(3, 0.9, 0.0, 3.0, 1.5).unwrap(), 0.9);
+        assert!(attentional_blink(3, 1.5, 0.4, 3.0, 1.5).is_err());
+        assert!(attentional_blink(3, 0.9, -0.1, 3.0, 1.5).is_err());
     }
 }

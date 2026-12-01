@@ -22,6 +22,9 @@ impl PiagetStage {
     #[must_use]
     pub fn typical_age_range(self) -> (f64, f64) {
         match self {
+            // Ranges are half-open `[start, end)`; the last stage's upper
+            // bound is nominal (adolescence onward is open-ended, and
+            // `from_age` returns this stage for any later age).
             Self::Sensorimotor => (0.0, 2.0),
             Self::Preoperational => (2.0, 7.0),
             Self::ConcreteOperational => (7.0, 11.0),
@@ -30,6 +33,7 @@ impl PiagetStage {
     }
 
     /// Determine the expected Piaget stage for a given age.
+    #[inline]
     #[must_use]
     pub fn from_age(age: f64) -> Option<Self> {
         if age < 0.0 || !age.is_finite() {
@@ -75,6 +79,8 @@ impl EriksonStage {
     #[must_use]
     pub fn typical_age_range(self) -> (f64, f64) {
         match self {
+            // Ranges are half-open `[start, end)`; the last stage's upper
+            // bound is nominal (`from_age` returns it for any later age).
             Self::TrustVsMistrust => (0.0, 1.5),
             Self::AutonomyVsShame => (1.5, 3.0),
             Self::InitiativeVsGuilt => (3.0, 5.0),
@@ -87,6 +93,7 @@ impl EriksonStage {
     }
 
     /// Determine the expected Erikson stage for a given age.
+    #[inline]
     #[must_use]
     pub fn from_age(age: f64) -> Option<Self> {
         if age < 0.0 || !age.is_finite() {
@@ -220,5 +227,56 @@ mod tests {
         let json = serde_json::to_string(&stage).unwrap();
         let back: EriksonStage = serde_json::from_str(&json).unwrap();
         assert_eq!(stage, back);
+    }
+
+    #[test]
+    fn test_piaget_ranges_contiguous_and_consistent() {
+        let stages = [
+            PiagetStage::Sensorimotor,
+            PiagetStage::Preoperational,
+            PiagetStage::ConcreteOperational,
+            PiagetStage::FormalOperational,
+        ];
+        for pair in stages.windows(2) {
+            assert_eq!(pair[0].typical_age_range().1, pair[1].typical_age_range().0);
+        }
+        for stage in stages {
+            // Each stage starts exactly at its range's lower bound.
+            assert_eq!(
+                PiagetStage::from_age(stage.typical_age_range().0),
+                Some(stage)
+            );
+        }
+        assert_eq!(
+            PiagetStage::from_age(40.0),
+            Some(PiagetStage::FormalOperational)
+        );
+    }
+
+    #[test]
+    fn test_erikson_ranges_contiguous_and_consistent() {
+        let stages = [
+            EriksonStage::TrustVsMistrust,
+            EriksonStage::AutonomyVsShame,
+            EriksonStage::InitiativeVsGuilt,
+            EriksonStage::IndustryVsInferiority,
+            EriksonStage::IdentityVsRoleConfusion,
+            EriksonStage::IntimacyVsIsolation,
+            EriksonStage::GenerativityVsStagnation,
+            EriksonStage::IntegrityVsDespair,
+        ];
+        for pair in stages.windows(2) {
+            assert_eq!(pair[0].typical_age_range().1, pair[1].typical_age_range().0);
+        }
+        for stage in stages {
+            assert_eq!(
+                EriksonStage::from_age(stage.typical_age_range().0),
+                Some(stage)
+            );
+        }
+        assert_eq!(
+            EriksonStage::from_age(120.0),
+            Some(EriksonStage::IntegrityVsDespair)
+        );
     }
 }

@@ -2,10 +2,16 @@
 //!
 //! Models the probability of a correct response as a function of person
 //! ability (θ) and item parameters (difficulty, discrimination, guessing).
+//!
+//! All models use the **logistic metric** (scaling constant `D = 1`).
+//! Discriminations reported in the normal-ogive metric (common in older
+//! literature and some software, `D = 1.702`) must be multiplied by 1.702
+//! before use here, or the item characteristic curves come out too flat.
 
+use crate::math;
 use serde::{Deserialize, Serialize};
 
-use crate::error::{BodhError, Result, validate_finite, validate_positive};
+use crate::error::{BodhError, Result, finite_result, validate_finite, validate_positive};
 
 // ---------------------------------------------------------------------------
 // Item Response Models
@@ -67,6 +73,7 @@ pub fn two_pl_probability(ability: f64, difficulty: f64, discrimination: f64) ->
 ///
 /// Returns [`BodhError::InvalidParameter`] if inputs are non-finite,
 /// `discrimination` is non-positive, or `guessing` is outside \[0, 1).
+#[inline]
 #[must_use = "returns the probability of correct response without side effects"]
 pub fn three_pl_probability(
     ability: f64,
@@ -102,12 +109,16 @@ pub fn three_pl_probability(
 /// # Errors
 ///
 /// Returns [`BodhError::InvalidParameter`] if inputs are non-finite or
-/// `discrimination` is non-positive.
+/// `discrimination` is non-positive; [`BodhError::ComputationError`] if the
+/// result is not finite (`a²` overflow).
 #[inline]
 #[must_use = "returns the item information without side effects"]
 pub fn item_information_2pl(ability: f64, difficulty: f64, discrimination: f64) -> Result<f64> {
     let p = two_pl_probability(ability, difficulty, discrimination)?;
-    Ok(discrimination * discrimination * p * (1.0 - p))
+    finite_result(
+        discrimination * discrimination * p * (1.0 - p),
+        "item information",
+    )
 }
 
 /// Item information function for the 3PL model.
@@ -116,11 +127,15 @@ pub fn item_information_2pl(ability: f64, difficulty: f64, discrimination: f64) 
 ///
 /// The guessing parameter reduces information, especially at low
 /// ability levels where correct responses may be due to guessing
-/// rather than knowledge.
+/// rather than knowledge. Equivalent to Birnbaum's
+/// `a² (Q/P) ((P − c)/(1 − c))²`; the maximum lies slightly above `b`, at
+/// `θ = b + ln((1 + √(1 + 8c)) / 2) / a` (Lord, 1980).
 ///
 /// # Errors
 ///
-/// Returns [`BodhError::InvalidParameter`] if inputs are invalid.
+/// Returns [`BodhError::InvalidParameter`] if inputs are invalid;
+/// [`BodhError::ComputationError`] if the result is not finite.
+#[inline]
 #[must_use = "returns the item information without side effects"]
 pub fn item_information_3pl(
     ability: f64,
@@ -133,7 +148,10 @@ pub fn item_information_3pl(
         return Ok(0.0);
     }
     let ratio = (p - guessing) / ((1.0 - guessing) * p);
-    Ok(discrimination * discrimination * ratio * ratio * p * (1.0 - p))
+    finite_result(
+        discrimination * discrimination * ratio * ratio * p * (1.0 - p),
+        "item information",
+    )
 }
 
 /// Test information function: sum of item information across items.
@@ -164,8 +182,8 @@ pub fn test_information_2pl(ability: f64, items: &[(f64, f64)]) -> Result<f64> {
 ///
 /// # Errors
 ///
-/// Returns [`BodhError::InvalidParameter`] if inputs are invalid or
-/// test information is zero.
+/// Returns [`BodhError::InvalidParameter`] if `test_info` is non-finite, or
+/// [`BodhError::ComputationError`] if it is zero or negative.
 #[inline]
 #[must_use = "returns the standard error without side effects"]
 pub fn ability_standard_error(test_info: f64) -> Result<f64> {
@@ -175,7 +193,7 @@ pub fn ability_standard_error(test_info: f64) -> Result<f64> {
             "test information must be positive for SE computation".into(),
         ));
     }
-    Ok(1.0 / test_info.sqrt())
+    Ok(1.0 / math::sqrt(test_info))
 }
 
 // ---------------------------------------------------------------------------
@@ -183,7 +201,7 @@ pub fn ability_standard_error(test_info: f64) -> Result<f64> {
 // ---------------------------------------------------------------------------
 
 /// IRT item parameters (3PL model, subsumes 1PL and 2PL).
-#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct ItemParameters {
     /// Item difficulty (location on ability scale).
     pub difficulty: f64,
@@ -199,6 +217,7 @@ impl ItemParameters {
     /// # Errors
     ///
     /// Returns [`BodhError::InvalidParameter`] if ability is non-finite.
+    #[inline]
     #[must_use = "returns the probability without side effects"]
     pub fn probability(&self, ability: f64) -> Result<f64> {
         three_pl_probability(ability, self.difficulty, self.discrimination, self.guessing)
@@ -209,6 +228,7 @@ impl ItemParameters {
     /// # Errors
     ///
     /// Returns [`BodhError::InvalidParameter`] if ability is non-finite.
+    #[inline]
     #[must_use = "returns the information without side effects"]
     pub fn information(&self, ability: f64) -> Result<f64> {
         item_information_3pl(ability, self.difficulty, self.discrimination, self.guessing)
@@ -222,7 +242,7 @@ impl ItemParameters {
 /// Standard logistic function.
 #[inline]
 fn logistic(x: f64) -> f64 {
-    1.0 / (1.0 + (-x).exp())
+    1.0 / (1.0 + math::exp(-x))
 }
 
 #[cfg(test)]
@@ -404,7 +424,37 @@ mod tests {
         };
         let json = serde_json::to_string(&item).unwrap();
         let back: ItemParameters = serde_json::from_str(&json).unwrap();
-        assert!((item.difficulty - back.difficulty).abs() < 1e-10);
-        assert!((item.guessing - back.guessing).abs() < 1e-10);
+        assert_eq!(item, back);
+    }
+
+    #[test]
+    fn test_3pl_information_reference_values() {
+        // a = 1.5, b = 1, c = 0.2 (Baker, 2001, ch. 6 parameters).
+        let (b, a, c) = (1.0, 1.5, 0.2);
+        // At theta = b: 2.25 * (0.4 / 0.6) * 0.25 = 0.375 exactly.
+        assert!((item_information_3pl(b, b, a, c).unwrap() - 0.375).abs() < 1e-12);
+        // Maximum at theta = b + ln((1 + sqrt(1 + 8c)) / 2) / a (Lord, 1980).
+        let theta_max = b + ((1.0 + (1.0 + 8.0 * c).sqrt()) / 2.0).ln() / a;
+        assert!((theta_max - 1.178_094_593_982_808_5).abs() < 1e-12);
+        let i_max = item_information_3pl(theta_max, b, a, c).unwrap();
+        assert!((i_max - 0.383_367_493_263_535_6).abs() < 1e-12);
+        for dt in [-0.01, 0.01] {
+            assert!(item_information_3pl(theta_max + dt, b, a, c).unwrap() < i_max);
+        }
+        // Tabulated P and I at other abilities (4 d.p.).
+        for (theta, p, info) in [
+            (-1.0, 0.2379, 0.0162),
+            (0.0, 0.3459, 0.1416),
+            (2.0, 0.8541, 0.2570),
+            (3.0, 0.9621, 0.0805),
+        ] {
+            assert!((three_pl_probability(theta, b, a, c).unwrap() - p).abs() < 5e-5);
+            assert!((item_information_3pl(theta, b, a, c).unwrap() - info).abs() < 5e-5);
+        }
+    }
+
+    #[test]
+    fn test_item_information_overflow_is_error() {
+        assert!(item_information_2pl(0.5, 0.0, 1e200).is_err());
     }
 }

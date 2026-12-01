@@ -1,8 +1,75 @@
 # Roadmap
 
-## v1.0 Criteria
+## v1.0 Criteria (met)
 
 - 80%+ test coverage
 - All formulas validated against published reference values
 - Full documentation with academic citations
 - Stable public API
+
+## v1.1 (released 2026-12-01)
+
+- MSRV 1.100, dependency refresh, genuine `no_std + alloc` support
+- P(-1) audit: log-odds Bayesian updating, exact effect-size conversions,
+  AS241 probit, input validation and overflow reporting across modules
+- See CHANGELOG for the full list
+
+## Known model limitations (documented, not yet changed)
+
+These are calibration issues the audit found but did not change, because a
+fix means a new model or rests on empirical values that still need checking
+against primary sources:
+
+- `social::asch_conformity` — exponential group-size curve cannot produce
+  Asch's S-shape; linear unanimity understates the partner effect. Candidate:
+  Tanford & Penrod (1984) Social Influence Model, plus a `dissenters` input.
+- `emotion::classify_emotion` — no neutral category; Anger and Fear differ
+  only in intensity in a 2-D circumplex. Candidate: PAD (dominance) affect,
+  optional neutral threshold, re-checked placements (Russell, 1980).
+- `emotion::regulate` — treats expressive suppression as down-regulating felt
+  affect; Gross (1998) found it does not, and raises sympathetic arousal.
+- `cognition::nback_accuracy` — no chance floor; consider SDT d′ scoring.
+- Classifiers taking public-field structs (`kelley_attribution`,
+  `predict_motivation`, `classify_flow_channel`) give unspecified results for
+  NaN; consider validated constructors.
+
+## Candidate additions
+
+### Decision & Bayesian
+- Full Cumulative Prospect Theory valuation of a prospect (rank-dependent
+  weights, γ⁺ = 0.61, γ⁻ = 0.69); Prelec (1998) weighting
+- Sequential-sampling choice/RT models (drift-diffusion, LBA)
+- Grether (1980) / Benjamin (2019) biased-updating model (separate prior and
+  likelihood weights); multi-hypothesis and Beta-Binomial updating
+
+### Learning & Memory
+- ACT-R fan effect `S_ji = S − ln(fan)`, source division `W/n`, activation
+  noise, retrieval-failure latency, optimized-learning approximation,
+  Pavlik & Anderson (2005) spacing-dependent decay
+- Rescorla-Wagner compound-trial helper; TD/Q-learning with softmax choice;
+  Pearce-Hall and Mackintosh associability; Herrnstein's matching law
+- Power-law and FSRS/SM-2 forgetting and scheduling (Wixted & Ebbesen, 1991)
+
+### Measurement
+- SDT: β, A′/A, B″, hit/false-alarm corrections (log-linear, 1/2N),
+  constructor from counts, unequal-variance d_a / ROC, m-AFC d′
+- IRT: D-scaling parameter, normal-ogive models, 3PL/4PL test information,
+  θ estimation (MLE, EAP/MAP, WLE), polytomous models (GRM, GPCM)
+- Reliability: McDonald's ω, general Spearman-Brown prophecy, SEM,
+  alpha-if-item-deleted, corrected item-total correlations, Guttman λ2,
+  Pearson profile correlation, Armor's θ, `score_dimension` with explicit
+  scale minimum
+- Psychophysics: psychometric-function fitting (with guess and lapse rates),
+  adaptive staircases (Levitt, QUEST), ISO 9241-411 effective width and
+  throughput, Hick-Hyman with unequal probabilities
+
+### Affect, Motivation, Social, Stress
+- Affect dynamics (decay, mood as integrated affect); Scherer CPM / OCC
+  appraisal-to-emotion tables
+- Temporal Motivation Theory (Steel & König, 2006); SDT need frustration
+- Dynamic Social Impact Theory; Weiner's attribution dimensions
+- Maslach burnout dimensions; Karasek demand-control; JD-R; allostatic load
+
+### Bridge
+- Effect-size suite returning `Result`: d ↔ r, Hedges' g, log-OR ↔ d,
+  η² ↔ ω², Fisher z, confidence intervals

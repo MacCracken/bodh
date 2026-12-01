@@ -3,9 +3,12 @@
 //! Models for social psychological phenomena: Asch conformity, Latané social
 //! impact, Kelley's covariation attribution, and Festinger social comparison.
 
+use crate::math;
 use serde::{Deserialize, Serialize};
 
-use crate::error::{BodhError, Result, validate_finite, validate_positive};
+use crate::error::{
+    BodhError, Result, finite_result, validate_finite, validate_non_negative, validate_positive,
+};
 
 // ---------------------------------------------------------------------------
 // Asch Conformity
@@ -16,16 +19,23 @@ use crate::error::{BodhError, Result, validate_finite, validate_positive};
 /// `P(conform) = max_conformity × (1 − e^(−k × n)) × unanimity`
 ///
 /// where `n` is the number of group members expressing the majority view,
-/// `k` controls how fast conformity saturates with group size (≈ 0.3),
+/// `k` controls how fast conformity saturates with group size,
 /// `unanimity` is the fraction of the group that is unanimous (0–1),
 /// and `max_conformity` is the ceiling (Asch found ≈ 0.37 for obvious tasks).
 ///
-/// Asch (1956) found conformity peaked at ~3–4 confederates and dropped
-/// sharply when unanimity was broken.
+/// Asch (1956) found conformity reached its plateau by ~3–4 confederates.
+/// To reproduce that plateau use `k ≈ 1` (95% of the ceiling at n = 3);
+/// `k ≈ 0.3` reaches only 59% at n = 3. Two limits of this form: it rises
+/// fastest at n = 1, while Asch's data are S-shaped (a single confederate
+/// barely moves people), and the unanimity factor is linear, while breaking
+/// unanimity has a disproportionate effect (one dissenting partner cut
+/// conformity by roughly three quarters). Callers modelling a dissenter
+/// should lower `unanimity` sharply rather than proportionally.
 ///
 /// # Errors
 ///
 /// Returns [`BodhError::InvalidParameter`] if inputs are invalid.
+#[inline]
 #[must_use = "returns the conformity probability without side effects"]
 pub fn asch_conformity(
     group_size: usize,
@@ -47,7 +57,7 @@ pub fn asch_conformity(
         ));
     }
 
-    let size_effect = 1.0 - (-k * group_size as f64).exp();
+    let size_effect = 1.0 - math::exp(-k * group_size as f64);
     Ok(max_conformity * size_effect * unanimity)
 }
 
@@ -60,21 +70,38 @@ pub fn asch_conformity(
 /// `I = s × f(N) = s × N^t`
 ///
 /// where `s` is the strength of each source (status, authority), `N` is
-/// the number of sources, and `t` is the power exponent (typically ≈ 0.5,
-/// indicating diminishing returns with each additional source).
+/// the number of sources, and `t` is the power exponent (typically ≈ 0.5;
+/// Latané's psychosocial law requires `0 < t < 1`, i.e. diminishing returns
+/// with each additional source).
 ///
 /// # Errors
 ///
-/// Returns [`BodhError::InvalidParameter`] if inputs are invalid.
+/// Returns [`BodhError::InvalidParameter`] if `source_strength` is negative
+/// or non-finite, or `exponent` is outside `(0, 1]`.
 #[inline]
 #[must_use = "returns the social impact without side effects"]
 pub fn social_impact(source_strength: f64, num_sources: usize, exponent: f64) -> Result<f64> {
-    validate_finite(source_strength, "source_strength")?;
-    validate_finite(exponent, "exponent")?;
+    validate_non_negative(source_strength, "source_strength")?;
+    validate_impact_exponent(exponent)?;
     if num_sources == 0 {
         return Ok(0.0);
     }
-    Ok(source_strength * (num_sources as f64).powf(exponent))
+    finite_result(
+        source_strength * math::powf(num_sources as f64, exponent),
+        "social impact",
+    )
+}
+
+/// Latané's exponent must satisfy `0 < t ≤ 1`.
+#[inline]
+fn validate_impact_exponent(exponent: f64) -> Result<()> {
+    validate_positive(exponent, "exponent")?;
+    if exponent > 1.0 {
+        return Err(BodhError::InvalidParameter(alloc::format!(
+            "exponent must be in (0, 1], got {exponent}"
+        )));
+    }
+    Ok(())
 }
 
 /// Division of social impact among targets (Latané, 1981).
@@ -86,8 +113,8 @@ pub fn social_impact(source_strength: f64, num_sources: usize, exponent: f64) ->
 ///
 /// # Errors
 ///
-/// Returns [`BodhError::InvalidParameter`] if inputs are invalid or
-/// num_targets is zero.
+/// Returns [`BodhError::InvalidParameter`] if `total_impact` is negative or
+/// non-finite, `exponent` is outside `(0, 1]`, or `num_targets` is zero.
 #[inline]
 #[must_use = "returns the per-target impact without side effects"]
 pub fn social_impact_diffusion(
@@ -95,14 +122,14 @@ pub fn social_impact_diffusion(
     num_targets: usize,
     exponent: f64,
 ) -> Result<f64> {
-    validate_finite(total_impact, "total_impact")?;
-    validate_finite(exponent, "exponent")?;
+    validate_non_negative(total_impact, "total_impact")?;
+    validate_impact_exponent(exponent)?;
     if num_targets == 0 {
         return Err(BodhError::InvalidParameter(
             "num_targets must be at least 1".into(),
         ));
     }
-    Ok(total_impact / (num_targets as f64).powf(exponent))
+    Ok(total_impact / math::powf(num_targets as f64, exponent))
 }
 
 // ---------------------------------------------------------------------------
@@ -112,7 +139,7 @@ pub fn social_impact_diffusion(
 /// Information dimensions for Kelley's covariation model (1967).
 ///
 /// Each dimension is rated on a \[0, 1\] scale where 1 = high.
-#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct CovariationInfo {
     /// Consensus: do other people respond the same way? (0 = low, 1 = high).
     pub consensus: f64,
@@ -126,7 +153,8 @@ pub struct CovariationInfo {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub enum AttributionType {
-    /// External/stimulus attribution (the situation caused it).
+    /// External attribution to the stimulus/entity (Kelley's term): the
+    /// thing being responded to caused it.
     External,
     /// Internal/person attribution (the person's disposition caused it).
     Internal,
@@ -141,7 +169,11 @@ pub enum AttributionType {
 /// - **Internal**: low consensus, low distinctiveness, high consistency.
 /// - **Circumstantial**: low consistency (regardless of other dimensions).
 ///
-/// Uses a threshold-based classification (threshold = 0.5).
+/// Uses a threshold-based classification (threshold = 0.5). Mixed patterns
+/// that Kelley's scheme leaves ambiguous (e.g. high consensus with low
+/// distinctiveness) fall through to Internal. NaN dimensions compare false
+/// against the thresholds and give an unspecified classification.
+#[inline]
 #[must_use = "returns the attribution type without side effects"]
 pub fn kelley_attribution(info: &CovariationInfo) -> AttributionType {
     if info.consistency < 0.5 {
@@ -164,6 +196,7 @@ pub fn kelley_attribution(info: &CovariationInfo) -> AttributionType {
 /// # Errors
 ///
 /// Returns [`BodhError::InvalidParameter`] if bias is outside \[0, 1\].
+#[inline]
 #[must_use = "returns the biased covariation info without side effects"]
 pub fn fundamental_attribution_error(info: &CovariationInfo, bias: f64) -> Result<CovariationInfo> {
     validate_finite(bias, "bias")?;
@@ -195,15 +228,18 @@ pub enum ComparisonDirection {
 
 /// Self-evaluation shift from social comparison (Festinger, 1954).
 ///
-/// `shift = direction_weight × (other_ability − self_ability) / scale`
+/// `shift = direction_weight × (other_ability − self_ability)`
 ///
+/// with weights −0.7 (upward), −0.3 (lateral), −0.6 (downward).
 /// Positive shift = feeling better, negative = feeling worse.
 /// Upward comparisons typically produce negative shifts (contrast effect),
 /// downward comparisons produce positive shifts.
 ///
 /// # Errors
 ///
-/// Returns [`BodhError::InvalidParameter`] if inputs are invalid.
+/// Returns [`BodhError::InvalidParameter`] if inputs are non-finite or the
+/// direction contradicts the abilities (Upward with a worse other, Downward
+/// with a better other).
 #[inline]
 #[must_use = "returns the self-evaluation shift without side effects"]
 pub fn social_comparison_shift(
@@ -215,6 +251,16 @@ pub fn social_comparison_shift(
     validate_finite(other_ability, "other_ability")?;
 
     let raw_diff = other_ability - self_ability;
+    let consistent = match direction {
+        ComparisonDirection::Upward => raw_diff >= 0.0,
+        ComparisonDirection::Downward => raw_diff <= 0.0,
+        ComparisonDirection::Lateral => true,
+    };
+    if !consistent {
+        return Err(BodhError::InvalidParameter(alloc::format!(
+            "{direction:?} comparison contradicts abilities (self {self_ability}, other {other_ability})"
+        )));
+    }
 
     let weight = match direction {
         ComparisonDirection::Upward => -0.7, // contrast: they're better → I feel worse
@@ -222,7 +268,7 @@ pub fn social_comparison_shift(
         ComparisonDirection::Downward => -0.6, // enhancement: they're worse → I feel better
     };
 
-    Ok(weight * raw_diff)
+    finite_result(weight * raw_diff, "comparison shift")
 }
 
 #[cfg(test)]
@@ -391,22 +437,61 @@ mod tests {
         };
         let json = serde_json::to_string(&info).unwrap();
         let back: CovariationInfo = serde_json::from_str(&json).unwrap();
-        assert!((info.consensus - back.consensus).abs() < 1e-10);
+        assert_eq!(info, back);
     }
 
     #[test]
     fn test_attribution_type_serde_roundtrip() {
-        let a = AttributionType::External;
-        let json = serde_json::to_string(&a).unwrap();
-        let back: AttributionType = serde_json::from_str(&json).unwrap();
-        assert_eq!(a, back);
+        for a in [
+            AttributionType::External,
+            AttributionType::Internal,
+            AttributionType::Circumstantial,
+        ] {
+            let json = serde_json::to_string(&a).unwrap();
+            let back: AttributionType = serde_json::from_str(&json).unwrap();
+            assert_eq!(a, back);
+        }
     }
 
     #[test]
     fn test_comparison_direction_serde_roundtrip() {
-        let d = ComparisonDirection::Upward;
-        let json = serde_json::to_string(&d).unwrap();
-        let back: ComparisonDirection = serde_json::from_str(&json).unwrap();
-        assert_eq!(d, back);
+        for d in [
+            ComparisonDirection::Upward,
+            ComparisonDirection::Lateral,
+            ComparisonDirection::Downward,
+        ] {
+            let json = serde_json::to_string(&d).unwrap();
+            let back: ComparisonDirection = serde_json::from_str(&json).unwrap();
+            assert_eq!(d, back);
+        }
+    }
+
+    #[test]
+    fn test_social_comparison_rejects_contradictory_direction() {
+        // Regression: self 5, other 3 labelled Upward returned +1.4.
+        assert!(social_comparison_shift(5.0, 3.0, ComparisonDirection::Upward).is_err());
+        assert!(social_comparison_shift(3.0, 5.0, ComparisonDirection::Downward).is_err());
+        assert!(social_comparison_shift(5.0, 3.0, ComparisonDirection::Lateral).is_ok());
+    }
+
+    #[test]
+    fn test_social_impact_reference_and_exponent_bounds() {
+        // 20 / 4^0.5 = 10.
+        assert!((social_impact_diffusion(20.0, 4, 0.5).unwrap() - 10.0).abs() < 1e-12);
+        assert!(social_impact(1.0, 4, -2.0).is_err());
+        assert!(social_impact(1.0, 4, 1.5).is_err());
+        assert!(social_impact(-1.0, 4, 0.5).is_err());
+        assert!(social_impact_diffusion(20.0, 4, 0.0).is_err());
+    }
+
+    #[test]
+    fn test_kelley_mcarthur_circumstance_pattern() {
+        // Low consensus, high distinctiveness, low consistency -> circumstance.
+        let info = CovariationInfo {
+            consensus: 0.1,
+            distinctiveness: 0.9,
+            consistency: 0.1,
+        };
+        assert_eq!(kelley_attribution(&info), AttributionType::Circumstantial);
     }
 }
