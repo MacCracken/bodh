@@ -1,0 +1,163 @@
+"""Readers of the functional spec, rust-old/src (bodh 1.1.0), as text (ADR 0001: never built or run).
+
+gen.py's reading. validate.py has its own, written separately (port plan §3.2), and the two must agree.
+
+- `library_text(path)`: a module's library code, without its `#[cfg(test)] mod tests` and without comments.
+- `constants(root)`: every `const` item of the library code, top-level or local to a fn, scalar or `[f64; N]`, as
+  path → value, plus every Rust std float constant the code names. A path is `module::NAME`, `module::fn::NAME` for a
+  fn-local one, and `module::fn::NAME[k]` for an array element; a std constant is `f64::EPSILON`.
+- `public_constants(root)`: the paths of the `pub const` items at a module's top level.
+
+A float literal is read with Python's `float()`, which rounds a decimal correctly, as rustc does."""
+import math
+import re
+import sys
+from pathlib import Path
+
+STD_CONSTANTS = [  # (path, the spellings that name it, value)
+    ("f64::EPSILON", ["f64::EPSILON"], sys.float_info.epsilon),
+    ("f64::MIN_POSITIVE", ["f64::MIN_POSITIVE"], sys.float_info.min),
+    ("f64::MAX", ["f64::MAX"], sys.float_info.max),
+    ("f64::INFINITY", ["f64::INFINITY"], math.inf),
+    ("f64::NEG_INFINITY", ["f64::NEG_INFINITY"], -math.inf),
+    ("f64::NAN", ["f64::NAN"], math.nan),
+    ("f64::consts::PI", ["consts::PI"], math.pi),
+    ("f64::consts::E", ["consts::E"], math.e),
+    ("f64::consts::SQRT_2", ["consts::SQRT_2"], math.sqrt(2.0)),
+    ("f64::consts::FRAC_PI_2", ["consts::FRAC_PI_2"], math.pi / 2),
+    ("f64::consts::FRAC_PI_4", ["consts::FRAC_PI_4"], math.pi / 4),
+    ("f64::consts::LN_2", ["consts::LN_2"], math.log(2.0)),
+]
+
+
+def modules(root):
+    """(module name, path) for every library source file, sorted by name."""
+    return sorted((p.stem, p) for p in (Path(root) / "rust-old" / "src").glob("*.rs"))
+
+
+def strip_comments(text):
+    """The text with every `//` comment (doc comments included) and `/* */` block removed, string and char literals
+    kept intact. Line breaks are kept, so line numbers survive."""
+    out = []
+    k, n = 0, len(text)
+    while k < n:
+        c = text[k]
+        if c == '"':
+            j = k + 1
+            while j < n and text[j] != '"':
+                j += 2 if text[j] == "\\" else 1
+            out.append(text[k:j + 1])
+            k = j + 1
+        elif c == "'" and k + 2 < n and (text[k + 2] == "'" or (text[k + 1] == "\\" and "'" in text[k + 2:k + 6])):
+            j = text.index("'", k + 2)
+            out.append(text[k:j + 1])
+            k = j + 1
+        elif text.startswith("//", k):
+            j = text.find("\n", k)
+            k = n if j < 0 else j
+        elif text.startswith("/*", k):
+            j = text.index("*/", k + 2)
+            out.append("\n" * text.count("\n", k, j))
+            k = j + 2
+        else:
+            out.append(c)
+            k += 1
+    return "".join(out)
+
+
+def library_text(path):
+    text = Path(path).read_text(encoding="utf-8")
+    k = text.find("#[cfg(test)]\nmod tests")
+    if k >= 0:
+        text = text[:k]
+    return strip_comments(text)
+
+
+def rust_float(token):
+    t = token.strip().rstrip(",").replace("_", "")
+    if t.endswith("f64"):
+        t = t[:-3]
+    return float(t)
+
+
+def rust_int(token):
+    t = token.strip().rstrip(",").replace("_", "")
+    for suffix in ("usize", "u64", "u32", "i64", "i32"):
+        if t.endswith(suffix):
+            t = t[: -len(suffix)]
+    return int(t)
+
+
+_CONST = re.compile(r"^(\s*)(pub(?:\([a-z]+\))? )?const (\w+): ([^=]+?)\s*=\s*(.*)$")
+_FN = re.compile(r"^\s*(?:pub(?:\([a-z]+\))? )?(?:const )?fn (\w+)")
+
+
+def _enclosing_fn(lines, at):
+    """The fn a const at line `at` sits in, or None at a module's top level (or in an impl, with no fn)."""
+    indent = len(lines[at]) - len(lines[at].lstrip())
+    if indent == 0:
+        return None
+    for line in reversed(lines[:at]):
+        if not line.strip() or len(line) - len(line.lstrip()) >= indent:
+            continue
+        m = _FN.match(line)
+        if m:
+            return m.group(1)
+    return None
+
+
+def constants(root):
+    """Every const in rust-old/src's library code and every std float constant it names, path → value."""
+    out, texts = {}, []
+    for module, path in modules(root):
+        text = library_text(path)
+        texts.append(text)
+        lines = text.split("\n")
+        k = 0
+        while k < len(lines):
+            m = _CONST.match(lines[k])
+            if not m:
+                k += 1
+                continue
+            name, ty, rhs = m.group(3), m.group(4).strip(), m.group(5).strip()
+            scope = _enclosing_fn(lines, k)
+            base = f"{module}::{scope}" if scope else module
+            if ty.startswith("[f64;"):
+                count = int(ty[len("[f64;"):].rstrip("]").strip())
+                k += 1
+                values = []
+                while lines[k].strip() != "];":
+                    if lines[k].strip():
+                        values.append(rust_float(lines[k]))
+                    k += 1
+                if len(values) != count:
+                    raise ValueError(f"{base}::{name}: {len(values)} values for [f64; {count}]")
+                for idx, val in enumerate(values):
+                    out[f"{base}::{name}[{idx}]"] = val
+                k += 1
+                continue
+            expr = rhs.rstrip(";")
+            out[f"{base}::{name}"] = rust_float(expr) if ty == "f64" else rust_int(expr)
+            k += 1
+    for path, spellings, value in STD_CONSTANTS:
+        if any(re.search(re.escape(sp) + r"(?![A-Za-z0-9_])", t) for sp in spellings for t in texts):
+            out[path] = value
+    return out
+
+
+def public_constants(root):
+    """`pub const` items at a module's top level: the public constants (decision's five TK92 values)."""
+    out = set()
+    for module, path in modules(root):
+        for line in library_text(path).split("\n"):
+            m = re.match(r"pub const (\w+):", line)
+            if m:
+                out.add(f"{module}::{m.group(1)}")
+    return out
+
+
+if __name__ == "__main__":
+    root = Path(sys.argv[1] if len(sys.argv) > 1 else ".")
+    pub = public_constants(root)
+    for p, val in constants(root).items():
+        print(("pub " if p in pub else "    ") + p, repr(val))

@@ -1,0 +1,136 @@
+# parity_math.cyr — Rust 1.100's f64 semantics for the parity harness's math rows (port plan §5 steps 4 and 7).
+#
+# Test-side for now: the `_bdh_*` helpers ADR 0003 item 3 names, which tests/parity.tcyr checks against every class-A
+# and -B row of tests/golden/math.tsv, beside the stdlib's counterparts as ungated shadow lines. M1 moves them into
+# src/mathx.cyr, where the library calls them; until then nothing in src/ uses them. Where the stdlib already has
+# Rust's semantics (sqrt, abs) the builtins are used directly. docs/development/port-parity.md §0 records what the
+# check found.
+
+# 1 if x is a NaN: the exponent all ones and a non-zero fraction, as a bit test, so every NaN pattern counts, a
+# signalling or negative one included. Mirrors `f64::is_nan`.
+#must_use
+#pure
+fn _bdh_is_nan(x: f64): i64 {
+    var b = load64(&x);
+    if ((b & 0x7FFFFFFFFFFFFFFF) > 0x7FF0000000000000) { return 1; }
+    return 0;
+}
+
+# 1 if x is finite: the exponent is not all ones. Mirrors `f64::is_finite`.
+#must_use
+#pure
+fn _bdh_is_finite(x: f64): i64 {
+    var b = load64(&x);
+    if ((b & 0x7FF0000000000000) != 0x7FF0000000000000) { return 1; }
+    return 0;
+}
+
+# 1 if x is normal: the exponent is neither all zeros (zero, subnormal) nor all ones (infinity, NaN). Mirrors
+# `f64::is_normal`.
+#must_use
+#pure
+fn _bdh_is_normal(x: f64): i64 {
+    var e = load64(&x) & 0x7FF0000000000000;
+    if (e == 0 || e == 0x7FF0000000000000) { return 0; }
+    return 1;
+}
+
+# The larger of a and b, as rustc lowers `a.max(b)`: a NaN operand is ignored (NaN only when both are), and equal
+# operands, +0 and -0 included, give b. Mirrors `f64::max`.
+#must_use
+#pure
+fn _bdh_max(a: f64, b: f64): f64 {
+    if (b != b) { return a; }
+    if (a > b) { return a; }
+    return b;
+}
+
+# The smaller of a and b, with _bdh_max's NaN and equal-operand rules. Mirrors `f64::min`.
+#must_use
+#pure
+fn _bdh_min(a: f64, b: f64): f64 {
+    if (b != b) { return a; }
+    if (a < b) { return a; }
+    return b;
+}
+
+# Rust's `x.clamp(lo, hi)`: the same two comparisons in the same order, so a NaN x passes through and a zero keeps its
+# sign. Rust panics when lo > hi or a bound is NaN; bodh's bounds are literals, so no call site reaches that. Mirrors
+# `f64::clamp`.
+#must_use
+#pure
+fn _bdh_clamp(x: f64, lo: f64, hi: f64): f64 {
+    var r: f64 = x;
+    if (r < lo) { r = lo; }
+    if (r > hi) { r = hi; }
+    return r;
+}
+
+# bodh 1.1.0's `math::clamp01`: `x.max(0.0).min(1.0)`, so NaN gives 0.0.
+#must_use
+#pure
+fn _bdh_clamp01(x: f64): f64 {
+    var a: f64 = _bdh_max(x, 0.0);
+    var r: f64 = _bdh_min(a, 1.0);
+    return r;
+}
+
+# The sum of the n f64s at p, folded left to right from -0.0, as Rust's `Iterator::sum` for f64.
+#must_use
+fn _bdh_sum(p, n): f64 {
+    var s: f64 = -0.0;
+    for (var k = 0; k < n; k = k + 1) {
+        var v: f64 = load64(p + k * 8);
+        s = s + v;
+    }
+    return s;
+}
+
+# A u64 word as the nearest f64, ties to even. Below 2^63 the signed conversion is that; at or above, the word halved
+# with a sticky bit (the dropped bit ORed in) converts with the same rounding at half the value, and doubling is
+# exact. Mirrors `n as f64` for a usize (pramana's _pmn_u64_to_f64).
+#must_use
+#pure
+fn _bdh_u64_to_f64(n): f64 {
+    if (n >= 0) {
+        var r: f64 = f64_from(n);
+        return r;
+    }
+    var h = (n >> 1) | (n & 1);
+    var f: f64 = f64_from(h);
+    var r2: f64 = f + f;
+    return r2;
+}
+
+# a + b as u64 words, saturating at u64::MAX (the word -1): the carry out of bit 63 is the majority of the two top
+# bits and the inverted sum's. The stdlib's `+|` saturates signed i64, which is not usize's rule. Mirrors
+# `usize::saturating_add`.
+#must_use
+#pure
+fn _bdh_usize_sat_add(a, b): i64 {
+    var s = a + b;
+    var carry = ((a & b) | ((a | b) & (~s))) >> 63;
+    if (carry != 0) { return 0 - 1; }
+    return s;
+}
+
+# a + b in f32, each an f32 value widened to f64 (exactly): narrowed back exactly, added in f32, widened. Mirrors f32
+# `+` (score_dimension's reverse keying).
+#must_use
+fn _bdh_f32_add(a: f64, b: f64): f64 {
+    var x: f32 = a;
+    var y: f32 = b;
+    var s: f32 = x + y;
+    var w: f64 = f32_to(s);
+    return w;
+}
+
+# a - b in f32, as _bdh_f32_add. Mirrors f32 `-`.
+#must_use
+fn _bdh_f32_sub(a: f64, b: f64): f64 {
+    var x: f32 = a;
+    var y: f32 = b;
+    var s: f32 = x - y;
+    var w: f64 = f32_to(s);
+    return w;
+}

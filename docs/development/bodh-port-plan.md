@@ -20,7 +20,9 @@
 >
 > 🟡 **Status:** planned 2026-12-02. The maintainer **accepted D1–D13** (§0.2) the same day ("Accept all"), and
 > [ADR 0001](../adr/0001-cyrius-port-with-python-oracle.md) records them, with ADRs 0002–0004. **M0 part 1 is done**
-> (steps 0–2: the Rust benchmark column, the `cyrius port` scaffold, the repairs); next is part 2, steps 3–7.
+> (steps 0–2: the Rust benchmark column, the `cyrius port` scaffold, the repairs), and **part 2** (steps 3–7: the
+> manifest, the Python/MPFR oracle with its 21,363-row corpus, the generated constants, the parity harness and the
+> math check, [`port-parity.md`](port-parity.md) §0–2); next is part 3, steps 8–10.
 
 | Thing | Value | Source |
 |---|---|---|
@@ -90,7 +92,7 @@ Each row gives the decision taken (the recommendation, accepted as written) and 
 
 - **Sibling ports** (method and code to vendor):
   - **pramana 2.0.1**: the closest model. A statistics crate, Python-proven since its ADR 010. Copy `scripts/golden/`
-    (`gen.py`, `emit/`, `validate.py`, `mpfr_ref.py`, `probe_tables.py`), `tests/parity.tcyr`,
+    (`gen.py`, `emit/`, `validate.py`, `mpfr_ref.py`), `tests/parity.tcyr`,
     `tests/parity_core.cyr`, `tests/ulp.cyr`, `scripts/surface_parity.py`, `scripts/rust_test_ledger.py`,
     `scripts/upstream_ledger.py`, `src/crmath*.cyr` (log1p, log2), `src/mathx.cyr` (the Rust f64 surface),
     `src/pool.cyr`, `src/json.cyr` and `src/fmtf.cyr`.
@@ -236,13 +238,13 @@ against it:
 
 | File | Role |
 |---|---|
-| `gen.py` | Writes `tests/golden/<module>.tsv` and the generated Cyrius sources (`src/constants.cyr`, `src/<module>_data.cyr`). `--only`, `--digests`, `--compare DIR` |
+| `gen.py` | Writes `tests/golden/<module>.tsv` and the generated Cyrius sources (`src/constants.cyr`, `tests/constants_rows.cyr`, from the science milestones `src/<module>_data.cyr`). `--only`, `--check`, `--digests`, `--write-digests` |
+| `rustsrc.py` | The first reading of `rust-old/src`: library code without tests or comments, every `const`, every std constant named |
 | `emit/m_<module>.py` | One per module: its input grid and its outputs from the model |
-| `emit/models.py`, `emit/tsv.py`, `emit/grids.py` | The shared models, the TSV format-1 codec, and the edge sets and seeded grids |
-| `validate.py` | The second model of every row, and every generated value against the source |
+| `emit/semantics.py`, `emit/tsv.py`, `emit/grids.py` | The first model of Rust's f64 semantics, the TSV format-1 codec, and the edge sets and seeded grids |
+| `validate.py` | The second reading and model of every row, written apart with other methods (a brace-tracking token scanner, exact rational arithmetic); refuses a correction overlay |
 | `mpfr_ref.py` | The MPFR binding (`ctypes`), its self-checks, and the class-C cross-check |
 | `cr_verify.py` | The vendored primitives against MPFR: ≥ 1M arguments per function, per target (rasayan's) |
-| `probe_tables.py` | Compiles the generated constants and checks each against its row |
 | `digests.txt` | One sha256 per corpus file (D12) |
 | `../surface_parity.py`, `../rust_test_ledger.py`, `../upstream_ledger.py` | Every Rust `pub fn` has a counterpart; every Rust test is carried or folded into rows; every stand-in has a ledger row |
 
@@ -254,8 +256,8 @@ against it:
 - **No dependency beyond Python 3's standard library and libmpfr**: no pip packages, no mpmath, no numpy. Both are
   already on every build host and CI runner.
 - **TSV format 1**, shared with every sibling harness: `fn  class  inputs  outputs  note`, an f64 as `f:<16 hex>`,
-  an integer as `i:`, an error as `E:<Variant>`. bodh adds an f32 token at M0 step 5, since no sibling corpus has f32
-  inputs.
+  an integer as `i:`, an error as `E:<Variant>`. An f32 travels as the f64 it widens to, exactly (`f:`), as rasayan's
+  sharira rows did, so the format needs no new token (decided at M0 step 5).
 
 ### 3.4 Reference values (class R)
 
@@ -365,13 +367,19 @@ New rows are appended, never renumbered.
    `is_finite`, `is_nan`, `is_normal`, the −0.0 `sum` seed, `usize as f64` past 2⁵³, `saturating_add`, f32 rounding
    and widening, and signed zeros.
 5. **The oracle** (§3): `scripts/golden/` from pramana's, cut to bodh. In M0 it covers the constants and a math
-   sweep, every primitive over bodh's argument ranges and the special values. It fixes the f32 token, and writes
-   `validate.py`'s readers of `rust-old/src`.
-6. **Constants and tables**: `src/constants.cyr` (the 5 public consts, each under its Rust doc comment) and the
-   `*_data.cyr` files, generated, with a completeness proof that every `const` and literal table is covered, and
-   `probe_tables.py` compiling each.
-7. **The parity harness**: `tests/parity.tcyr`, `tests/parity_core.cyr` and `tests/ulp.cyr`, from pramana. Each row
-   is ok, FAILED, measured, accepted or pending; the exit code is the number of failing modules.
+   sweep, every primitive over bodh's argument ranges and the special values, and `validate.py`'s readers of
+   `rust-old/src`. ✅ Done in part 2: `constants.tsv` 60 rows, `math.tsv` 21,303.
+6. **Constants and tables**: `src/constants.cyr`, generated, covering every `const` item of the library code (the 5
+   public TK92 consts, each under its Rust doc comment, the 48 AS241 coefficients, the 7 std constants), which two
+   independent readings of the source agree on. The generated `tests/constants_rows.cyr` lets the harness read each
+   value back through the compiler, which replaces pramana's `probe_tables.py`. The literal tables inside `match` arms
+   (Stevens exponents, regulation effectiveness, canonical affects, age ranges, coping peaks) are generated into each
+   module's `*_data.cyr` at its milestone. ✅ Done in part 2: 60 of 60 bit-identical.
+7. **The parity harness**: `tests/parity.tcyr`, `tests/parity_core.cyr` and `tests/ulp.cyr`, from rasayan's (its
+   zero-sign rule; its corrected-oracle path kept but inert, since bodh writes no correction file). Each row is ok,
+   FAILED, measured, accepted or pending; the exit code is the number of failing modules. Step 4's math check runs as
+   its `math` module, with the stdlib's counterparts as shadow lines. ✅ Done in part 2: 5,825 ok, 0 failed, 15,538
+   class-C rows measured (`port-parity.md` §0, §2a).
 8. **Baselines on three targets** and `scripts/gates.sh` (rasayan's). Check each target's summary line, because wine
    truncates output under load and still exits 0.
 9. **Probes** (`scripts/probes/`, written up in `docs/development/port-parity.md`):
@@ -453,7 +461,7 @@ independent model written side by side, compared, gated, then a summary and a re
 | `ln_1p` | 1 (`smoothing_alpha_to_stability`) | `_bdh_cr_log1p` | pramana `src/crmath_ext.cyr` | C |
 | `log2` | 3 (Fitts, Hick) | `_bdh_cr_log2` | pramana `src/crmath_ext.cyr` | C |
 | `tanh` | 1 (`z_score_to_valence`) | `_bdh_cr_tanh` | ushma `src/mathx.cyr` | C |
-| `sqrt` | 10 | builtin `f64_sqrt` | — | B |
+| `sqrt` | 10 | builtin `f64_sqrt` (correctly rounded, so its rows are class A) | — | A |
 | `powi(x, 2)` | 4 | `x * x` | — | B |
 | `powi(ease, n)` | 1 | `_bdh_cr_pow(ease, n)` (D5) | — | C |
 | `clamp`, `max`, `min`, `clamp01` | 24, 7, 3, 2 | `_bdh_clamp`, `_bdh_max`, `_bdh_min`, `_bdh_clamp01`, with Rust's NaN semantics | pramana `src/mathx.cyr` | A |
@@ -597,7 +605,7 @@ struct calls, and `f64_parse` dropping exponent digits.
 
 | Milestone | Status | Golden rows | Rust tests carried | Benches | Notes |
 |---|---|---|---|---|---|
-| M0 Freeze, scaffold, oracle, probes | 🟡 part 1 done 2026-12-02 (steps 0–2); part 2 next (steps 3–7) | — | — | Rust column recorded: 48 rows on 1.1.0's sources (`rust-old/bench-history.csv`, `8a18564`) | D1–D13 accepted (ADR 0001); ADRs 0002–0004 written; the run was under load, so the record takes the faster of two runs of the same sources (`state.md`) |
+| M0 Freeze, scaffold, oracle, probes | 🟡 parts 1 (steps 0–2) and 2 (steps 3–7) done 2026-12-02; part 3 next (steps 8–10) | constants 60, math 21,303 (C 15,538 measured on the stdlib until P5; A and B 5,825, all ok) | — | Rust column recorded: 48 rows on 1.1.0's sources (`rust-old/bench-history.csv`, `8a18564`) | D1–D13 accepted (ADR 0001); ADRs 0002–0004 written; the run was under load, so the record takes the faster of two runs of the same sources (`state.md`) |
 | M1 Foundation | ⬜ planned | — | 12 (error 8, math 4) | — | |
 | M2 Closed forms | ⬜ planned | — | 109 | — | |
 | M3 Cognition and memory | ⬜ planned | — | 86 | — | |

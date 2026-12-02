@@ -16,6 +16,13 @@ functional spec, frozen in `rust-old/`; the oracle is Python with MPFR, and no R
 - M0 steps 0–2: the Rust benchmark column recorded on 1.1.0's sources; `cyrius port` scaffold, with the Rust crate,
   its workflows, scripts, README and architecture overview moved to `rust-old/`; `CLAUDE.md` translated to Cyrius;
   ADRs 0001–0004 accepted (the port, the API divergences, correct rounding, serde_json-compatible JSON).
+- M0 steps 3–7: the full `cyrius.cyml` (dead-code elimination, `[lib]` → `dist/bodh.cyr`); the oracle,
+  `scripts/golden/` (Python 3 standard library and MPFR, no Rust): the format-1 corpus `constants.tsv` (60 rows) and
+  `math.tsv` (21,303), generated and never committed, with its digests committed, and re-derived by an independent
+  second model (`validate.py`); `src/constants.cyr` generated from `rust-old/src`; the parity harness
+  (`tests/parity.tcyr`, from rasayan's) with the math check as its `math` module: Rust's f64 semantics reproduced by
+  the `_bdh_*` candidates on every class-A and -B row, where the stdlib's `f64_max` / `f64_min` and `f64_from` differ
+  (`docs/development/port-parity.md`); CI generates the corpus before testing and runs the reference checks.
 
 ## [1.1.0] - 2026-12-01
 

@@ -1,0 +1,498 @@
+"""The second reading (port plan §3.2): re-derives every golden row from rust-old/src and MPFR, independently of gen.py's
+emitters, and fails on any difference.
+
+    python3 -I -B scripts/golden/validate.py .
+
+Written apart from gen.py on purpose, with other methods wherever there is a choice:
+- constants: a token scanner that tracks braces to find each `const` and the fn around it (gen.py's rustsrc.py reads
+  line by line with regular expressions);
+- exact operations (f64 `+`, `x · x`, sums, `usize as f64`, f32 `+` / `-`): exact rational arithmetic rounded by this
+  file's own round-to-nearest-even, with IEEE's signed-zero and special-value rules written out (gen.py uses the
+  hardware's float operations and struct packing);
+- sqrt: a result is checked by bracketing, (r − ½ulp)² < x < (r + ½ulp)², in exact arithmetic, never recomputed;
+- Rust's max / min / clamp from their documented definitions, on the bit patterns;
+- class C: MPFR through mpfr_ref.py's binding, the one shared piece (a mechanical call).
+
+Every module's rows are also checked for format: header, row count, classes, and the class each fn must have."""
+import math
+import struct
+import sys
+from fractions import Fraction
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import mpfr_ref  # noqa: E402
+
+MODULES = ["constants", "math"]
+U64 = (1 << 64) - 1
+
+# ── tokens ──
+
+
+def bits(x):
+    return struct.unpack("<Q", struct.pack("<d", x))[0]
+
+
+def from_bits(w):
+    return struct.unpack("<d", struct.pack("<Q", w & U64))[0]
+
+
+def same(a, b):
+    """Class A on floats: identical bits, or both NaN."""
+    return (a != a and b != b) or bits(a) == bits(b)
+
+
+def parse_token(t):
+    if t.startswith("f:"):
+        if len(t) != 18:
+            raise ValueError(f"bad f64 token {t!r}")
+        return from_bits(int(t[2:], 16))
+    if t.startswith("i:"):
+        return int(t[2:])
+    if t.startswith("v:"):
+        return ("v", int(t[2:]))
+    if t[:2] in ("s:", "e:", "E:", "n:"):
+        return t
+    raise ValueError(f"bad token {t!r}")
+
+
+def parse_list(field):
+    return [] if field == "-" else [parse_token(t) for t in field.split(" ")]
+
+
+def read_corpus(path, module):
+    lines = path.read_text(encoding="utf-8").split("\n")
+    if lines[-1] != "":
+        raise ValueError("no final newline")
+    lines = lines[:-1]
+    want_head = f"# bodh golden corpus, format 1: {module}"
+    if lines[0] != want_head:
+        raise ValueError(f"line 1 is not {want_head!r}")
+    if not lines[4].startswith("# rows: "):
+        raise ValueError("line 5 is not the row count")
+    body = lines[5:]
+    if int(lines[4][len("# rows: "):]) != len(body):
+        raise ValueError("the row count does not match the rows")
+    rows = []
+    for k, line in enumerate(body, start=6):
+        parts = line.split("\t")
+        if len(parts) != 5:
+            raise ValueError(f"line {k}: {len(parts)} fields")
+        fn, cls, ins, outs, _note = parts
+        if cls not in ("A", "B", "C", "R"):
+            raise ValueError(f"line {k}: class {cls!r}")
+        rows.append((k, fn, cls, parse_list(ins), parse_list(outs)))
+    return rows
+
+
+# ── exact rounding ──
+
+F64 = (53, -1022, 1023)
+F32 = (24, -126, 127)
+
+
+def round_rational(q, fmt):
+    """q (a nonzero Fraction) rounded to the binary format (precision, emin, emax), to nearest, ties to even, with
+    gradual underflow and overflow to ±∞. Returns a float (binary32 values are binary64-representable exactly)."""
+    prec, emin, emax = fmt
+    neg = q < 0
+    a = -q if neg else q
+    e = a.numerator.bit_length() - a.denominator.bit_length()
+    if Fraction(2) ** e > a:
+        e -= 1
+    quantum = max(e, emin) - (prec - 1)
+    scaled = a / Fraction(2) ** quantum
+    n = scaled.numerator // scaled.denominator
+    rem = scaled - n
+    if rem > Fraction(1, 2) or (rem == Fraction(1, 2) and n % 2 == 1):
+        n += 1
+    value = Fraction(n) * Fraction(2) ** quantum
+    if value >= Fraction(2) ** (emax + 1):
+        r = math.inf
+    else:
+        r = float(value)
+    return -r if neg else r
+
+
+def ieee_add(a, b, fmt):
+    """a + b in the binary format, IEEE 754: NaN in, NaN out; ∞ − ∞ is NaN; an exact zero is −0 only when both
+    operands are −0 (round to nearest)."""
+    if a != a or b != b:
+        return math.nan
+    if math.isinf(a) or math.isinf(b):
+        if math.isinf(a) and math.isinf(b) and (a > 0) != (b > 0):
+            return math.nan
+        return a if math.isinf(a) else b
+    q = Fraction(a) + Fraction(b)
+    if q == 0:
+        both_neg = math.copysign(1.0, a) < 0 and math.copysign(1.0, b) < 0
+        return -0.0 if both_neg else 0.0
+    return round_rational(q, fmt)
+
+
+def ieee_square(x):
+    if x != x:
+        return math.nan
+    if math.isinf(x):
+        return math.inf
+    if x == 0.0:
+        return 0.0
+    return round_rational(Fraction(x) ** 2, F64)
+
+
+def sqrt_is_correct(x, r):
+    """Whether r is IEEE sqrt(x): the specials by rule, a finite positive result by bracketing."""
+    if x != x or x < 0.0:
+        return r != r
+    if x == 0.0 or math.isinf(x):
+        return bits(r) == bits(x)
+    if not (r > 0.0 and math.isfinite(r)):
+        return False
+    lo, hi = from_bits(bits(r) - 1), from_bits(bits(r) + 1)
+    below, above = (Fraction(r) + Fraction(lo)) / 2, (Fraction(r) + Fraction(hi)) / 2
+    fx = Fraction(x)
+    # Inside the rounding interval; a sqrt of a double is never exactly at a midpoint.
+    return below * below < fx < above * above
+
+
+# ── Rust's semantics, from their documented definitions, on bit patterns ──
+
+
+def is_nan_b(w):
+    return (w >> 52) & 0x7FF == 0x7FF and w & ((1 << 52) - 1) != 0
+
+
+def is_finite_b(w):
+    return (w >> 52) & 0x7FF != 0x7FF
+
+
+def is_normal_b(w):
+    ex = (w >> 52) & 0x7FF
+    return ex not in (0, 0x7FF)
+
+
+def rust_maxmin(want_max, x, y):
+    """`f64::max` / `min` (maxNum / minNum): NaN yields the other operand; two equal operands (±0 and ∓0 included)
+    yield the second, the rule the siblings measured and the port follows; else the larger (smaller)."""
+    if x != x:
+        return y
+    if y != y:
+        return x
+    if x == y:
+        return y
+    if want_max:
+        return y if Fraction(y) > Fraction(x) or math.isinf(y) and y > 0 or math.isinf(x) and x < 0 else x
+    return y if Fraction(y) < Fraction(x) or math.isinf(y) and y < 0 or math.isinf(x) and x > 0 else x
+
+
+def rust_maxmin_safe(want_max, x, y):
+    if math.isinf(x) or math.isinf(y):
+        if x != x:
+            return y
+        if y != y:
+            return x
+        if x == y:
+            return y
+        bigger = x if x > y else y
+        smaller = y if x > y else x
+        return bigger if want_max else smaller
+    return rust_maxmin(want_max, x, y)
+
+
+def rust_clamp(x, lo, hi):
+    """`f64::clamp`: `assert!(min <= max); let mut x = self; if x < min { x = min; } if x > max { x = max; } x`."""
+    assert lo <= hi
+    if x < lo:
+        x = lo
+    if x > hi:
+        x = hi
+    return x
+
+
+def rust_sum(xs):
+    acc = -0.0
+    for x in xs:
+        acc = ieee_add(acc, x, F64)
+    return acc
+
+
+def usize_as_f64(n):
+    n &= U64
+    return 0.0 if n == 0 else round_rational(Fraction(n), F64)
+
+
+def f32_value_ok(x):
+    """x is exactly a binary32 value (an f32 widened)."""
+    if x != x or math.isinf(x) or x == 0.0:
+        return True
+    return round_rational(Fraction(x), F32) == x
+
+
+# ── constants: a token scanner with brace tracking ──
+
+STD = {("f64", "EPSILON"): sys.float_info.epsilon, ("f64", "MIN_POSITIVE"): sys.float_info.min,
+       ("f64", "MAX"): sys.float_info.max, ("f64", "INFINITY"): math.inf, ("f64", "NEG_INFINITY"): -math.inf,
+       ("f64", "NAN"): math.nan, ("consts", "PI"): math.pi, ("consts", "E"): math.e,
+       ("consts", "SQRT_2"): math.sqrt(2.0), ("consts", "FRAC_PI_2"): math.pi / 2,
+       ("consts", "FRAC_PI_4"): math.pi / 4, ("consts", "LN_2"): math.log(2.0)}
+
+
+def lex(text):
+    """Rust tokens: identifiers, numbers (with `_` and exponents), and punctuation; comments, strings and chars
+    skipped."""
+    toks, k, n = [], 0, len(text)
+    while k < n:
+        c = text[k]
+        if c.isspace():
+            k += 1
+        elif text.startswith("//", k):
+            k = text.find("\n", k)
+            k = n if k < 0 else k
+        elif text.startswith("/*", k):
+            k = text.index("*/", k) + 2
+        elif c == '"':
+            k += 1
+            while text[k] != '"':
+                k += 2 if text[k] == "\\" else 1
+            k += 1
+            toks.append(("str", ""))
+        elif c == "'" and (text[k + 2:k + 3] == "'" or text[k + 1] == "\\"):
+            k = text.index("'", k + 2) + 1
+            toks.append(("str", ""))
+        elif c.isalpha() or c == "_":
+            j = k
+            while j < n and (text[j].isalnum() or text[j] == "_"):
+                j += 1
+            toks.append(("id", text[k:j]))
+            k = j
+        elif c.isdigit():
+            j = k
+            while j < n and (text[j].isalnum() or text[j] in "_." or (text[j] in "+-" and text[j - 1] in "eE")):
+                if text[j] == "." and not (j + 1 < n and text[j + 1].isdigit()):
+                    break
+                j += 1
+            toks.append(("num", text[k:j]))
+            k = j
+        elif text.startswith("::", k):
+            toks.append(("p", "::"))
+            k += 2
+        else:
+            toks.append(("p", c))
+            k += 1
+    return toks
+
+
+def num_value(t, as_float):
+    t = t.replace("_", "")
+    for suf in ("f64", "usize", "u64", "u32", "i64", "i32"):
+        if t.endswith(suf):
+            t = t[: -len(suf)]
+            break
+    return float(t) if as_float else int(t)
+
+
+def scan_constants(module, text):
+    if "\n#[cfg(test)]\nmod tests" in text:
+        text = text[: text.index("\n#[cfg(test)]\nmod tests")]
+    toks = lex(text)
+    out, std_seen = {}, set()
+    depth = 0
+    fn_stack = []          # (fn name, depth at which its body opened)
+    pending_fn = None
+    k = 0
+    while k < len(toks):
+        kind, val = toks[k]
+        if kind == "id" and val == "fn" and toks[k + 1][0] == "id":
+            pending_fn = toks[k + 1][1]
+        elif kind == "p" and val == "{":
+            depth += 1
+            if pending_fn is not None:
+                fn_stack.append((pending_fn, depth))
+                pending_fn = None
+        elif kind == "p" and val == "}":
+            if fn_stack and fn_stack[-1][1] == depth:
+                fn_stack.pop()
+            depth -= 1
+        elif kind == "p" and val == ";":
+            pending_fn = None   # a fn declaration without a body (trait item)
+        elif kind == "id" and val == "const" and toks[k + 1][0] == "id" and toks[k + 2] == ("p", ":"):
+            name = toks[k + 1][1]
+            scope = fn_stack[-1][0] if fn_stack else None
+            base = f"{module}::{scope}" if scope else module
+            j = k + 3
+            if toks[j] == ("p", "["):
+                # [f64; N] = [ v, v, ... ];
+                count = int(toks[j + 3][1])
+                j += 5   # past `[ f64 ; N ]`
+                assert toks[j] == ("p", "="), toks[j]
+                j += 2   # past `= [`
+                vals = []
+                while toks[j] != ("p", "]"):
+                    if toks[j][0] == "num":
+                        vals.append(num_value(toks[j][1], True))
+                    j += 1
+                assert len(vals) == count, (base, name, len(vals), count)
+                for idx, x in enumerate(vals):
+                    out[f"{base}::{name}[{idx}]"] = x
+            else:
+                ty = toks[j][1]
+                assert toks[j + 1] == ("p", "=") and toks[j + 2][0] == "num", (base, name, toks[j:j + 3])
+                out[f"{base}::{name}"] = num_value(toks[j + 2][1], ty == "f64")
+            k = j
+        elif kind == "id" and k + 2 < len(toks) and toks[k + 1] == ("p", "::") and toks[k + 2][0] == "id":
+            key = (val, toks[k + 2][1])
+            if key in STD:
+                std_seen.add(key)
+        k += 1
+    return out, std_seen
+
+
+def independent_constants(root):
+    out, std = {}, set()
+    for p in sorted((root / "rust-old" / "src").glob("*.rs")):
+        consts, seen = scan_constants(p.stem, p.read_text(encoding="utf-8"))
+        out.update(consts)
+        std |= seen
+    for (head, name), val in STD.items():
+        if (head, name) in std:
+            out[f"f64::{name}" if head == "f64" else f"f64::consts::{name}"] = val
+    return out
+
+
+def check_constants(root, rows):
+    fails = []
+    ours = independent_constants(root)
+    theirs = {}
+    for k, fn, cls, ins, outs in rows:
+        if fn != "const" or cls != "A" or len(ins) != 1 or len(outs) != 1 or not str(ins[0]).startswith("s:"):
+            fails.append(f"line {k}: malformed constants row")
+            continue
+        from urllib.parse import unquote
+        theirs[unquote(ins[0][2:])] = outs[0]
+    for path in sorted(set(ours) ^ set(theirs)):
+        fails.append(f"{path}: {'rust-old/src only' if path in ours else 'constants.tsv only'}")
+    for path in sorted(set(ours) & set(theirs)):
+        a, b = ours[path], theirs[path]
+        ok = same(float(a), b) if isinstance(b, float) else (isinstance(a, int) and a == b)
+        if not ok:
+            fails.append(f"{path}: {a!r} in rust-old/src, {b!r} in constants.tsv")
+    return len(ours), fails
+
+
+# ── math ──
+
+CLASS_OF = {"f64::exp": "C", "f64::ln": "C", "f64::ln_1p": "C", "f64::log2": "C", "f64::powf": "C",
+            "f64::tanh": "C", "f64::atan2": "C", "f64::powi": "C", "f64::powi2": "B", "f64::sqrt": "A",
+            "f64::abs": "A", "f64::max": "A", "f64::min": "A", "f64::clamp": "A", "math::clamp01": "A",
+            "f64::is_finite": "A", "f64::is_nan": "A", "f64::is_normal": "A", "f64::sum": "A", "usize::as_f64": "A",
+            "usize::saturating_add": "A", "f32::add": "A", "f32::sub": "A"}
+MPFR_UNARY = {"f64::exp": "exp", "f64::ln": "ln", "f64::ln_1p": "ln_1p", "f64::log2": "log2", "f64::tanh": "tanh"}
+
+
+def expected_math(fn, ins):
+    """The value the row must hold, or a check function (for sqrt)."""
+    if fn in MPFR_UNARY:
+        return mpfr_ref.cr(MPFR_UNARY[fn], ins[0])
+    if fn == "f64::powf":
+        return mpfr_ref.cr2("powf", ins[0], ins[1])
+    if fn == "f64::atan2":
+        return mpfr_ref.cr2("atan2", ins[0], ins[1])
+    if fn == "f64::powi":
+        return mpfr_ref.cr2("powf", ins[0], float(ins[1]))
+    if fn == "f64::powi2":
+        return ieee_square(ins[0])
+    if fn == "f64::abs":
+        return from_bits(bits(ins[0]) & ~(1 << 63))
+    if fn in ("f64::max", "f64::min"):
+        return rust_maxmin_safe(fn == "f64::max", ins[0], ins[1])
+    if fn == "f64::clamp":
+        return rust_clamp(*ins)
+    if fn == "math::clamp01":
+        return rust_maxmin_safe(False, rust_maxmin_safe(True, ins[0], 0.0), 1.0)
+    if fn == "f64::is_finite":
+        return int(is_finite_b(bits(ins[0])))
+    if fn == "f64::is_nan":
+        return int(is_nan_b(bits(ins[0])))
+    if fn == "f64::is_normal":
+        return int(is_normal_b(bits(ins[0])))
+    if fn == "f64::sum":
+        n = ins[0][1]
+        assert len(ins) == n + 1
+        return rust_sum(ins[1:])
+    if fn == "usize::as_f64":
+        return usize_as_f64(ins[0])
+    if fn == "usize::saturating_add":
+        s = (ins[0] & U64) + (ins[1] & U64)
+        s = min(s, U64)
+        return s - (1 << 64) if s >= 1 << 63 else s
+    if fn in ("f32::add", "f32::sub"):
+        a, c = ins
+        assert f32_value_ok(a) and f32_value_ok(c), "an f32 input that is no binary32 value"
+        return ieee_add(a, c if fn == "f32::add" else -c, F32)
+    raise KeyError(fn)
+
+
+def check_math(rows):
+    fails = []
+    for k, fn, cls, ins, outs in rows:
+        if fn not in CLASS_OF:
+            fails.append(f"line {k}: unknown fn {fn}")
+            continue
+        if cls != CLASS_OF[fn]:
+            fails.append(f"line {k}: {fn} is class {cls}, must be {CLASS_OF[fn]}")
+        if len(outs) != 1:
+            fails.append(f"line {k}: {fn} has {len(outs)} outputs")
+            continue
+        got = outs[0]
+        if fn == "f64::sqrt":
+            if not sqrt_is_correct(ins[0], got):
+                fails.append(f"line {k}: sqrt({ins[0]!r}) = {got!r} is not correctly rounded")
+            continue
+        try:
+            want = expected_math(fn, ins)
+        except (AssertionError, KeyError, ValueError, IndexError) as exc:
+            fails.append(f"line {k}: {fn}{tuple(ins)}: malformed row ({exc})")
+            continue
+        ok = same(want, got) if isinstance(want, float) else want == got
+        if not ok:
+            fails.append(f"line {k}: {fn}{tuple(ins)} = {got!r}, the model gives {want!r}")
+    return fails
+
+
+def main(argv):
+    root = Path(argv[1] if len(argv) > 1 else ".").resolve()
+    gold = root / "tests" / "golden"
+    listed = [l for l in (gold / "modules.txt").read_text(encoding="utf-8").split("\n") if l and not l.startswith("#")]
+    total_fail = 0
+    # The reference is the accurate value itself (ADR 0001): no correction overlay may exist, so the harness's inherited
+    # corrected-oracle path stays inert.
+    for overlay in sorted(gold.glob("*.cr.tsv")):
+        print(f"{overlay.name}: a correction file; bodh's golden rows hold the accurate values themselves")
+        total_fail += 1
+    if listed != MODULES:
+        print(f"modules.txt lists {listed}, validate.py knows {MODULES}")
+        total_fail += 1
+    for module in MODULES:
+        try:
+            rows = read_corpus(gold / f"{module}.tsv", module)
+        except (OSError, ValueError) as exc:
+            print(f"{module}: unreadable: {exc}")
+            total_fail += 1
+            continue
+        if module == "constants":
+            n, fails = check_constants(root, rows)
+            detail = f"{n} constants read independently from rust-old/src"
+        else:
+            fails = check_math(rows)
+            detail = f"{len(rows)} rows re-derived"
+        print(f"{module}: {detail}; " + ("all match" if not fails else f"{len(fails)} FAIL"))
+        for line in fails[:20]:
+            print("  " + line)
+        total_fail += len(fails)
+    print(f"MPFR {mpfr_ref.VERSION}; " + ("validate: every row matches" if total_fail == 0 else f"validate: {total_fail} failures"))
+    return 1 if total_fail else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

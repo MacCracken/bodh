@@ -33,8 +33,20 @@ jobs:
             CYRIUS_VERSION="$CYRIUS_VERSION" sh
           echo "$HOME/.cyrius/bin" >> "$GITHUB_PATH"
 
+      - name: Install MPFR (the oracle's reference)
+        run: sudo apt-get update && sudo apt-get install -y libmpfr6
+
+      - name: Generate the golden corpus
+        # tests/golden/ is generated, never committed (port plan D12): Python transcriptions of rust-old/src with MPFR,
+        # no Rust (ADR 0001). The digests must be the committed ones, and the generated sources current.
+        run: |
+          python3 -I -B scripts/golden/gen.py .
+          python3 -I -B scripts/golden/gen.py . --digests
+          git diff --exit-code -- src/constants.cyr tests/constants_rows.cyr
+
       - name: Resolve dependencies
-        run: cyrius deps
+        # --locked: the resolution must match the committed cyrius.lock.
+        run: cyrius deps --locked
 
       - name: Build
         run: |
@@ -42,9 +54,41 @@ jobs:
           cyrius build src/main.cyr build/${{ github.event.repository.name }}
 
       - name: Test
-        # v5.6.28: bare `cyrius test` picks up the [build].test entry
-        # AND auto-discovers tests/*.tcyr — avoids the previous
-        # `cyrius test src/test.cyr` form that hard-failed when the
-        # stub didn't exist (Issue 1) and also wouldn't ever exercise
-        # tests/${proj}.tcyr.
+        # Bare `cyrius test` auto-discovers tests/*.tcyr, tests/parity.tcyr (the golden corpus replay) among them.
         run: cyrius test
+
+      - name: Test (bounds-checked)
+        run: cyrius test --bounds
+
+      - name: Bench
+        run: cyrius bench
+
+      - name: Audit (fmt, lint, docs, tests, bench)
+        # Not piped: the step must see audit's own exit status.
+        run: cyrius audit
+
+      - name: Bundle current
+        # dist/ is generated and committed: it must be what `cyrius distlib` writes now.
+        run: cyrius distlib --check
+
+  reference:
+    # The golden corpus against the second, independent model (port plan §3.2): Python and MPFR, no Rust toolchain.
+    # rust-old/ is read as text, never built or run (ADR 0001).
+    name: Reference (Python + MPFR)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+
+      - name: Install MPFR
+        run: sudo apt-get update && sudo apt-get install -y libmpfr6
+
+      - name: The MPFR binding's self-checks
+        run: python3 -I -B scripts/golden/mpfr_ref.py
+
+      - name: Generate the corpus; digests as committed
+        run: |
+          python3 -I -B scripts/golden/gen.py .
+          python3 -I -B scripts/golden/gen.py . --digests
+
+      - name: Every golden row against the second model
+        run: python3 -I -B scripts/golden/validate.py .
