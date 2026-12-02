@@ -2,5 +2,6 @@
 # these digests are. Regenerate the corpus, then: python3 -I -B scripts/golden/gen.py . --write-digests
 3197258e0a206418dc6e4be99bc6fc81a34ec467d74a5fa7fbd77d52b988250a  constants.tsv
 fcb1c5f69e8b409b64cc4f01c92e35c8088e862cab5c9f338998c5f712f8b27e  error.tsv
+99d223d1e356bb7061dc85a6c82f5b922a277e4bb1f77f32031eaa15bb04af66  json.tsv
 e12680b8d8e1fae787bdff54bd3143f9b7a932d3fe14830696e2233518e89c92  math.tsv
-d2e244d63229022593b904162ee9d22baa40faac0a6f64380cac76c1c733a98a  modules.txt
+b6b9e4897d8faa62b174e7363a495476f5a0198ad4dbf962dfdd850873d2b6ca  modules.txt

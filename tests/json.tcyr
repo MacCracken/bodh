@@ -1,0 +1,135 @@
+# json.tcyr — src/json.cyr's writers and the printers under them (M1 part 3a; ADR 0004).
+#
+# The golden json rows pin every value's text byte for byte; these check the writers' contracts: the forms serde_json
+# writes for each kind, the struct and variant helpers, the error codec's refusals, and a builder reused across writes.
+# The readers and 1.1.0's `test_error_serde_roundtrip` arrive with M1 part 3b.
+
+include "tests/lib.cyr"
+
+var t_sb = 0;
+
+# 1 if the builder holds exactly the C string want.
+#must_use
+fn t_is(sb, want): i64 {
+    var n = load64(sb + 8);
+    if (n != strlen(want)) { return 0; }
+    return memeq(load64(sb), want, n);
+}
+
+# Clears the shared builder and returns it.
+#must_use
+fn t_fresh(): i64 {
+    if (t_sb == 0) { t_sb = str_builder_new(); }
+    store64(t_sb + 8, 0);
+    return t_sb;
+}
+
+# Writes an f64 into a fresh builder; 1 if it reads `want`.
+#must_use
+fn t_f64(x: f64, want): i64 {
+    var sb = t_fresh();
+    if (_bdh_json_w_f64(sb, x) != BDH_ERR_NONE) { return 0; }
+    return t_is(sb, want);
+}
+
+# Writes an f32 into a fresh builder; 1 if it reads `want`.
+#must_use
+fn t_f32(x: f32, want): i64 {
+    var sb = t_fresh();
+    if (_bdh_json_w_f32(sb, x) != BDH_ERR_NONE) { return 0; }
+    return t_is(sb, want);
+}
+
+# Runs the writers' tests.
+fn main(): i64 {
+    alloc_init();
+
+    test_group("an f64 as serde_json writes it (2.0)");
+    var nzero: f64 = -0.0;
+    var nan: f64 = _BDH_F64_NAN;
+    var inf: f64 = _BDH_F64_INFINITY;
+    var tiny: f64 = 0.00001;
+    var small: f64 = 0.000001;
+    assert(t_f64(0.1, "0.1") == 1, "0.1");
+    assert(t_f64(1.0, "1.0") == 1, "an integer gets .0");
+    assert(t_f64(nzero, "-0.0") == 1, "-0.0");
+    assert(t_f64(1000000000000000.0, "1000000000000000.0") == 1, "1e15 is positional");
+    assert(t_f64(10000000000000000.0, "1e+16") == 1, "1e16 is 1e+16");
+    assert(t_f64(tiny, "0.00001") == 1, "1e-5 is positional");
+    assert(t_f64(small, "1e-6") == 1, "1e-6 is 1e-6");
+    assert(t_f64(nan, "null") == 1, "NaN is null");
+    assert(t_f64(inf, "null") == 1, "inf is null");
+
+    test_group("an f32 as serde_json writes it (2.0)");
+    var a: f32 = 0.1;
+    var b: f32 = 1000000000000.0;
+    var c: f32 = 10000000000000.0;
+    var d: f32 = 0.000001;
+    var e: f32 = 0.0000001;
+    var g: f32 = 0.7;
+    var h: f32 = 340282346638528859811704183484516925440.0;
+    var z: f32 = -0.0;
+    assert(t_f32(a, "0.1") == 1, "0.1f32 is 0.1, not its widening's digits");
+    assert(t_f32(b, "1000000000000.0") == 1, "1e12 is positional for an f32");
+    assert(t_f32(c, "1e+13") == 1, "1e13 is 1e+13 for an f32");
+    assert(t_f32(d, "0.000001") == 1, "1e-6 is positional for an f32");
+    assert(t_f32(e, "1e-7") == 1, "1e-7 is 1e-7 for an f32");
+    assert(t_f32(g, "0.7") == 1, "0.7f32");
+    assert(t_f32(h, "3.4028235e+38") == 1, "f32::MAX");
+    assert(t_f32(z, "-0.0") == 1, "-0.0f32");
+
+    test_group("integers, arrays, structs and variants (2.0)");
+    var sb = t_fresh();
+    assert_eq(_bdh_json_w_u64(sb, 0 - 1), BDH_ERR_NONE, "u64::MAX writes");
+    assert(t_is(sb, "18446744073709551615") == 1, "u64::MAX as unsigned decimal");
+    sb = t_fresh();
+    var ages: f64[3];
+    ages[0] = 1.5;
+    ages[1] = 10.0;
+    ages[2] = 0.25;
+    assert_eq(_bdh_json_w_vec_f64(sb, &ages, 3), BDH_ERR_NONE, "a Vec<f64> writes");
+    assert(t_is(sb, "[1.5,10.0,0.25]") == 1, "[1.5,10.0,0.25]");
+    sb = t_fresh();
+    assert_eq(_bdh_json_w_vec_f64(sb, 0, 0), BDH_ERR_NONE, "an empty Vec writes");
+    assert(t_is(sb, "[]") == 1, "[]");
+    assert_eq(_bdh_json_w_vec_f64(sb, 0, 2), BDH_ERR_INVALID_PARAMETER, "a null array with n > 0 is refused");
+    sb = t_fresh();
+    var ok = _bdh_json_w_key(sb, "valence", 1);
+    if (ok == BDH_ERR_NONE) { ok = _bdh_json_w_f64(sb, 0.5); }
+    if (ok == BDH_ERR_NONE) { ok = _bdh_json_w_key(sb, "arousal", 0); }
+    if (ok == BDH_ERR_NONE) { ok = _bdh_json_w_f64(sb, -0.25); }
+    if (ok == BDH_ERR_NONE) { ok = _bdh_json_w_lit(sb, "}"); }
+    assert(ok == BDH_ERR_NONE && t_is(sb, "{\"valence\":0.5,\"arousal\":-0.25}") == 1, "a struct in field order");
+    sb = t_fresh();
+    assert(_bdh_json_w_unit_variant(sb, "Joy") == BDH_ERR_NONE && t_is(sb, "\"Joy\"") == 1, "a unit variant");
+    assert_eq(_bdh_json_w_f64(0, 1.0), BDH_ERR_INVALID_PARAMETER, "a null builder is refused");
+
+    test_group("BodhError's document (2.0; ADR 0002 row 9)");
+    sb = t_fresh();
+    assert_eq(bdh_err_to_json(BDH_ERR_INVALID_PARAMETER, sb), BDH_ERR_NONE, "InvalidParameter writes");
+    assert(t_is(sb, "{\"InvalidParameter\":\"\"}") == 1, "with an empty message");
+    sb = t_fresh();
+    assert_eq(bdh_err_to_json(BDH_ERR_COMPUTATION_ERROR, sb), BDH_ERR_NONE, "ComputationError writes");
+    assert(t_is(sb, "{\"ComputationError\":\"\"}") == 1, "ComputationError's document");
+    sb = t_fresh();
+    assert_eq(bdh_err_to_json(BDH_ERR_NONE, sb), BDH_ERR_INVALID_PARAMETER, "NONE is no variant");
+    assert_eq(bdh_err_to_json(BDH_ERR_DESERIALIZE, sb), BDH_ERR_INVALID_PARAMETER, "a Cyrius-only code is refused");
+    assert_eq(load64(sb + 8), 0, "and nothing was written");
+    assert_eq(bdh_err_to_json(BDH_ERR_MODEL_FAILED, 0), BDH_ERR_INVALID_PARAMETER, "a null builder is refused");
+
+    test_group("a builder reused across writes (2.0)");
+    var before = alloc_used();
+    for (var i = 0; i < 10000; i = i + 1) {
+        var s2 = t_fresh();
+        var fi: f64 = f64_from(i);
+        var xi: f64 = fi * 0.001;
+        var r = _bdh_json_w_f64(s2, xi);
+        if (r != BDH_ERR_NONE) { break; }
+    }
+    assert_eq(alloc_used() - before, 0, "10^4 writes into one cleared builder: 0 bytes of heap");
+    return assert_summary();
+}
+
+var exit_code = main();
+if (exit_code > 0) { exit_code = 1; }
+sys_exit_group(exit_code);

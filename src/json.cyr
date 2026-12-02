@@ -1,0 +1,145 @@
+# json.cyr — JSON as serde_json 1.0.154 writes and reads it (ADR 0004, plan D10; ADR 0002 row 9).
+#
+# **Writing** (M1 part 3a). A type's encoder appends serde_json's compact text to the caller's str_builder, byte for
+# byte: an f64 through src/fmtf.cyr's serde_json form and an f32 through src/fmtf32.cyr's (`null` for NaN and ±∞),
+# integers in decimal, `[a,b]`, `{"name":value}` in field order, `"Name"` for a unit variant and `{"Name":value}` for
+# a newtype variant. A writer returns BDH_ERR_NONE, or BDH_ERR_OUT_OF_MEMORY when the builder can't grow (its text is
+# then incomplete), or BDH_ERR_INVALID_PARAMETER for a null builder. It grows the builder through `default_alloc()`,
+# which never frees an outgrown buffer, so reuse one cleared builder (`store64(sb + 8, 0)`) for repeated writes. The
+# writers are pramana 2.0.1's (its src/json.cyr §4), renamed, with the f32 writer bodh's own; bodh writes no String
+# but BodhError's empty message, so pramana's string, bool and matrix writers are not carried.
+#
+# **The error codec** (ADR 0002 row 9): `bdh_err_to_json` writes a code as 1.1.0's BodhError with an empty message,
+# `{"InvalidParameter":""}`, which a Rust 1.x consumer reads as InvalidParameter("").
+#
+# **Reading** arrives in M1 part 3b: bayan's value tree under serde's derive rules, f32 numbers read straight to
+# binary32 (ledger L3b), and `bdh_err_from_json`.
+# UPSTREAM(L6): cyrius:docs/development/issues/2026-11-13-str-builder-grow-never-frees-the-outgrown-buffer.md
+#   (pramana's L14) the reservation before the printers' str_builder_putc / _add_cstr / _add_int goes once they have
+#   non-aborting forms; parity: the json rows
+
+# ── the writers ─────────────────────────────────────────────────────────────────────────────────
+
+# STAND-IN (ledger L6): makes room for n more bytes in sb, so that the stdlib writers with no non-aborting form
+# (`str_builder_putc`, `_add_cstr`, `_add_int`, which the printers use) never have to grow it: they end the process
+# when a grow fails. BDH_ERR_OUT_OF_MEMORY when the room can't be had.
+#must_use
+fn _bdh_json_w_reserve(sb, n): i64 {
+    if (sb == 0) { return BDH_ERR_INVALID_PARAMETER; }
+    if (_sb_grow_a(default_alloc(), sb, n) != 0) { return BDH_ERR_OUT_OF_MEMORY; }
+    return BDH_ERR_NONE;
+}
+
+# Appends the n bytes at p.
+#must_use
+fn _bdh_json_w_bytes(sb, p, n): i64 {
+    if (sb == 0) { return BDH_ERR_INVALID_PARAMETER; }
+    if (n <= 0) { return BDH_ERR_NONE; }
+    var t[16];
+    store64(&t, p);
+    store64(&t + 8, n);
+    if (str_builder_add_a(default_alloc(), sb, &t) != 0) { return BDH_ERR_OUT_OF_MEMORY; }
+    return BDH_ERR_NONE;
+}
+
+# Appends the C string s.
+#must_use
+fn _bdh_json_w_lit(sb, s: cstring): i64 {
+    return _bdh_json_w_bytes(sb, s, strlen(s));
+}
+
+# Appends x as serde_json writes an f64: its shortest round-trip digits, or `null` for NaN and ±∞ (at most 24 bytes).
+#must_use
+fn _bdh_json_w_f64(sb, x: f64): i64 {
+    var e = _bdh_json_w_reserve(sb, 32);
+    if (e != BDH_ERR_NONE) { return e; }
+    _bdh_fmt_f64_json(sb, x);
+    return BDH_ERR_NONE;
+}
+
+# Appends x as serde_json writes an f32: f32's shortest round-trip digits, or `null` for NaN and ±∞ (at most 16
+# bytes).
+#must_use
+fn _bdh_json_w_f32(sb, x: f32): i64 {
+    var e = _bdh_json_w_reserve(sb, 24);
+    if (e != BDH_ERR_NONE) { return e; }
+    _bdh_fmt_f32_json(sb, x);
+    return BDH_ERR_NONE;
+}
+
+# Appends the word x, read as unsigned, in decimal: a usize or a u32.
+#must_use
+fn _bdh_json_w_u64(sb, x): i64 {
+    var tmp[24];
+    var k = 24;
+    var r = x;
+    while (k == 24 || r != 0) {
+        var q = (r >> 1) / 5;                   # r / 10, unsigned
+        k = k - 1;
+        store8(&tmp + k, 48 + r - q * 10);
+        r = q;
+    }
+    return _bdh_json_w_bytes(sb, &tmp + k, 24 - k);
+}
+
+# Appends the n f64s at p as a JSON array (ChunkHistory's ages).
+#must_use
+fn _bdh_json_w_vec_f64(sb, p, n): i64 {
+    if (n < 0 || (p == 0 && n > 0)) { return BDH_ERR_INVALID_PARAMETER; }
+    var e = _bdh_json_w_lit(sb, "[");
+    var i = 0;
+    while (e == BDH_ERR_NONE && i < n) {
+        if (i > 0) { e = _bdh_json_w_lit(sb, ","); }
+        var x: f64 = load64(p + i * 8);
+        if (e == BDH_ERR_NONE) { e = _bdh_json_w_f64(sb, x); }
+        i = i + 1;
+    }
+    if (e != BDH_ERR_NONE) { return e; }
+    return _bdh_json_w_lit(sb, "]");
+}
+
+# Opens a struct's member: `{"name":` for the first (first = 1), `,"name":` after. A field name is a plain ASCII
+# identifier, written as it is. Close the struct with `_bdh_json_w_lit(sb, "}")`.
+#must_use
+fn _bdh_json_w_key(sb, name: cstring, first): i64 {
+    var e = BDH_ERR_NONE;
+    if (first == 1) {
+        e = _bdh_json_w_lit(sb, "{\"");
+    } else {
+        e = _bdh_json_w_lit(sb, ",\"");
+    }
+    if (e == BDH_ERR_NONE) { e = _bdh_json_w_lit(sb, name); }
+    if (e == BDH_ERR_NONE) { e = _bdh_json_w_lit(sb, "\":"); }
+    return e;
+}
+
+# Appends a unit variant: `"Name"`.
+#must_use
+fn _bdh_json_w_unit_variant(sb, name: cstring): i64 {
+    var e = _bdh_json_w_lit(sb, "\"");
+    if (e == BDH_ERR_NONE) { e = _bdh_json_w_lit(sb, name); }
+    if (e == BDH_ERR_NONE) { e = _bdh_json_w_lit(sb, "\""); }
+    return e;
+}
+
+# Opens a newtype variant: `{"Name":`. Append its value, then close it with `_bdh_json_w_lit(sb, "}")`.
+#must_use
+fn _bdh_json_w_newtype_open(sb, name: cstring): i64 {
+    return _bdh_json_w_key(sb, name, 1);
+}
+
+# ── the error codec ─────────────────────────────────────────────────────────────────────────────
+
+# Writes the code as 1.1.0's BodhError document with an empty message: `{"InvalidParameter":""}`, which a Rust 1.x
+# consumer reads as InvalidParameter(""). BDH_ERR_NONE, or BDH_ERR_OUT_OF_MEMORY when sb can't grow;
+# BDH_ERR_INVALID_PARAMETER, writing nothing, for a code 1.1.0 has no variant for: BDH_ERR_NONE, the Cyrius-only
+# BUFFER_TOO_SMALL, OUT_OF_MEMORY and DESERIALIZE, or a value that is no code (ADR 0002 row 9).
+#must_use
+fn bdh_err_to_json(code, sb): i64 {
+    if (sb == 0 || code < BDH_ERR_INVALID_PARAMETER || code > BDH_ERR_COMPUTATION_ERROR) {
+        return BDH_ERR_INVALID_PARAMETER;
+    }
+    var e = _bdh_json_w_newtype_open(sb, bdh_err_name(code));
+    if (e == BDH_ERR_NONE) { e = _bdh_json_w_lit(sb, "\"\"}"); }
+    return e;
+}

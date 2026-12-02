@@ -24,7 +24,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import mpfr_ref  # noqa: E402
 
-MODULES = ["constants", "math", "error"]
+MODULES = ["constants", "math", "error", "json"]
 U64 = (1 << 64) - 1
 
 # ── tokens ──
@@ -529,6 +529,127 @@ def check_error(root, rows):
     return fails
 
 
+# ── json: serde_json's text, proved rather than recomputed ──
+
+FIXED = {"f64": (-5, 15), "f32": (-6, 12)}
+
+
+def reads_back(dec, x, kind):
+    """Whether the decimal `dec` (a Decimal) rounds to x in the format: f64 by Python's correctly rounded parse, f32
+    by this file's exact rounding of the decimal's rational value."""
+    if kind == "f64":
+        return bits(float(dec)) == bits(x)
+    q = Fraction(dec)
+    r = 0.0 if q == 0 else round_rational(q, F32)
+    return bits(r) == bits(x)
+
+
+def check_float_text(text, x, kind):
+    """None if `text` is serde_json's (zmij 1.0.23's) text for x, else the reason. Proves, for a nonzero finite x:
+    the text reads back to x; no decimal with one digit fewer does (if one did, the nearest such decimal below or above
+    x would, and those are the two checked); among the decimals with its digit count, it is the closer of the two
+    around x that read back, a tie to the even digit; and the layout is zmij's for its decimal exponent."""
+    import decimal
+    if x != x or math.isinf(x):
+        return None if text == "null" else "a non-finite value must be null"
+    neg = math.copysign(1.0, x) < 0
+    if x == 0.0:
+        return None if text == ("-0.0" if neg else "0.0") else "a zero is 0.0 or -0.0"
+    if neg != text.startswith("-"):
+        return "the sign"
+    body = text[1:] if neg else text
+    try:
+        dec = decimal.Decimal(body)
+    except decimal.InvalidOperation:
+        return "not a number"
+    sign_x = abs(x)
+    if not reads_back(dec, sign_x, kind):
+        return "does not read back"
+    digits = dec.normalize().as_tuple().digits
+    n = len(digits)
+    exact = decimal.Decimal(sign_x)           # a binary float's exact value
+    ctx = decimal.Context(prec=max(n - 1, 1), Emin=-9999, Emax=9999)
+    if n > 1:
+        for rnd in (decimal.ROUND_FLOOR, decimal.ROUND_CEILING):
+            ctx.rounding = rnd
+            if reads_back(ctx.plus(exact), sign_x, kind):
+                return f"not the shortest: {ctx.plus(exact)} reads back with {n - 1} digits"
+    ctx = decimal.Context(prec=n, Emin=-9999, Emax=9999)
+    cands = []
+    for rnd in (decimal.ROUND_FLOOR, decimal.ROUND_CEILING):
+        ctx.rounding = rnd
+        c = ctx.plus(exact)
+        if reads_back(c, sign_x, kind):
+            cands.append(c)
+    if not cands:
+        return "no n-digit neighbour reads back"
+    best = min(cands, key=lambda c: (abs(c - exact), c.as_tuple().digits[-1] % 2))
+    if best.normalize() != dec.normalize():
+        return f"not the closest: {best} (ties to even)"
+    ex = dec.adjusted()
+    ds = "".join(str(d) for d in digits)
+    lo, hi = FIXED[kind]
+    if lo <= ex <= hi:
+        want = format(dec.normalize(), "f")
+        if "." not in want:
+            want += ".0"
+    else:
+        want = ds[0] + ("." + ds[1:] if len(ds) > 1 else "") + "e" + ("+" if ex >= 0 else "-") + str(abs(ex))
+    return None if body == want else f"the layout: {body!r}, zmij writes {want!r}"
+
+
+def check_json(root, rows):
+    from urllib.parse import unquote
+    fails = []
+    names = [n for n, _ in error_variants(root)]
+    repr_diff = 0
+    for k, fn, cls, ins, outs in rows:
+        if cls != "A":
+            fails.append(f"line {k}: class {cls}")
+            continue
+        text = unquote(outs[0][2:]) if outs and isinstance(outs[0], str) and outs[0].startswith("s:") else None
+        if fn in ("json::f64", "json::f32"):
+            kind = fn[6:]
+            x = ins[0]
+            if kind == "f32" and not f32_value_ok(x):
+                fails.append(f"line {k}: {x!r} is no f32")
+                continue
+            why = check_float_text(text, x, kind)
+            if why:
+                fails.append(f"line {k}: {fn}({x!r}) = {text!r}: {why}")
+            elif kind == "f64" and x == x and not math.isinf(x) and x != 0.0:
+                r = repr(abs(x)).split("e")[0].replace(".", "").strip("0")
+                t = text.lstrip("-").split("e")[0].replace(".", "").strip("0")
+                repr_diff += r != t
+        elif fn == "json::u64":
+            if text != str(ins[0] & U64):
+                fails.append(f"line {k}: u64 {ins[0]} = {text!r}")
+        elif fn == "json::vec_f64":
+            xs = ins[1:]
+            if not (text.startswith("[") and text.endswith("]")):
+                fails.append(f"line {k}: not an array")
+                continue
+            parts = text[1:-1].split(",") if xs else []
+            if text == "[]" and xs or len(parts) != len(xs):
+                fails.append(f"line {k}: {len(parts)} elements for {len(xs)}")
+                continue
+            for x, part in zip(xs, parts):
+                why = check_float_text(part, x, "f64")
+                if why:
+                    fails.append(f"line {k}: element {x!r} = {part!r}: {why}")
+        elif fn == "json::err":
+            code = ins[0]
+            want = ['s:{"%s":""}' % names[code - 1]] if 1 <= code <= len(names) else ["E:InvalidParameter"]
+            got = [o if not o.startswith("s:") else "s:" + unquote(o[2:]) for o in outs]
+            if got != want:
+                fails.append(f"line {k}: err({code}) = {got}, the model {want}")
+        else:
+            fails.append(f"line {k}: unknown fn {fn}")
+    if repr_diff:
+        fails.append(f"{repr_diff} f64 texts whose digits differ from Python's repr")
+    return fails
+
+
 def main(argv):
     root = Path(argv[1] if len(argv) > 1 else ".").resolve()
     gold = root / "tests" / "golden"
@@ -552,6 +673,9 @@ def main(argv):
         if module == "constants":
             n, fails = check_constants(root, rows)
             detail = f"{n} constants read independently from rust-old/src"
+        elif module == "json":
+            fails = check_json(root, rows)
+            detail = f"{len(rows)} rows proved (round trip, shortest, closest, zmij's layout)"
         elif module == "error":
             fails = check_error(root, rows)
             detail = f"{len(rows)} rows re-derived ({len(error_variants(root))} variants read independently)"

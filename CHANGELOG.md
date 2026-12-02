@@ -48,6 +48,13 @@ functional spec, frozen in `rust-old/`; the oracle is Python with MPFR, and no R
 - M1 part 2: the work-table pool, `src/pool.cyr` (pramana 2.0.1's; kimiya ADR 0007). Scratch tables are claimed and
   given back instead of allocated per call; tests cover reuse, growth, overflow, four racing threads, and a soak with
   0 bytes of heap growth, on three targets.
+- M1 part 3a: serde_json's text.
+  - **f64 printer:** `src/fmtf.cyr`, vendored from impetus 2.0.0.
+  - **f32 printer:** `src/fmtf32.cyr`, generated as that printer's binary32 transcription, with zmij 1.0.23's f32
+    layout.
+  - **Writers:** `src/json.cyr`'s writers and `bdh_err_to_json`.
+  - **Golden rows:** `json.tsv`, 7,425 rows, each proved by the second model. The corpus is 30,426 rows, all ok on
+    three targets.
 
 ## [1.1.0] - 2026-12-01
 

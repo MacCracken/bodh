@@ -57,6 +57,7 @@ PAT='digest|differs|missing' run python3 -I -B scripts/golden/gen.py . --digests
 PAT='constants|math|validate:|FAIL|error|Traceback' TAILN=6 run python3 -I -B scripts/golden/validate.py .
 PAT='self-checks|FAIL' run python3 -I -B scripts/golden/mpfr_ref.py
 PAT='vendor_crmath' run python3 -I -B scripts/vendor_crmath.py . --check
+PAT='vendor_fmtf' run python3 -I -B scripts/vendor_fmtf.py . --check
 PAT='MISMATCH|DIFFER|cr_verify:|thresholds' TAILN=8 run python3 -I -B scripts/golden/cr_verify.py --quick --targets elf,aarch64,pe
 
 # ── 2. Build and bundle ──────────────────────────────────────────────────────────────────────────────────────────

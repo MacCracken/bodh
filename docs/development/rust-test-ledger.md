@@ -33,4 +33,4 @@ check.
 
 ## Retired and deferred
 
-- `error::test_error_serde_roundtrip`: deferred, M1 part 3 (the JSON codecs, ADR 0004)
+- `error::test_error_serde_roundtrip`: deferred, M1 part 3b (it reads the document back; the writer is part 3a's)

@@ -29,7 +29,7 @@ SRC = ROOT / "src"
 PORTED = ["math"]
 # Modules in progress, part by part: an item without a SURFACE entry is listed as pending, not failed, until the
 # module moves to PORTED at its milestone's gate.
-PARTIAL = {"error": "BodhError's JSON codec, M1 part 3 (ADR 0004)"}
+PARTIAL = {"error": "BodhError's JSON reader, M1 part 3b (ADR 0004)"}
 
 SURFACE = {
     # error.rs (M1 part 1; plan D6, D11; ADR 0002 row 1)
@@ -38,6 +38,7 @@ SURFACE = {
     "error::BodhError#Clone": "a code is a word: copying it clones it",
     "error::BodhError#Error": "thiserror's Display: bdh_err_message gives its text up to the field (ADR 0002 row 1)",
     "error::Result": "the value-form Result, its Err a BDH_ERR_* code (ADR 0002 row 1)",
+    "error::BodhError#Serialize": ["fn bdh_err_to_json"],
 }
 
 DERIVES = {"Debug", "Clone", "PartialEq", "Serialize", "Deserialize", "Error"}

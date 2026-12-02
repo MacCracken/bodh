@@ -1,0 +1,63 @@
+# json.bcyr — the cost of serde_json's text (M1 part 3a): an f64 through src/fmtf.cyr's printer, an f32 through
+# src/fmtf32.cyr's, a usize, and a two-field struct. Cyrius only: 1.1.0 benched no serde path. One cleared builder
+# serves every write, so the loops measure the printers, not the heap.
+
+include "tests/lib.cyr"
+
+# Runs the rows below, each 10^5 writes.
+fn main(): i64 {
+    alloc_init();
+    var sb = str_builder_new();
+    var sink = 0;
+    var n = 100000;
+    var b = bench_new("an f64's text (0.0001·i + 0.37)");
+    bench_batch_start(b);
+    for (var i = 0; i < n; i = i + 1) {
+        store64(sb + 8, 0);
+        var fi: f64 = f64_from(i);
+        var x: f64 = fi * 0.0001 + 0.37;
+        sink = sink + _bdh_json_w_f64(sb, x) + load64(sb + 8);
+    }
+    bench_batch_stop(b, n);
+    bench_report(b);
+    var b2 = bench_new("an f32's text (a Likert score's quarter points)");
+    bench_batch_start(b2);
+    for (var j = 0; j < n; j = j + 1) {
+        store64(sb + 8, 0);
+        var fj: f64 = f64_from(j % 21);
+        var q: f64 = fj * 0.25;
+        var y: f32 = q;
+        sink = sink + _bdh_json_w_f32(sb, y) + load64(sb + 8);
+    }
+    bench_batch_stop(b2, n);
+    bench_report(b2);
+    var b3 = bench_new("a usize's text");
+    bench_batch_start(b3);
+    for (var k = 0; k < n; k = k + 1) {
+        store64(sb + 8, 0);
+        sink = sink + _bdh_json_w_u64(sb, k * 7919) + load64(sb + 8);
+    }
+    bench_batch_stop(b3, n);
+    bench_report(b3);
+    var b4 = bench_new("a two-f64 struct ({\"valence\":…,\"arousal\":…})");
+    bench_batch_start(b4);
+    for (var m = 0; m < n; m = m + 1) {
+        store64(sb + 8, 0);
+        var fm: f64 = f64_from(m);
+        var va: f64 = fm * 0.00001 - 0.5;
+        var ar: f64 = 0.25 - fm * 0.000001;
+        var e = _bdh_json_w_key(sb, "valence", 1);
+        if (e == BDH_ERR_NONE) { e = _bdh_json_w_f64(sb, va); }
+        if (e == BDH_ERR_NONE) { e = _bdh_json_w_key(sb, "arousal", 0); }
+        if (e == BDH_ERR_NONE) { e = _bdh_json_w_f64(sb, ar); }
+        if (e == BDH_ERR_NONE) { e = _bdh_json_w_lit(sb, "}"); }
+        sink = sink + e + load64(sb + 8);
+    }
+    bench_batch_stop(b4, n);
+    bench_report(b4);
+    if (sink == 7) { println("sink"); }
+    return 0;
+}
+
+var rc = main();
+sys_exit_group(rc);

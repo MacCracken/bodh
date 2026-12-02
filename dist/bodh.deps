@@ -3,3 +3,5 @@
 atomic
 freelist
 string
+str
+alloc
