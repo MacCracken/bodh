@@ -1,0 +1,122 @@
+# foundation.bcyr — benchmarks of M1's foundation: the validators, the Rust-semantics helpers, and the correctly
+# rounded primitives every class-C function calls (ADR 0003). Cyrius only: 1.1.0 has no criterion bench for its
+# crate-private validators and shims, so these are a baseline for the science modules' twins, not twins themselves.
+# Each loop feeds its result back into its argument, so no call can be skipped.
+
+include "tests/lib.cyr"
+
+var bm_sink = 0;
+var BM_N = 1000000;
+
+# Runs one f64 → f64 primitive BM_N times and reports it.
+fn bm_unary(name, f) {
+    var b = bench_new(name);
+    var x: f64 = 0.375;
+    var acc: f64 = 0.0;
+    bench_batch_start(b);
+    for (var i = 0; i < BM_N; i = i + 1) {
+        var r: f64 = fncall1(f, x);
+        acc = acc + r;
+        x = x + 0.0000001;
+    }
+    bench_batch_stop(b, BM_N);
+    bench_report(b);
+    bm_sink = bm_sink + load64(&acc);
+    return 0;
+}
+
+# exp through a fn pointer (fncall1 passes the word).
+#must_use
+fn bm_exp(x: f64): f64 {
+    var r: f64 = _bdh_cr_exp(x);
+    return r;
+}
+
+# ln through a fn pointer.
+#must_use
+fn bm_ln(x: f64): f64 {
+    var r: f64 = _bdh_cr_ln(x);
+    return r;
+}
+
+# log1p through a fn pointer.
+#must_use
+fn bm_log1p(x: f64): f64 {
+    var r: f64 = _bdh_cr_log1p(x);
+    return r;
+}
+
+# log2 through a fn pointer.
+#must_use
+fn bm_log2(x: f64): f64 {
+    var r: f64 = _bdh_cr_log2(x);
+    return r;
+}
+
+# tanh through a fn pointer.
+#must_use
+fn bm_tanh(x: f64): f64 {
+    var r: f64 = _bdh_cr_tanh(x);
+    return r;
+}
+
+# pow(x, 0.88), TK92's value exponent, through a fn pointer.
+#must_use
+fn bm_pow(x: f64): f64 {
+    var r: f64 = _bdh_cr_pow(x, 0.88);
+    return r;
+}
+
+# atan2(x, 0.6), an Affect's angle, through a fn pointer.
+#must_use
+fn bm_atan2(x: f64): f64 {
+    var r: f64 = _bdh_cr_atan2(x, 0.6);
+    return r;
+}
+
+# The baseline: the fn-pointer call alone.
+#must_use
+fn bm_identity(x: f64): f64 {
+    return x;
+}
+
+# Runs every benchmark.
+fn main(): i64 {
+    alloc_init();
+    bm_unary("call overhead (identity)", &bm_identity);
+    bm_unary("_bdh_cr_exp", &bm_exp);
+    bm_unary("_bdh_cr_ln", &bm_ln);
+    bm_unary("_bdh_cr_log1p", &bm_log1p);
+    bm_unary("_bdh_cr_log2", &bm_log2);
+    bm_unary("_bdh_cr_tanh", &bm_tanh);
+    bm_unary("_bdh_cr_pow (x^0.88)", &bm_pow);
+    bm_unary("_bdh_cr_atan2", &bm_atan2);
+
+    var b = bench_new("_bdh_validate_unit");
+    var x: f64 = 0.25;
+    var errs = 0;
+    bench_batch_start(b);
+    for (var i = 0; i < BM_N; i = i + 1) {
+        errs = errs + _bdh_validate_unit(x);
+        x = x + 0.0000001;
+    }
+    bench_batch_stop(b, BM_N);
+    bench_report(b);
+    var c = bench_new("_bdh_clamp01");
+    var y: f64 = -0.5;
+    var acc: f64 = 0.0;
+    bench_batch_start(c);
+    for (var j = 0; j < BM_N; j = j + 1) {
+        var r: f64 = _bdh_clamp01(y);
+        acc = acc + r;
+        y = y + 0.000002;
+    }
+    bench_batch_stop(c, BM_N);
+    bench_report(c);
+    bm_sink = bm_sink + errs + load64(&acc);
+    return 0;
+}
+
+var r = main();
+if (bm_sink == 7) { println(""); }
+sys_exit_group(r);

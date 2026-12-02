@@ -577,6 +577,7 @@ is open. Each stand-in carries an `UPSTREAM(Ln)` comment; `scripts/upstream_ledg
 | L3 | f32 shortest-digit printing for serde-compatible JSON (P6 found `fmtf.cyr` has an f64 form only) | bayan (2026-11-11, the serde printer) | bodh's f32 form (M1) |
 | L3b | a direct decimal-to-f32 parse (`f32_from(f64_parse)` rounds twice) | cyrius stdlib (2026-11-12) | bodh's f32 reader (M1) |
 | L4 | a stable sort on raw arrays | cyrius stdlib (2026-11-11) | P3's merge sort (M3) |
+| L5 | a word-moving `memcpy` (it moves a byte per iteration) | cyrius stdlib (2026-11-02) | `_bdh_copy_words` (`src/pool.cyr`, from pramana) |
 
 ✅ M0 step 10: all five are addenda to open issues, drafted in [`issues/`](issues/README.md) for the maintainer to
 file.
@@ -619,7 +620,7 @@ struct calls, and `f64_parse` dropping exponent digits.
 | Milestone | Status | Golden rows | Rust tests carried | Benches | Notes |
 |---|---|---|---|---|---|
 | M0 Freeze, scaffold, oracle, probes | ✅ done 2026-12-02 (parts 1–3: steps 0–10; `scripts/gates.sh` green in 127 s) | constants 60, math 21,303: all 21,363 ok on ELF, `--bounds`, PE and aarch64, class C at 0 ulp on `src/crmath.cyr`; `cr_verify.py` 7,748,227 arguments per target, 0 mismatches | — | Rust column recorded: 48 rows on 1.1.0's sources (`rust-old/bench-history.csv`, `8a18564`) | D1–D13 accepted (ADR 0001); ADRs 0002–0004 written; the run was under load, so the record takes the faster of two runs of the same sources (`state.md`) |
-| M1 Foundation | ⬜ planned | — | 12 (error 8, math 4) | — | |
+| M1 Foundation | 🟡 parts 1 (errors, validators, the f64 surface) and 2 (the work-table pool) done 2026-12-02; part 3 (JSON) next | error 1,638 (A); corpus 23,001 ok on three targets | 11 of 12 (error.rs's serde test with part 3) | Cyrius-only: the primitives 46–138 ns | `scripts/rust_test_ledger.py`, `scripts/surface_parity.py` in the gates |
 | M2 Closed forms | ⬜ planned | — | 109 | — | |
 | M3 Cognition and memory | ⬜ planned | — | 86 | — | |
 | M4 Inference and measurement | ⬜ planned | — | 67 | — | |

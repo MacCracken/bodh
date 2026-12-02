@@ -28,8 +28,13 @@ The plan of record is [`bodh-port-plan.md`](bodh-port-plan.md); its §13 tracks 
 | M0 step 9 — probes | ✅ P5: `src/crmath.cyr` + `src/crmath_data.cyr` vendored from kimiya 2.0.1, pramana 2.0.1 and ushma 2.0.0 by `scripts/vendor_crmath.py` (65 functions, 47 tables); class C gated at 0 ulp, the corpus 21,363 ok and 0 measured; `cr_verify.py` 7,748,227 arguments per target, 0 mismatches on three targets. P1 shapes (14 / 14 on three targets; the small-struct `Result` miscompile still open at the pin), P2 f32 (10⁶ pairs exact; the default-NaN sign differs by target, benign), P3 stable sort (10⁵ arrays exact), P8 DCE (ELF compacts 124 → 75 KB; PE and aarch64 only NOP), P7 the probit: up to 5.9 ulp from Φ⁻¹, a 2.1 candidate; P4 is the harness's math module; P6 moves to M1 with the JSON printer (`port-parity.md` §2c–3) |
 | M0 step 10 — upstream | ✅ five addenda drafted in `docs/development/issues/` (ganita's correctly rounded tier, cyrius's f64 surface, bayan's printer for f32, cyrius's f32 parse and stable sort), not yet filed |
 
-**M0 is complete.** Next: M1, the foundation (error codes, validators, `src/mathx.cyr`'s Rust-semantics helpers, the
-JSON core with its f32 printer and P6's check, the work-table pool).
+**M0 is complete.**
+
+| Milestone | Status |
+|---|---|
+| M1 part 1 — errors, validators, the f64 surface | ✅ `src/error.cyr` (`BDH_ERR_*`, `bdh_err_name`, `bdh_err_message`), `src/validate.cyr` (1.1.0's validators as codes), `src/mathx.cyr` (the `_bdh_*` helpers, `_bdh_powi`); golden `error.tsv` 1,638 rows (A), re-derived by `validate.py`'s own reader; the corpus 23,001 ok on ELF, `--bounds`, PE and aarch64; 11 of error.rs's and math.rs's 12 Rust tests carried (`tests/error.tcyr`, `tests/mathx.tcyr`), the serde one deferred to part 3; `scripts/rust_test_ledger.py` (422 tests: 11 carried, 1 deferred, 410 due) and `scripts/surface_parity.py` in the gates; coverage 2 of 2; `tests/foundation.bcyr` (the primitives 46–138 ns); `scripts/gates.sh` green (`port-parity.md` §4a) |
+| M1 part 2 — the work-table pool | ✅ `src/pool.cyr` (pramana 2.0.1's, renamed; kimiya ADR 0007): eight CAS-claimed slots on the freelist, overflow blocks, checked sizes, a bump allocator over a claim; `freelist` in `[deps]`, `thread` in `[test]`; `tests/pool.tcyr` (37) and `tests/pool_threads.tcyr` (four threads, 15.8M words, 0 changed) on three targets; the 10⁴-claim soak leaves 0 bytes; the harness fails a module that leaves a slot claimed; a slot hit 21 ns (`port-parity.md` §4b) |
+| M1 part 3 — JSON | ⬜ next: `fmtf.cyr` vendored, the f32 printer and reader (L3, L3b), serde_json's text for every scalar kind (a Python model of serde_json's writer and reader), P6's check, BodhError's codec and the deferred serde test; bayan joins `[deps]` |
 
 ## Consumers
 

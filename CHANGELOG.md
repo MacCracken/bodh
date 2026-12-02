@@ -38,6 +38,16 @@ functional spec, frozen in `rust-old/`; the oracle is Python with MPFR, and no R
     - P7, the probit's accuracy: up to 5.9 ulp, a 2.1 candidate;
     - P8, dead-code elimination.
   - **Five upstream addenda** drafted in `docs/development/issues/`.
+- M1 part 1:
+  - **Modules:** `src/error.cyr` (`BDH_ERR_*` in 1.1.0's variant order, `bdh_err_name`, `bdh_err_message`),
+    `src/validate.cyr` (1.1.0's validators and `finite_result` as codes, in its check order) and `src/mathx.cyr` (the
+    Rust f64 surface helpers, and `_bdh_powi`, plan D5).
+  - **Golden rows:** `error.tsv`, 1,638 rows. The corpus is 23,001 rows, all ok on three targets.
+  - **Rust tests:** 11 of 12 carried; the ledger and surface-parity scripts are now gates.
+  - **Benches:** `tests/foundation.bcyr`.
+- M1 part 2: the work-table pool, `src/pool.cyr` (pramana 2.0.1's; kimiya ADR 0007). Scratch tables are claimed and
+  given back instead of allocated per call; tests cover reuse, growth, overflow, four racing threads, and a soak with
+  0 bytes of heap growth, on three targets.
 
 ## [1.1.0] - 2026-12-01
 

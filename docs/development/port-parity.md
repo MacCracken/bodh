@@ -226,3 +226,77 @@ Two consumers include `dist/bodh.cyr`, one calling exp alone and one calling all
 the bundle alone and run on every target. On x86_64 ELF the one-call consumer is **74,840 bytes against 123,992**:
 dead code is removed. On PE and aarch64 the toolchain only NOPs dead code in place ("compaction declined"), so the
 files stay the same size. That is a cyrius limitation pramana's P8 met too, and it is no bodh defect.
+
+## 4. M1, the foundation
+
+### 4a. Part 1: errors, validators, the Rust f64 surface (2026-12-02)
+
+**Modules:**
+- `src/error.cyr`: `BDH_ERR_*` in 1.1.0's variant order, then the Cyrius-only `BUFFER_TOO_SMALL`, `OUT_OF_MEMORY` and
+  `DESERIALIZE`; `bdh_err_name`, `bdh_err_message`.
+- `src/validate.cyr`: 1.1.0's `validate_finite` / `_positive` / `_non_negative` / `_unit` and `finite_result`, as codes,
+  in Rust's check order.
+- `src/mathx.cyr`: the `_bdh_*` helpers, moved from the test side unchanged, plus `_bdh_powi` (plan D5).
+- All are in `[lib]` and in `tests/lib.cyr`, which the gates keep in step.
+
+**Golden `error.tsv`, 1,638 rows, class A:**
+- the variant order (4), pinning each code to Rust's numbering;
+- the Display texts (4), from the `#[error(…)]` attributes;
+- each validator and `finite_result` over 326 values (both zeros, the subnormals, the unit interval's ends and their
+  neighbours, four NaN patterns, a seeded sweep).
+
+`validate.py` re-derives every row with its own reader, a line state machine against gen.py's single regex, and
+bit-level verdicts. A tamper test changed a Display text, swapped the variant order and dropped a refusal, and it
+reported all three.
+
+**Harness:** `3 modules, 0 failing | rows: 23001 ok, 0 failed, 0 measured`, the same line on ELF, `--bounds`, PE and
+aarch64.
+
+**Rust tests:** `tests/error.tcyr` and `tests/mathx.tcyr` carry 11 of error.rs's and math.rs's 12 tests (36 and 21
+checks).
+- The message-text checks of `test_validation_messages` become variant checks (plan D6).
+- `std_and_libm_paths_agree` compares bodh's one path with the stdlib's math, within its 8 ε.
+- `test_error_serde_roundtrip` is deferred to part 3 (JSON).
+- `scripts/rust_test_ledger.py --check`: 422 tests in all, 11 carried, 1 deferred, 410 due with their milestones.
+
+**Surface parity:** `scripts/surface_parity.py --check` maps every public item of error.rs (math.rs has none), with
+BodhError's two serde derives pending part 3.
+
+**Coverage:** 2 of 2 public functions executed.
+
+**Benches** (`tests/foundation.bcyr`, Cyrius only: 1.1.0 benched none of these crate-private items), per call, with
+about 5 ns of the function-pointer call included:
+
+| exp | ln | log1p | log2 | atan2 | tanh | pow (x^0.88) | validate_unit | clamp01 |
+|---|---|---|---|---|---|---|---|---|
+| 46 ns | 55 ns | 92 ns | 108 ns | 114 ns | 119 ns | 138 ns | 11 ns | 12 ns |
+
+That is within kimiya's measured 39–138 ns for the method, and the cost plan §9 expects bodh's ratios to carry.
+
+**`scripts/gates.sh`:** all steps exit 0 (56 s).
+
+### 4b. Part 2: the work-table pool (2026-12-02)
+
+`src/pool.cyr` is pramana 2.0.1's pool, renamed `_pmn_` → `_bdh_`. The design is kimiya's ADR 0007, plan D7:
+- eight slots claimed by compare-and-swap, grown on the freelist and freeing what they outgrow;
+- a block of its own past the eighth claim or over 1 MiB;
+- overflow-safe size arithmetic (`_bdh_sz_add`, `_bdh_sz_mul`);
+- a bump allocator over a claim, for part 3's JSON readers.
+
+`freelist` joins `[deps] stdlib`, and `thread` joins `[test] stdlib`. The parity harness now fails a module that leaves
+a slot claimed.
+
+| Check | Result (ELF, PE, aarch64) |
+|---|---|
+| `tests/pool.tcyr` (37 checks): claims, reuse, growth, the 1 MiB cap, the overflow past eight, a refused claim, the bump allocator, sizes past 2⁶³ refused | all pass |
+| its soak: 10⁴ claims with an allocator each | **0 bytes** of bump heap, nothing left claimed |
+| `tests/pool_threads.tcyr`: four threads, three claims each against eight slots, every word tagged and read back | 15,772,362 words checked, **0 changed**, 0 failed claims, at most 8 slots held; the overflow count varies with scheduling (18,035–24,581) |
+
+`tests/pool.bcyr`, per operation, x86_64:
+
+| Claim and release 256 bytes (a slot hit) | Claim, bump allocator, 4 allocations, release | Nine nested claims, the ninth past the pool |
+|---|---|---|
+| 21 ns | 93 ns | 309 ns |
+
+**`scripts/gates.sh`:** all steps exit 0 (70 s). The cross-target diff exempts the thread test's scheduling-dependent
+info line; its checks are gated.

@@ -1,10 +1,13 @@
-# parity_math.cyr — Rust 1.100's f64 semantics for the parity harness's math rows (port plan §5 steps 4 and 7).
+# mathx.cyr — Rust 1.100's f64 semantics that bodh 1.1.0 relies on (ADR 0003 item 3; port plan §2 item 1, §8.1).
 #
-# Test-side for now: the `_bdh_*` helpers ADR 0003 item 3 names, which tests/parity.tcyr checks against every class-A
-# and -B row of tests/golden/math.tsv, beside the stdlib's counterparts as ungated shadow lines. M1 moves them into
-# src/mathx.cyr, where the library calls them; until then nothing in src/ uses them. Where the stdlib already has
-# Rust's semantics (sqrt, abs) the builtins are used directly. docs/development/port-parity.md §0 records what the
-# check found.
+# The stdlib's f64_min / f64_max differ from Rust when the second operand is NaN, it has no is_nan / is_finite /
+# is_normal, f64_from reads a u64 at or above 2^63 as negative, and its `+|` saturates signed i64
+# (docs/development/port-parity.md §0.1). These helpers reproduce Rust exactly; each is checked against every class-A
+# row of tests/golden/math.tsv on three targets. sqrt and abs are the builtins (f64_sqrt, f64_abs), which already
+# match. The transcendentals are src/crmath.cyr's correctly rounded `_bdh_cr_*` (vendored; ADR 0003).
+# UPSTREAM(L2): cyrius:docs/development/issues/2026-11-11-f64-min-max-drop-nan-only-as-first-operand.md
+#   replace with NaN-correct f64_min / f64_max, f64_is_nan / is_finite / is_normal, u64_to_f64 and an unsigned
+#   saturating add once the stdlib has them; parity: every class-A math row
 
 # 1 if x is a NaN: the exponent all ones and a non-zero fraction, as a bit test, so every NaN pattern counts, a
 # signalling or negative one included. Mirrors `f64::is_nan`.
@@ -133,4 +136,14 @@ fn _bdh_f32_sub(a: f64, b: f64): f64 {
     var s: f32 = x - y;
     var w: f64 = f32_to(s);
     return w;
+}
+
+# x^n for an i32 exponent, as bodh 2.0 computes 1.1.0's general `math::powi` (plan D5, ADR 0002 row 11): the correctly
+# rounded pow(x, n), where Rust's powi multiplies square by square. `powi(x, 2)` sites are written `x * x` instead,
+# which is the same value in every model.
+#must_use
+fn _bdh_powi(x: f64, n): f64 {
+    var nf: f64 = f64_from(n);
+    var r: f64 = _bdh_cr_pow(x, nf);
+    return r;
 }

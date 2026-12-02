@@ -1,0 +1,65 @@
+# error.cyr — bodh's error codes (port of Rust 1.1.0's src/error.rs; plan D6, ADR 0002 row 1).
+#
+# A fallible bodh function returns a value-form Result whose Err payload is one of these codes, or (a validator, a
+# constructor into caller storage) the code itself, BDH_ERR_NONE for success. The golden token `E:InvalidParameter` is
+# BDH_ERR_INVALID_PARAMETER. The values follow 1.1.0's variant order and are append-only, never renumbered: the Cyrius
+# form of #[non_exhaustive].
+#
+# Every Rust variant carries a message `String`; the code carries none (D6, as every sibling port). `bdh_err_name(code)`
+# gives the variant's name and `bdh_err_message(code)` thiserror's Display text up to its field, the part that doesn't
+# depend on the string.
+#
+# Three codes are Cyrius-only (D6, D7):
+# - BDH_ERR_BUFFER_TOO_SMALL: a caller buffer that can't hold the result (`attention_bottleneck`), where Rust
+#   returns a Vec;
+# - BDH_ERR_OUT_OF_MEMORY: a work table the pool can't supply, where Rust aborts on allocation failure;
+# - BDH_ERR_DESERIALIZE: a JSON reader's refusal, where serde_json returns its own error type, not a BodhError.
+
+enum BdhError {
+    BDH_ERR_NONE = 0;
+    BDH_ERR_INVALID_PARAMETER = 1;
+    BDH_ERR_MODEL_FAILED = 2;
+    BDH_ERR_MEASUREMENT_ERROR = 3;
+    BDH_ERR_COMPUTATION_ERROR = 4;
+    BDH_ERR_BUFFER_TOO_SMALL = 5;
+    BDH_ERR_OUT_OF_MEMORY = 6;
+    BDH_ERR_DESERIALIZE = 7;
+}
+
+# The Rust variant name of an error code (`"InvalidParameter"`): "None" for BDH_ERR_NONE, "BufferTooSmall",
+# "OutOfMemory" and "Deserialize" for the Cyrius-only codes, and "Unknown" for a value that is no code.
+#must_use
+#pure
+fn bdh_err_name(code): i64 {
+    match code {
+        BDH_ERR_NONE => { return "None"; }
+        BDH_ERR_INVALID_PARAMETER => { return "InvalidParameter"; }
+        BDH_ERR_MODEL_FAILED => { return "ModelFailed"; }
+        BDH_ERR_MEASUREMENT_ERROR => { return "MeasurementError"; }
+        BDH_ERR_COMPUTATION_ERROR => { return "ComputationError"; }
+        BDH_ERR_BUFFER_TOO_SMALL => { return "BufferTooSmall"; }
+        BDH_ERR_OUT_OF_MEMORY => { return "OutOfMemory"; }
+        BDH_ERR_DESERIALIZE => { return "Deserialize"; }
+        _ => { return "Unknown"; }
+    }
+    return "Unknown";
+}
+
+# The Rust error's Display text up to its field (`"invalid parameter"` for `invalid parameter: x must be finite, got
+# NaN`): "no error" for BDH_ERR_NONE, and "unknown error" for a value that is no code.
+#must_use
+#pure
+fn bdh_err_message(code): i64 {
+    match code {
+        BDH_ERR_NONE => { return "no error"; }
+        BDH_ERR_INVALID_PARAMETER => { return "invalid parameter"; }
+        BDH_ERR_MODEL_FAILED => { return "model failed"; }
+        BDH_ERR_MEASUREMENT_ERROR => { return "measurement error"; }
+        BDH_ERR_COMPUTATION_ERROR => { return "computation error"; }
+        BDH_ERR_BUFFER_TOO_SMALL => { return "buffer too small"; }
+        BDH_ERR_OUT_OF_MEMORY => { return "out of memory"; }
+        BDH_ERR_DESERIALIZE => { return "deserialization error"; }
+        _ => { return "unknown error"; }
+    }
+    return "unknown error";
+}

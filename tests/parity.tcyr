@@ -16,31 +16,37 @@
 # Per function it prints the row counts and the ulp histogram. Shadow lines (`fn ~ candidate`) compare the same rows
 # against another Cyrius candidate and are never gated. The exit code is the number of modules with a failure.
 #
-# What is wired up at M0 part 2:
+# What is wired up at M1 part 1:
 # - `const` rows: src/constants.cyr, through the generated lookup tests/constants_rows.cyr, so every constant is read
 #   back through the compiler and compared bit for bit;
 # - `math` rows, classes A and B: the builtins where the stdlib already has Rust's semantics (sqrt, abs) and
-#   tests/parity_math.cyr's `_bdh_*` helpers where it doesn't (port-parity.md §0); `powi2` is `x * x`;
+#   src/mathx.cyr's `_bdh_*` helpers where it doesn't (port-parity.md §0); `powi2` is `x * x`, and `powi` is
+#   `_bdh_powi` (plan D5: the correctly rounded pow);
 # - `math` rows, class C: src/crmath.cyr's correctly rounded primitives (ADR 0003, vendored by
 #   scripts/vendor_crmath.py; M0 probe P5), gated at 0 ulp against the accurate value. The stdlib's counterparts (the
 #   f64_exp / f64_ln / f64_log2 builtins and their polyfills, ganita's pow, tanh, atan2 and private _gn_log1p) stay as
-#   ungated shadow lines, the record of what the correctly rounded set buys (port-parity.md §0.2).
+#   ungated shadow lines, the record of what the correctly rounded set buys (port-parity.md §0.2);
+# - `error` rows (M1 part 1): src/error.cyr's codes in 1.1.0's variant order and its Display texts, and
+#   src/validate.cyr's validators and finite_result, each refusal by its Rust variant name, class A.
 
 include "tests/ulp.cyr"
 include "src/constants.cyr"
 include "src/crmath_data.cyr"
 include "src/crmath.cyr"
-include "tests/parity_math.cyr"
+include "src/mathx.cyr"
+include "src/error.cyr"
+include "src/validate.cyr"
+include "src/pool.cyr"
 
 alloc_init();
 
 include "tests/parity_core.cyr"
 include "tests/constants_rows.cyr"
 
-# The Rust variant name of an error code. src/error.cyr arrives in M1; until then no row returns an error.
+# The Rust variant name of an error code (src/error.cyr).
 #must_use
 fn _par_error_name(code): i64 {
-    return "Unknown";
+    return bdh_err_name(code);
 }
 
 # ── const rows ──────────────────────────────────────────────────────────────────────
@@ -99,8 +105,7 @@ fn _par_math(fp, fl): i64 {
     if (_par_eq(fp, fl, "usize::saturating_add") == 1) { _par_got_i(_bdh_usize_sat_add(w, _par_in(1))); return 1; }
     if (_par_eq(fp, fl, "f64::powi") == 1) {
         if (load64(_par_in_k + 8) != 105) { return 0 - 1; }
-        var nf: f64 = f64_from(_par_in(1));
-        var r: f64 = _bdh_cr_pow(x, nf);
+        var r: f64 = _bdh_powi(x, _par_in(1));
         _par_got_f(r);
         return 1;
     }
@@ -120,6 +125,49 @@ fn _par_math(fp, fl): i64 {
     return 0;
 }
 
+# ── error ───────────────────────────────────────────────────────────────────────────
+# `error` rows (M1 part 1): src/error.cyr's codes and texts, and src/validate.cyr's validators, class A.
+
+# The code whose Rust variant name is the C string `name`, or -1.
+#must_use
+fn _par_code_of(name): i64 {
+    for (var c = 0; c < 8; c = c + 1) {
+        var n = bdh_err_name(c);
+        if (strlen(n) == strlen(name) && memeq(n, name, strlen(n)) == 1) { return c; }
+    }
+    return 0 - 1;
+}
+
+fn _par_error(fp, fl): i64 {
+    if (_par_eq(fp, fl, "error::variant") == 1) {
+        var n = bdh_err_name(_par_in(0));
+        _par_got_text(n, strlen(n));
+        return 1;
+    }
+    if (_par_eq(fp, fl, "error::display") == 1) {
+        var name = _par_in_cstr(0);
+        if (name == 0) { return 0 - 1; }
+        var code = _par_code_of(name);
+        if (code < 1) { return 0 - 1; }
+        var msg = bdh_err_message(code);
+        _par_got_text(msg, strlen(msg));
+        return 1;
+    }
+    var x: f64 = _par_in(0);
+    var e = 0 - 1;
+    if (_par_eq(fp, fl, "error::validate_finite") == 1) { e = _bdh_validate_finite(x); }
+    if (_par_eq(fp, fl, "error::validate_positive") == 1) { e = _bdh_validate_positive(x); }
+    if (_par_eq(fp, fl, "error::validate_non_negative") == 1) { e = _bdh_validate_non_negative(x); }
+    if (_par_eq(fp, fl, "error::validate_unit") == 1) { e = _bdh_validate_unit(x); }
+    if (_par_eq(fp, fl, "error::finite_result") == 1) {
+        e = _bdh_finite_result(x);
+        if (e == BDH_ERR_NONE) { _par_got_f(x); }
+    }
+    if (e < 0) { return 0; }
+    if (e != BDH_ERR_NONE) { _par_got_err(e); }
+    return 1;
+}
+
 # ── routing and hooks ───────────────────────────────────────────────────────────────
 
 # Routes a row to its module's dispatcher. 0 (pending) for a module or function with no Cyrius code yet: the science
@@ -128,6 +176,7 @@ fn _par_dispatch(mp, ml, fp, fl): i64 {
     _par_got_n = 0;
     if (_par_eq(fp, fl, "const") == 1) { return _par_const(); }
     if (_par_eq(mp, ml, "math") == 1) { return _par_math(fp, fl); }
+    if (_par_eq(mp, ml, "error") == 1) { return _par_error(fp, fl); }
     return 0;
 }
 
@@ -277,9 +326,16 @@ fn _par_accepted_bits(adr): i64 {
     return 1;
 }
 
-# No module-specific summary lines yet.
+# After each module's report, the pool's check (port plan §8.3, kimiya ADR 0007): a module whose rows leave a
+# work-table slot claimed fails.
 fn _par_module_done(mp, ml) {
-    return 0;
+    var leak = _bdh_scratch_claimed();
+    if (leak != 0) {
+        print("  FAIL: ", 8);
+        fmt_int(leak);
+        println(" work-table pool slots still claimed after the module");
+    }
+    return leak;
 }
 
 # bodh has one harness: no module is skipped.

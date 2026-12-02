@@ -1,0 +1,9 @@
+# lib.cyr — the library's modules, for the test, bench and fuzz files: the `[lib] modules` list of cyrius.cyml, in its
+# order (no src/ file includes another). scripts/gates.sh checks the two lists agree.
+include "src/constants.cyr"
+include "src/crmath_data.cyr"
+include "src/crmath.cyr"
+include "src/mathx.cyr"
+include "src/error.cyr"
+include "src/validate.cyr"
+include "src/pool.cyr"

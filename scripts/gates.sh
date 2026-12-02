@@ -66,6 +66,13 @@ echo "bodh warning lines (build): $bw"
 [ "$bw" -eq 0 ] || FAILED+=("cyrius build ($bw warning lines)")
 # --check is read-only (dist/ is committed and must be current).
 PAT='current|stale|differ|error|checked' TAILN=6 run cyrius distlib --check
+# The test files include the library through tests/lib.cyr, which must list [lib]'s modules in [lib]'s order.
+lib_list() { awk '/^\[lib\]/{f=1; next} /^\[/{f=0} f' cyrius.cyml | grep -oE '"src/[^"]+"' | tr -d '"'; }
+if diff <(lib_list) <(grep -oE '^include "src/[^"]+"' tests/lib.cyr | grep -oE 'src/[^"]+') > "$OUT/lib.diff"; then
+    echo "=== tests/lib.cyr lists [lib]'s $(lib_list | wc -l) modules in order"
+else
+    echo "=== tests/lib.cyr differs from [lib]:"; cat "$OUT/lib.diff"; FAILED+=("tests/lib.cyr out of step with [lib]")
+fi
 if [ -f docs/examples/basic.cyr ]; then
     mkdir -p build/examples
     example() {
@@ -104,7 +111,9 @@ echo "=== three targets: parity summaries and per-function lines"
 sums=$(for t in _elf --bounds --win --aarch64; do grep -E 'parity summary' "$OUT/test$t.log"; done | sort -u | wc -l)
 echo "distinct parity summary lines across ELF, --bounds, PE, aarch64: $sums"
 [ "$sums" -eq 1 ] || FAILED+=("parity summaries differ across targets ($sums distinct)")
-gated() { grep -vE '^note:|^ +note: CYRIUS_TARGET_WIN|^warning:lib/|~ f64_(exp|ln|log2) builtin|~ ganita_f64_atan2' "$1"; }
+# tests/pool_threads.tcyr's info line counts overflow claims, which depend on how the threads are scheduled; its checks
+# are the gated lines.
+gated() { grep -vE '^note:|^ +note: CYRIUS_TARGET_WIN|^warning:lib/|~ f64_(exp|ln|log2) builtin|~ ganita_f64_atan2|^  words checked: [0-9]+, overflow claims:' "$1"; }
 for t in --bounds --win --aarch64; do
     if ! diff <(gated "$OUT/test_elf.log") <(gated "$OUT/test$t.log") > "$OUT/diff$t.out"; then
         echo "test $t differs from ELF beyond the builtin shadow lines:"

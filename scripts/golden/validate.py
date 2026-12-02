@@ -24,7 +24,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import mpfr_ref  # noqa: E402
 
-MODULES = ["constants", "math"]
+MODULES = ["constants", "math", "error"]
 U64 = (1 << 64) - 1
 
 # ── tokens ──
@@ -460,6 +460,75 @@ def check_math(rows):
     return fails
 
 
+# ── error: BodhError's variants and the validators ──
+
+
+def error_variants(root):
+    """[(name, display prefix)] of BodhError, by a line-by-line state machine over src/error.rs (gen.py's emitter uses
+    one regular expression over the enum block): a `#[error("…")]` line holds the next variant's format string, and
+    the next line opening `Name(` is that variant."""
+    lines = (root / "rust-old" / "src" / "error.rs").read_text(encoding="utf-8").split("\n")
+    k = next(n for n, l in enumerate(lines) if l.strip() == "pub enum BodhError {")
+    out, fmt = [], None
+    for line in lines[k + 1:]:
+        s = line.strip()
+        if s == "}":
+            break
+        if s.startswith("#[error("):
+            a = s.index('"') + 1
+            j = a
+            while s[j] != '"':
+                j += 2 if s[j] == "\\" else 1
+            fmt = s[a:j]
+        elif fmt is not None and "(" in s and s[0].isupper():
+            name = s[: s.index("(")]
+            assert fmt[-5:] == ": {0}", fmt
+            out.append((name, fmt[:-5]))
+            fmt = None
+    return out
+
+
+def check_error(root, rows):
+    from urllib.parse import unquote
+    fails = []
+    vs = error_variants(root)
+    names = dict(vs)
+    want_class = {"error::variant", "error::display", "error::validate_finite", "error::validate_positive",
+                  "error::validate_non_negative", "error::validate_unit", "error::finite_result"}
+    seen_variant = {}
+    for k, fn, cls, ins, outs in rows:
+        if fn not in want_class or cls != "A":
+            fails.append(f"line {k}: unexpected fn/class {fn} {cls}")
+            continue
+        if fn == "error::variant":
+            seen_variant[ins[0]] = unquote(outs[0][2:])
+            continue
+        if fn == "error::display":
+            name = unquote(ins[0][2:])
+            if names.get(name) != unquote(outs[0][2:]):
+                fails.append(f"line {k}: {name}'s Display is {names.get(name)!r} in rust-old, row says {outs[0]}")
+            continue
+        w = bits(ins[0])
+        finite = (w >> 52) & 0x7FF != 0x7FF
+        neg = w >> 63 == 1
+        zero = w & 0x7FFFFFFFFFFFFFFF == 0
+        if fn == "error::finite_result":
+            want = [ins[0]] if finite else ["E:ComputationError"]
+        else:
+            ok = {"error::validate_finite": finite,
+                  "error::validate_positive": finite and not neg and not zero,
+                  "error::validate_non_negative": finite and (not neg or zero),
+                  "error::validate_unit": finite and (not neg or zero) and Fraction(ins[0]) <= 1}[fn]
+            want = [] if ok else ["E:InvalidParameter"]
+        same_out = len(want) == len(outs) and all(
+            (same(a, b) if isinstance(a, float) and isinstance(b, float) else a == b) for a, b in zip(want, outs))
+        if not same_out:
+            fails.append(f"line {k}: {fn}({ins[0]!r}) gives {outs}, the model {want}")
+    if [seen_variant.get(n) for n in range(1, len(vs) + 1)] != [n for n, _ in vs] or len(seen_variant) != len(vs):
+        fails.append(f"error::variant rows {seen_variant} differ from rust-old's order {[n for n, _ in vs]}")
+    return fails
+
+
 def main(argv):
     root = Path(argv[1] if len(argv) > 1 else ".").resolve()
     gold = root / "tests" / "golden"
@@ -483,6 +552,9 @@ def main(argv):
         if module == "constants":
             n, fails = check_constants(root, rows)
             detail = f"{n} constants read independently from rust-old/src"
+        elif module == "error":
+            fails = check_error(root, rows)
+            detail = f"{len(rows)} rows re-derived ({len(error_variants(root))} variants read independently)"
         else:
             fails = check_math(rows)
             detail = f"{len(rows)} rows re-derived"

@@ -1,0 +1,55 @@
+# validate.cyr — 1.1.0's validation helpers (port of the `validate_*` and `finite_result` functions of Rust 1.1.0's
+# src/error.rs), as codes (plan D6).
+#
+# Each returns BDH_ERR_NONE when the value passes and its error code when it doesn't, in 1.1.0's check order: finite
+# first, then the range test. Rust's message (`x must be positive, got -1`) is not carried, so the `name` argument goes
+# with it; which check fails, and so which code, is compared by the golden `error` rows. A caller chains them:
+# `var e = _bdh_validate_positive(x); if (e != BDH_ERR_NONE) { return Err(e); }`.
+
+# Rust's `validate_finite`: InvalidParameter unless value is finite (not NaN, not ±∞).
+#must_use
+#pure
+fn _bdh_validate_finite(value: f64): i64 {
+    if (_bdh_is_finite(value) == 1) { return BDH_ERR_NONE; }
+    return BDH_ERR_INVALID_PARAMETER;
+}
+
+# Rust's `validate_positive`: finite, then > 0 (so ±0 fail).
+#must_use
+#pure
+fn _bdh_validate_positive(value: f64): i64 {
+    var e = _bdh_validate_finite(value);
+    if (e != BDH_ERR_NONE) { return e; }
+    if (value > 0.0) { return BDH_ERR_NONE; }
+    return BDH_ERR_INVALID_PARAMETER;
+}
+
+# Rust's `validate_non_negative`: finite, then >= 0 (so -0 passes, as -0.0 >= 0.0).
+#must_use
+#pure
+fn _bdh_validate_non_negative(value: f64): i64 {
+    var e = _bdh_validate_finite(value);
+    if (e != BDH_ERR_NONE) { return e; }
+    if (value >= 0.0) { return BDH_ERR_NONE; }
+    return BDH_ERR_INVALID_PARAMETER;
+}
+
+# Rust's `validate_unit`: finite, then in the closed interval [0, 1] (`(0.0..=1.0).contains(&value)`; -0 passes).
+#must_use
+#pure
+fn _bdh_validate_unit(value: f64): i64 {
+    var e = _bdh_validate_finite(value);
+    if (e != BDH_ERR_NONE) { return e; }
+    if (value >= 0.0 && value <= 1.0) { return BDH_ERR_NONE; }
+    return BDH_ERR_INVALID_PARAMETER;
+}
+
+# Rust's `finite_result`: ComputationError when a computed result is not finite (overflow, or NaN), else NONE. Where
+# 1.1.0 returns `finite_result(v, name)`, the port writes
+# `var e = _bdh_finite_result(v); if (e != BDH_ERR_NONE) { return Err(e); } return Ok(v);`.
+#must_use
+#pure
+fn _bdh_finite_result(value: f64): i64 {
+    if (_bdh_is_finite(value) == 1) { return BDH_ERR_NONE; }
+    return BDH_ERR_COMPUTATION_ERROR;
+}

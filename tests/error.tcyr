@@ -1,0 +1,85 @@
+# error.tcyr — Rust 1.1.0's src/error.rs tests, carried over (port plan M1 part 1), and the codes' own checks.
+#
+# Each 1.1.0 test is a group named `error::<its Rust name>` (scripts/rust_test_ledger.py reads them). 1.1.0 checks
+# its messages' text, which 2.0 doesn't carry (plan D6, ADR 0002 row 1): those tests check the variant instead, and the
+# text's fixed part, bdh_err_message. `test_error_serde_roundtrip` arrives with the JSON codecs (M1 part 3).
+
+include "tests/lib.cyr"
+include "tests/ulp.cyr"
+
+# 1 if the C strings a and b are equal.
+#must_use
+fn _t_streq(a, b): i64 {
+    if (strlen(a) != strlen(b)) { return 0; }
+    return memeq(a, b, strlen(a));
+}
+
+# Runs 1.1.0's error.rs tests and the codes' own checks.
+fn main(): i64 {
+    alloc_init();
+    var nan: f64 = _BDH_F64_NAN;
+    var inf: f64 = _BDH_F64_INFINITY;
+
+    test_group("error::test_validation_messages");
+    # "x must be finite, got NaN" and the rest: the variant (and Display's fixed part) is what 2.0 keeps.
+    assert_eq(_bdh_validate_finite(nan), BDH_ERR_INVALID_PARAMETER, "validate_finite(NaN): InvalidParameter");
+    assert_eq(_bdh_validate_positive(0.0), BDH_ERR_INVALID_PARAMETER, "validate_positive(0): InvalidParameter");
+    var nn = _bdh_validate_non_negative(-1.0);
+    assert_eq(nn, BDH_ERR_INVALID_PARAMETER, "validate_non_negative(-1): InvalidParameter");
+    assert_eq(_bdh_validate_unit(2.0), BDH_ERR_INVALID_PARAMETER, "validate_unit(2): InvalidParameter");
+    assert(_t_streq(bdh_err_message(BDH_ERR_INVALID_PARAMETER), "invalid parameter"), "its Display text's fixed part");
+
+    test_group("error::test_validate_unit");
+    assert_eq(_bdh_validate_unit(0.0), BDH_ERR_NONE, "0 is in [0, 1]");
+    assert_eq(_bdh_validate_unit(1.0), BDH_ERR_NONE, "1 is in [0, 1]");
+    assert(_bdh_validate_unit(-0.01) != BDH_ERR_NONE, "-0.01 is not");
+    assert(_bdh_validate_unit(1.01) != BDH_ERR_NONE, "1.01 is not");
+    assert(_bdh_validate_unit(nan) != BDH_ERR_NONE, "NaN is not");
+
+    test_group("error::test_finite_result");
+    var v: f64 = 2.5;
+    assert_eq(_bdh_finite_result(v), BDH_ERR_NONE, "finite_result(2.5) is Ok(2.5)");
+    assert_eq(_bdh_finite_result(inf), BDH_ERR_COMPUTATION_ERROR, "finite_result(inf): ComputationError");
+    assert(_bdh_finite_result(nan) != BDH_ERR_NONE, "finite_result(NaN) is an error");
+
+    test_group("error::test_error_display");
+    # "invalid parameter: test": Display's text up to the field.
+    assert(_t_streq(bdh_err_message(BDH_ERR_INVALID_PARAMETER), "invalid parameter"), "InvalidParameter's Display");
+
+    test_group("error::test_validate_finite");
+    assert_eq(_bdh_validate_finite(1.0), BDH_ERR_NONE, "1 is finite");
+    assert(_bdh_validate_finite(nan) != BDH_ERR_NONE, "NaN is not");
+    assert(_bdh_validate_finite(inf) != BDH_ERR_NONE, "inf is not");
+
+    test_group("error::test_validate_positive");
+    assert_eq(_bdh_validate_positive(1.0), BDH_ERR_NONE, "1 is positive");
+    assert(_bdh_validate_positive(0.0) != BDH_ERR_NONE, "0 is not");
+    assert(_bdh_validate_positive(-1.0) != BDH_ERR_NONE, "-1 is not");
+
+    test_group("error::test_validate_non_negative");
+    assert_eq(_bdh_validate_non_negative(0.0), BDH_ERR_NONE, "0 is non-negative");
+    assert_eq(_bdh_validate_non_negative(1.0), BDH_ERR_NONE, "1 is non-negative");
+    assert(_bdh_validate_non_negative(-0.1) != BDH_ERR_NONE, "-0.1 is not");
+
+    test_group("the codes (2.0): names, texts, append-only values");
+    assert_eq(BDH_ERR_NONE, 0, "NONE is 0");
+    assert_eq(BDH_ERR_INVALID_PARAMETER, 1, "1.1.0's first variant is 1");
+    assert_eq(BDH_ERR_COMPUTATION_ERROR, 4, "1.1.0's fourth variant is 4");
+    assert_eq(BDH_ERR_DESERIALIZE, 7, "the last Cyrius-only code is 7");
+    assert(_t_streq(bdh_err_name(BDH_ERR_MODEL_FAILED), "ModelFailed"), "ModelFailed's name");
+    assert(_t_streq(bdh_err_name(BDH_ERR_BUFFER_TOO_SMALL), "BufferTooSmall"), "BufferTooSmall's name");
+    assert(_t_streq(bdh_err_name(BDH_ERR_NONE), "None"), "NONE's name");
+    assert(_t_streq(bdh_err_name(99), "Unknown"), "a value that is no code");
+    assert(_t_streq(bdh_err_message(BDH_ERR_OUT_OF_MEMORY), "out of memory"), "OutOfMemory's text");
+    assert(_t_streq(bdh_err_message(0 - 1), "unknown error"), "a negative value");
+    var negz: f64 = -0.0;
+    assert_eq(_bdh_validate_non_negative(negz), BDH_ERR_NONE, "-0 is non-negative, as -0.0 >= 0.0");
+    assert_eq(_bdh_validate_unit(negz), BDH_ERR_NONE, "-0 is in [0, 1]");
+    assert(_bdh_validate_positive(negz) != BDH_ERR_NONE, "-0 is not positive");
+
+    return assert_summary();
+}
+
+var exit_code = main();
+if (exit_code > 0) { exit_code = 1; }
+sys_exit_group(exit_code);

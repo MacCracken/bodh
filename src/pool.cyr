@@ -1,0 +1,217 @@
+# pool.cyr — the work-table pool: scratch memory that leaves the heap where it found it (port plan D7, §8.3;
+# kimiya ADR 0007).
+#
+# From pramana 2.0.1's src/pool.cyr (tag 2.0.1), renamed `_pmn_` → `_bdh_`; the design is kimiya's ADR 0007 with
+# pramana's refinements. bodh's users: psychometrics' per-respondent totals and halves (M4) and `attention_bottleneck`'s
+# index table and sort scratch (M3), where 1.1.0 allocates a Vec per call; and from M1 part 3 the JSON readers, whose
+# bayan calls take an Allocator (the bump allocator below).
+#
+# A function that needs scratch claims it here and gives it back on every return path, so nothing it needed for a
+# while stays on the heap:
+# - **Eight slots,** each a buffer the pool keeps for the process's lifetime, claimed by compare-and-swap, so
+#   concurrent callers never share one. A free slot already big enough is taken first. Otherwise a free slot grows on
+#   the freelist (to at least twice its size) and frees the buffer it outgrew. A slot grows only while it is too small,
+#   so no slot exceeds twice the largest claim, however the claims race (pramana's threads test found the race that
+#   doubled a slot without bound before the re-check below).
+# - **Past the eighth** concurrent claim, the claim is a freelist block of its own, freed on release. So is any claim
+#   over 1 MiB: a slot keeps its buffer for the process's lifetime, so a slot never holds more than 2 MiB.
+# - **The bump allocator** turns a claim into a stdlib Allocator, with its vtable (_BDH_BUMP_ALLOCATOR_SIZE bytes) and
+#   state (_BDH_BUMP_STATE_SIZE) in the caller's storage: `allocator_new` would take 40 bytes of the bump heap per use.
+#   It counts the allocations it refused, so a caller can tell an exhausted claim from a failure of its own.
+# The memory is not zeroed: each caller writes what it reads. tests/pool.tcyr checks the claims, the growth, the
+# overflow, the allocator and a soak that must leave the bump heap untouched; tests/pool_threads.tcyr the same under
+# four racing threads; the parity harness fails a module that leaves a slot claimed.
+
+const _BDH_POOL_SLOTS = 8;
+
+# Copies n 8-byte words from src to dst, forward (dst may equal src, or sit below it in an overlap). Every f64 array
+# the library copies goes through here.
+# UPSTREAM(L5): cyrius:docs/development/issues/2026-11-02-memcpy-memset-byte-loops-dominate-frame-copies.md
+#   the stdlib's `memcpy` moves one byte per iteration (pramana measured 80 KB at 134 µs against 17 µs here).
+#   Replace with `memcpy` once it moves words; parity: none (a copy moves bits).
+fn _bdh_copy_words(dst, src, n): i64 {
+    for (var i = 0; i < n; i = i + 1) { store64(dst + i * 8, load64(src + i * 8)); }
+    return dst;
+}
+const _BDH_POOL_OVERFLOW = -2;
+const _BDH_POOL_SLOT_MAX = 1048576;
+const _BDH_BUMP_ALLOCATOR_SIZE = 40;
+const _BDH_BUMP_STATE_SIZE = 32;
+
+var _bdh_pool_busy: i64[_BDH_POOL_SLOTS];
+var _bdh_pool_ptr: i64[_BDH_POOL_SLOTS];
+var _bdh_pool_cap: i64[_BDH_POOL_SLOTS];
+
+# a + b for sizes a, b ≥ 0; −1 when the sum passes 2⁶³ − 1 or an operand is −1 (or negative). A scratch size made of a
+# product of two dimensions (psychometrics' k items × n respondents) goes through these and `_bdh_sz_mul`, so it can't
+# wrap to a small claim: −1 is a size `_bdh_scratch_take` refuses, and the caller returns BDH_ERR_OUT_OF_MEMORY where
+# Rust's `vec!` aborts.
+#must_use
+#pure
+fn _bdh_sz_add(a, b): i64 {
+    if (a < 0 || b < 0) { return 0 - 1; }
+    if (a > 9223372036854775807 - b) { return 0 - 1; }
+    return a + b;
+}
+
+# a · b for sizes a, b ≥ 0; −1 when the product passes 2⁶³ − 1 or an operand is negative (as `_bdh_sz_add`).
+#must_use
+#pure
+fn _bdh_sz_mul(a, b): i64 {
+    if (a < 0 || b < 0) { return 0 - 1; }
+    if (a == 0 || b == 0) { return 0; }
+    if (a > 9223372036854775807 / b) { return 0 - 1; }
+    return a * b;
+}
+
+# Claims `bytes` of scratch: (buffer, slot). Give it back with `_bdh_scratch_give(buffer, slot)` on every return
+# path. (0, −1) when the memory can't be had (or bytes ≤ 0); nothing is then claimed.
+#must_use
+fn _bdh_scratch_take(bytes): (i64, i64) {
+    if (bytes <= 0) { return (0, 0 - 1); }
+    var i = 0;
+    if (bytes > _BDH_POOL_SLOT_MAX) { i = _BDH_POOL_SLOTS; }   # past the cap: straight to a block of its own
+    while (i < _BDH_POOL_SLOTS) {
+        if (load64(&_bdh_pool_busy + 8 * i) == 0 && load64(&_bdh_pool_cap + 8 * i) >= bytes) {
+            if (atomic_cas(&_bdh_pool_busy + 8 * i, 0, 1) == 1) { return (load64(&_bdh_pool_ptr + 8 * i), i); }
+        }
+        i = i + 1;
+    }
+    if (bytes <= _BDH_POOL_SLOT_MAX) { i = 0; }
+    while (i < _BDH_POOL_SLOTS) {
+        if (load64(&_bdh_pool_busy + 8 * i) == 0) {
+            if (atomic_cas(&_bdh_pool_busy + 8 * i, 0, 1) == 1) {
+                # A slot busy during the first scan may have been released since, already big enough. Growing it
+                # anyway would double a slot on every such race, without bound (tests/pool_threads.tcyr found
+                # capacities of 64 GB before the check, which kimiya's _km_scratch_grow has).
+                var cap = load64(&_bdh_pool_cap + 8 * i);
+                if (cap >= bytes) { return (load64(&_bdh_pool_ptr + 8 * i), i); }
+                var want = 2 * cap;
+                if (want < bytes) { want = bytes; }
+                var q = fl_alloc(want);
+                if (q == 0 && want > bytes) {
+                    want = bytes;                   # twice the slot can't be had: the claim alone, as kimiya does
+                    q = fl_alloc(want);
+                }
+                if (q == 0) {
+                    _bdh_scratch_give(0, i);
+                    return (0, 0 - 1);
+                }
+                var old = load64(&_bdh_pool_ptr + 8 * i);
+                if (old != 0) { fl_free(old); }
+                store64(&_bdh_pool_ptr + 8 * i, q);
+                store64(&_bdh_pool_cap + 8 * i, want);
+                return (q, i);
+            }
+        }
+        i = i + 1;
+    }
+    var o = fl_alloc(bytes);
+    if (o == 0) { return (0, 0 - 1); }
+    return (o, _BDH_POOL_OVERFLOW);
+}
+
+# Gives back what `_bdh_scratch_take` handed out. A slot of −1 (a failed claim) is a no-op. The release is a
+# compare-and-swap 1 → 0: the stdlib's CAS orders as acquire-release on both arches (x86 `lock cmpxchg`, aarch64
+# `stlxr`), so the caller's writes to the buffer are visible before the slot reads free. That is half the cost of a
+# full fence and a plain store (18 ns of 36 per claim, measured with tests/pool.bcyr's first row).
+fn _bdh_scratch_give(p, slot): i64 {
+    if (slot == _BDH_POOL_OVERFLOW) {
+        if (p != 0) { fl_free(p); }
+        return 0;
+    }
+    if (slot < 0 || slot >= _BDH_POOL_SLOTS) { return 0; }
+    atomic_cas(&_bdh_pool_busy + 8 * slot, 1, 0);
+    return 0;
+}
+
+# The number of slots claimed now: 0 between calls (the parity harness checks it after every module).
+#must_use
+fn _bdh_scratch_claimed(): i64 {
+    var c = 0;
+    var i = 0;
+    while (i < _BDH_POOL_SLOTS) {
+        c = c + load64(&_bdh_pool_busy + 8 * i);
+        i = i + 1;
+    }
+    return c;
+}
+
+# The bytes the slots hold for the process.
+#must_use
+fn _bdh_scratch_bytes(): i64 {
+    var bytes = 0;
+    var i = 0;
+    while (i < _BDH_POOL_SLOTS) {
+        bytes = bytes + load64(&_bdh_pool_cap + 8 * i);
+        i = i + 1;
+    }
+    return bytes;
+}
+
+# ── a bump allocator over a claim ──────────────────────────────────────────────────────────────────
+# State (_BDH_BUMP_STATE_SIZE bytes, the caller's): the next free byte, the end, the start, and the count of refused
+# allocations. Allocations are 8-byte aligned; an allocation that doesn't fit returns 0 and is counted, and the claim
+# stays as it was (the caller retries with a bigger claim).
+
+#must_use
+fn _bdh_bump_alloc(st, size): i64 {
+    if (size < 0) { return 0; }
+    var cur = load64(st);
+    var n = (size + 7) & (0 - 8);
+    if (n > load64(st + 8) - cur) {
+        store64(st + 24, load64(st + 24) + 1);
+        return 0;
+    }
+    store64(st, cur + n);
+    return cur;
+}
+
+#must_use
+fn _bdh_bump_realloc(st, old, old_size, new_size): i64 {
+    var q = _bdh_bump_alloc(st, new_size);
+    if (q == 0) { return 0; }
+    if (old != 0) {
+        var n = old_size;
+        if (new_size < n) { n = new_size; }
+        memcpy(q, old, n);
+    }
+    return q;
+}
+
+fn _bdh_bump_free(st, p): i64 {
+    return 0;
+}
+
+fn _bdh_bump_reset(st): i64 {
+    store64(st, load64(st + 16));
+    return 0;
+}
+
+# Makes `a` (_BDH_BUMP_ALLOCATOR_SIZE bytes, the caller's) an Allocator that bump-allocates in [buf, buf + cap), with
+# its state at `st` (_BDH_BUMP_STATE_SIZE bytes, the caller's). Returns a. Nothing is allocated, and nothing needs
+# releasing but the claim itself.
+fn _bdh_bump_allocator(a, st, buf, cap): i64 {
+    store64(st, buf);
+    store64(st + 8, buf + cap);
+    store64(st + 16, buf);
+    store64(st + 24, 0);
+    store64(a, &_bdh_bump_alloc);
+    store64(a + 8, &_bdh_bump_realloc);
+    store64(a + 16, &_bdh_bump_free);
+    store64(a + 24, &_bdh_bump_reset);
+    store64(a + 32, st);
+    return a;
+}
+
+# The bytes the bump allocator at `st` has handed out.
+#must_use
+fn _bdh_bump_used(st): i64 {
+    return load64(st) - load64(st + 16);
+}
+
+# The allocations the bump allocator at `st` has refused since it was made.
+#must_use
+fn _bdh_bump_refused(st): i64 {
+    return load64(st + 24);
+}
