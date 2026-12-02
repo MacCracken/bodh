@@ -18,7 +18,9 @@
 > [rasayan's plan](../../../rasayan/docs/development/rasayan-port-plan.md) (structure, parity classes, gates). Where
 > this plan says "as pramana" or "as rasayan", follow that document.
 >
-> 🟡 **Status:** drafted 2026-12-02. The decisions in §0.2 await the maintainer. Nothing is scaffolded.
+> 🟡 **Status:** planned 2026-12-02. The maintainer **accepted D1–D13** (§0.2) the same day ("Accept all"), and
+> [ADR 0001](../adr/0001-cyrius-port-with-python-oracle.md) records them. M0 step 0 (the `1.1.0` tag) is done; nothing
+> is scaffolded.
 
 | Thing | Value | Source |
 |---|---|---|
@@ -62,11 +64,11 @@
 - **The maintainer does all git.** Each verified part ends with a summary and a request to commit before the next
   part starts.
 
-### 0.2 For the maintainer to decide
+### 0.2 Accepted 2026-12-02 (maintainer: "Accept all"; ADR 0001)
 
-Each row gives a recommendation and the main alternative.
+Each row gives the decision taken (the recommendation, accepted as written) and the main alternative not chosen.
 
-| # | Question | Recommendation | Alternative |
+| # | Question | Decision | Not chosen |
 |---|---|---|---|
 | D1 | **Freeze point** | **1.1.0 as tagged** (`522b448`), published to crates.io so bhava keeps building. The roadmap's known model limitations (Asch's curve, `classify_emotion`'s missing neutral, suppression in `regulate`, `nback_accuracy`'s chance floor, NaN in the public-field classifiers) become Cyrius 2.1.x work, after parity. | A Rust 1.2.0 batch of those fixes first (rasayan did this). It means more Rust work, on the language the port leaves. |
 | D2 | **Scope** | **Everything ports**: all 16 science modules, every public function and method (but D3), both `Default`s, the 5 consts, JSON for all 33 types, every unit, integration and doc test (through the ledger), all 48 benches, and the example. Not carried: the Cargo features (`std`, `full` and the no-op `logging`, `hisab`, `pramana`), the `no_std`/`libm` split (Cyrius has none, and the correctly rounded primitives replace both paths), `#[cold]`, and `#[inline]` site by site (§4.2). | Port the science only and drop JSON. That breaks a CLAUDE.md principle. |
@@ -353,7 +355,7 @@ New rows are appended, never renumbered.
    - Restore `CLAUDE.md`, merging the Rust process with the Cyrius translations of its rules (§8.5), as the siblings'
      did. Also restore the roadmap, `CHANGELOG.md`, the workflows and `.gitignore`.
    - Set `VERSION` back to 1.1.0 until M6.
-   - Write ADR 0001 (the port: frozen spec, accuracy as reference, no Rust in the tooling, D1–D13), 0002 (API
+   - ADR 0001 (the port: frozen spec, accuracy as reference, no Rust in the tooling, D1–D13) is already accepted. Write 0002 (API
      divergences, §4.3), 0003 (correct rounding, D4–D5) and 0004 (JSON, D10).
 3. **`cyrius.cyml`**: `version = "${file:VERSION}"`, `cyrius = "6.7.18"`; `[deps] stdlib` (every module the code
    calls, at least `syscalls`, `string`, `alloc`, `str`, `fmt`, `vec`, `math`, `result`, `atomic`, `bayan`);
@@ -595,7 +597,7 @@ struct calls, and `f64_parse` dropping exponent digits.
 
 | Milestone | Status | Golden rows | Rust tests carried | Benches | Notes |
 |---|---|---|---|---|---|
-| M0 Freeze, scaffold, oracle, probes | ⬜ planned (step 0: tag `1.1.0` done) | — | — | Rust column to record at the tag | awaits D1–D13 |
+| M0 Freeze, scaffold, oracle, probes | ⬜ planned (step 0: tag `1.1.0` done) | — | — | Rust column to record at the tag | D1–D13 accepted 2026-12-02 (ADR 0001); next: step 0's bench row, then step 1 |
 | M1 Foundation | ⬜ planned | — | 12 (error 8, math 4) | — | |
 | M2 Closed forms | ⬜ planned | — | 109 | — | |
 | M3 Cognition and memory | ⬜ planned | — | 86 | — | |
