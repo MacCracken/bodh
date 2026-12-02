@@ -23,7 +23,7 @@ Decisions about bodh — what we chose, the context, and the consequences we acc
 |---|---|---|
 | [0001](0001-cyrius-port-with-python-oracle.md) | Port to Cyrius as 2.0.0: Rust 1.1.0 as the functional spec, Python and MPFR as the oracle | Accepted 2026-12-02 |
 | [0002](0002-port-api-divergences.md) | API divergences from Rust 1.1.0 in the Cyrius 2.0 port | Accepted 2026-12-02 (rows appended as the port finds them) |
-| [0003](0003-correct-rounding-is-the-accuracy-target.md) | Correct rounding is the accuracy target | Accepted 2026-12-02 |
+| [0003](0003-correct-rounding-is-the-accuracy-target.md) | Correct rounding is the accuracy target | Accepted 2026-12-02; amended the same day (M0 part 3: the vendored `crmath` files, P7's probit measurement) |
 | [0004](0004-serde-compatible-json.md) | JSON byte-identical to serde_json | Accepted 2026-12-02 |
 
 The plan of record is [`docs/development/bodh-port-plan.md`](../development/bodh-port-plan.md).

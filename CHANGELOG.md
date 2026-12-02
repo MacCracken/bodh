@@ -23,6 +23,21 @@ functional spec, frozen in `rust-old/`; the oracle is Python with MPFR, and no R
   (`tests/parity.tcyr`, from rasayan's) with the math check as its `math` module: Rust's f64 semantics reproduced by
   the `_bdh_*` candidates on every class-A and -B row, where the stdlib's `f64_max` / `f64_min` and `f64_from` differ
   (`docs/development/port-parity.md`); CI generates the corpus before testing and runs the reference checks.
+- M0 steps 8–10:
+  - **Correctly rounded primitives** (ADR 0003, amended). `src/crmath.cyr` and `src/crmath_data.cyr` are vendored
+    by `scripts/vendor_crmath.py` from the git tags of kimiya 2.0.1 (exp, ln, pow, atan2), pramana 2.0.1 (log1p,
+    log2) and ushma 2.0.0 (tanh): 65 functions and 47 tables. The corpus's class-C rows now run on them, gated at
+    0 ulp: 21,363 rows ok, 0 measured.
+  - **`scripts/golden/cr_verify.py`.** 7,748,227 arguments per target against MPFR, 0 mismatches, identical bits on
+    x86_64 ELF, PE and aarch64.
+  - **`scripts/gates.sh`.** Every gate, one target at a time.
+  - **The probes** (`scripts/probes/`), on three targets:
+    - P1, the result shapes;
+    - P2, f32 against binary32 on 10⁶ pairs;
+    - P3, a stable sort on 10⁵ arrays;
+    - P7, the probit's accuracy: up to 5.9 ulp, a 2.1 candidate;
+    - P8, dead-code elimination.
+  - **Five upstream addenda** drafted in `docs/development/issues/`.
 
 ## [1.1.0] - 2026-12-01
 

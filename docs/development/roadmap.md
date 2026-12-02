@@ -20,7 +20,8 @@ Milestones (plan §7):
 
 - **2.0.x** changes no API: retire `rust-old/`, help consumers move, convert the upstream stand-ins as their
   libraries ship, performance and docs.
-- **2.1.x** takes the known model limitations below, and any accuracy miss probe P7 finds.
+- **2.1.x** takes the known model limitations below, and the accuracy misses probe P7 found: the probit (AS241 in
+  1.1.0's operation order is up to 5.9 ulp from Φ⁻¹, `port-parity.md` §3), to within 1 ulp.
 - **Later:** the candidate additions below, each on the oracle from day one.
 
 ## v1.0 Criteria (met)

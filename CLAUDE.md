@@ -40,6 +40,10 @@ cyrius distlib --all                          # dist/bodh.cyr
 python3 -I -B scripts/golden/gen.py .         # write tests/golden/ (never committed) and the generated sources (M0 step 5)
 python3 -I -B scripts/golden/validate.py .    # every golden row against the second, independent model
 python3 -I -B scripts/golden/mpfr_ref.py      # the MPFR binding's self-checks
+python3 -I -B scripts/golden/cr_verify.py     # the correctly rounded primitives vs MPFR on three targets (--quick)
+python3 -I -B scripts/vendor_crmath.py . --check   # src/crmath*.cyr as the siblings' tags give them
+bash scripts/probes/run.sh                    # the M0 probes on three targets (--all adds P7)
+bash scripts/gates.sh                         # every gate, one target at a time, logs in build/gates/
 ```
 
 ## Development Process
@@ -163,6 +167,8 @@ bug:
   - Bind a struct-returning call to a local before storing it into a field.
   - Never put an attribute (`#must_use`, `#inline`) directly before a `var` or `const`; it attaches to the next fn.
   - Write `?` propagation out on a `#must_use` call (the warning is a false positive).
+- **The correctly rounded primitives are vendored, never edited.** `src/crmath.cyr` and `src/crmath_data.cyr` come
+  from kimiya's, pramana's and ushma's tags through `scripts/vendor_crmath.py` (ADR 0003); a change goes upstream.
 - **Constants and tables are generated, never typed by hand.** They come from `rust-old/src`'s text (the TK92
   constants, the AS241 coefficients, the enum tables, every `Default`).
 - **Names** (ADR 0002 row 15). `bdh_*` functions; `BDH_*` constants, enum members and error codes; `_bdh_*` private

@@ -13,6 +13,8 @@ python3 -I -B scripts/golden/gen.py . --write-digests # record them, after a del
 python3 -I -B scripts/golden/validate.py .            # every row against the second, independent model
 python3 -I -B scripts/golden/mpfr_ref.py              # the MPFR binding's self-checks
 python3 -I -B scripts/golden/rustsrc.py .             # list the constants read from rust-old/src
+python3 -I -B scripts/golden/cr_verify.py             # the correctly rounded primitives vs MPFR, ELF/PE/aarch64
+python3 -I -B scripts/golden/cr_verify.py --quick     # a tenth of the bulk (the routine gate)
 ```
 
 Needs Python 3 (standard library only) and MPFR 4.x (`libmpfr.so.6`, through `ctypes`). Nothing else: no pip
@@ -29,6 +31,7 @@ package, no numpy, no mpmath, no Rust toolchain. The corpus takes under a second
 | `rustsrc.py` | The first reading of `rust-old/src`: library code without tests or comments, every `const`, every std constant named |
 | `validate.py` | The second reading and model of every row, written apart from the first with other methods (port plan §3.2). Refuses a correction overlay (`*.cr.tsv`) |
 | `mpfr_ref.py` | The MPFR binding: binary64 results correctly rounded, subnormals and overflow included |
+| `cr_verify.py` | The dense sweep of `src/crmath.cyr` (exp, ln, pow, atan2, tanh, log1p, log2) against MPFR on three targets: about 10⁶ arguments per function, the accurate path forced on 10⁵, the vendored thresholds recomputed (from ushma's) |
 | `digests.txt` | One sha256 per corpus file (port plan D12) |
 
 ## The corpus

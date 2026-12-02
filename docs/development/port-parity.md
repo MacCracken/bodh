@@ -50,11 +50,16 @@ What the port's helpers must do (M1, `src/mathx.cyr`), all confirmed above:
 | `atan2` (1,044) | `ganita_f64_atan2` | 896 | 148 | 0 | — |
 
 - None of them is correctly rounded on every row, and the builtins' bits differ by target (x87 on x86_64, a polyfill
-  on aarch64). That is the case for ADR 0003's correctly rounded primitives, which M0 probe P5 vendors and gates at
-  0 ulp.
+  on aarch64). That is the case for ADR 0003's correctly rounded primitives. **Since M0 part 3 (§2c) the class-C rows
+  run on them and are gated at 0 ulp**; this table is now the harness's ungated shadow lines, the record of what the
+  correctly rounded set buys.
 - The one row worse than 1 ulp: `ganita_f64_pow(-1.0, f64::MAX)` gives +∞ where the answer is 1 (every finite
   double that large is an even integer). This is ganita's open issue 2026-11-08, `pow(−1, huge)`. bodh never calls
   ganita's pow.
+- These are x86_64 ELF's numbers. Where a stdlib function sits on a builtin, its bits differ on aarch64. That covers
+  `f64_exp`, `f64_ln` and `f64_log2`, and ganita's atan2, which calls the `f64_atan` builtin: 158 rows at 1 ulp on
+  aarch64 against 148 on x86_64. `scripts/gates.sh` exempts exactly those shadow lines from its cross-target
+  comparison; every gated line is identical.
 
 ## 1. Generated constants through the compiler (M0 step 6, 2026-12-02)
 
@@ -74,7 +79,8 @@ constants, the 48 AS241 coefficients and 7 Rust std float constants. The generat
 
 `cyrius test` on x86_64 ELF, plain and with `--bounds`:
 `2 modules, 0 failing | rows: 5825 ok, 0 failed, 15538 measured, 0 pending, 0 accepted`.
-The measured rows are §0.2's class C. M0 step 8 adds PE (wine) and aarch64 (qemu) through `scripts/gates.sh`.
+The measured rows were §0.2's class C, on the stdlib. Part 3 gates them (§2c) and runs the harness on all three
+targets (§2e).
 
 ### 2b. The oracle checks itself (M0 part 2, 2026-12-02)
 
@@ -84,3 +90,139 @@ The measured rows are §0.2's class C. M0 step 8 adds PE (wine) and aarch64 (qem
 - A tamper test on a scratch copy corrupted the last bit of one output for each of the 23 math functions, plus one
   constant. `validate.py` reported all 24.
 - `gen.py --check` regenerates byte-identical files, and `--digests` matches `scripts/golden/digests.txt`.
+
+### 2c. The correctly rounded primitives (M0 part 3, probe P5, 2026-12-02)
+
+`scripts/vendor_crmath.py` assembles `src/crmath.cyr` and `src/crmath_data.cyr` from three siblings' git tags:
+- exp, ln, pow and atan2 from kimiya 2.0.1 (50 functions with their closure);
+- log1p and log2 from pramana 2.0.1 (10);
+- tanh from ushma 2.0.0 (5);
+- 47 tables in all.
+
+Every prefix is renamed to `_bdh_`. Every helper ushma's tanh and pramana's log1p/log2 reach through their own copies
+is asserted to be kimiya's, text for text, and kept once. `--check` regenerates the files from the tags and compares
+them.
+
+The harness's class-C rows now run on them, gated at 0 ulp: **all 15,538 exact**, and the corpus is **21,363 ok, 0
+failed, 0 measured** (`2 modules, 0 failing`).
+
+### 2d. The dense MPFR sweep: `cr_verify.py` (M0 part 3, 2026-12-02)
+
+`scripts/golden/cr_verify.py` is adapted from ushma's (kimiya's before it):
+- kimiya's argument families and the published hard cases for exp, ln, pow and atan2, and ushma's for tanh;
+- bodh's call sites for pow (TK92, Stevens, the power law, ACT-R, social impact) and atan2 (an Affect's (arousal,
+  valence));
+- new families for log1p and log2: the 2⁻⁶⁰ and 2⁻¹⁰ switches, the −1 end, the powers of two, the ln table's edges.
+
+It also recomputes EXP_OVF, EXP_UNF and TANH_ONE by bisection on MPFR and finds them equal to the vendored tables.
+
+Full run, MPFR 4.2.2:
+
+| Function | Arguments per target | Accurate path forced | Mismatches (ELF, PE, aarch64) | Fast path fell back |
+|---|---|---|---|---|
+| exp | 1,096,454 | 100,045 | 0, 0, 0 | 2.9·10⁻⁴ |
+| ln | 1,001,201 | 100,039 | 0, 0, 0 | 6.2·10⁻⁵ |
+| pow | 1,626,099 | 100,537 | 0, 0, 0 | 1.6·10⁻⁴ |
+| atan2 | 954,417 | 100,411 | 0, 0, 0 | 1.7·10⁻⁵ |
+| tanh | 1,082,051 | 100,045 | 0, 0, 0 | 1.3·10⁻⁵ |
+| log1p | 887,044 | 100,040 | 0, 0, 0 | 1.1·10⁻⁶ |
+| log2 | 1,100,961 | 100,039 | 0, 0, 0 | 0 |
+
+- 7,748,227 arguments per target, every result and every fast-path flag identical on the three targets.
+- On the special values, glibc misrounds pow on two published hard cases and log1p at 2 and at 307. bodh's
+  functions match MPFR on all of them.
+- `--quick` (a seeded tenth of each family's bulk, about 776,000 arguments) is the routine gate in `scripts/gates.sh`.
+
+### 2e. Three targets: `scripts/gates.sh` (M0 part 3, 2026-12-02)
+
+`bash scripts/gates.sh` runs every gate, one step and one target at a time. Logs go to `build/gates/`. **All steps
+exited 0 in 127 s** on 2026-12-02:
+- the oracle: `gen.py`, the digests, `validate.py`, the MPFR self-checks, `vendor_crmath.py --check`, and
+  `cr_verify.py --quick` on ELF, aarch64 and PE (84 s);
+- the build and `distlib --check`;
+- the corpus on x86_64 ELF, ELF `--bounds`, PE (wine) and aarch64 (qemu): **one parity summary line on all four**,
+  `2 modules, 0 failing | rows: 21363 ok, 0 failed, 0 measured`, no warning line, and every per-function line
+  identical (the builtin-backed shadow lines are exempt, §0.2);
+- bench, fuzz, fmt/lint/doc on every file, vet, `deps --locked` and `cyrius audit`;
+- the probes (§3).
+
+Coverage, surface parity and the Rust-test ledger SKIP until M1 brings the first public `bdh_` function, and the
+example until M6. Each is named in the run.
+
+## 3. Probes (M0 step 9, 2026-12-02)
+
+`bash scripts/probes/run.sh` runs P1, P2, P3 and P8 on x86_64 ELF, PE (wine) and aarch64 (qemu), one at a time, and
+`--all` adds P7. P4 is the harness's `math` module (§0.1), and P5 is §2c–2d.
+
+### P1: the result shapes (`p1_shapes.cyr`, self-checking)
+
+All 14 checks pass on every target:
+- a fallible constructor filling caller storage (`BdhX_new(out, …)`, refusing without writing, refusing a null `out`);
+- an `impl` method and its mangled name `BdhProbeAffect_intensity`;
+- a 16-byte struct returned by value;
+- a tuple through `out` and as a multi-value return;
+- the one-word `Option` (−1 for `None`);
+- a caller buffer with a count, and a buffer too small;
+- the value-form `Result` with an f64 payload and with an error code;
+- a generated constant.
+
+This confirms ADR 0002 rows 2–5 and 15's naming. cyrius's own repro of the small-struct `Result` miscompile still
+crashes at 6.7.18 (exit 139), so the out-pointer shapes stay.
+
+### P2: f32 (`p2_f32.py`)
+
+`(max_score + 1 − score)` in f32 locals (`f32_from(1.0)` for the 1, `f32_to` to widen), as `score_dimension`
+reverse-keys, ran on 10⁶ seeded pairs:
+- Likert scales, every binade, raw bit patterns, ±0, the extremes, ±∞.
+- **0 mismatches against binary32** on every target.
+- The layouts are as bodh's types need: a usize, usize, f32 struct is 20 bytes, an f32 pair 8, an `f32[N]` has
+  stride 4.
+- One cross-target difference, benign: ∞ − ∞ gives the default NaN, with its sign set on x86_64 and clear on aarch64
+  (2 rows).
+  - It is the same hardware difference pramana's ADR 007 row 17 met.
+  - bodh never reaches it: `score_dimension` refuses non-finite scores first, and JSON writes any NaN as `null`.
+  - Class A matches any NaN with any NaN.
+
+### P3: the stable sort (`p3_sort.py`)
+
+A bottom-up merge sort of an index array by an f64 key, descending, with caller scratch. It is
+`attention_bottleneck`'s stand-in for Rust's stable `sort_by`; the stdlib's `vec_sort_by` is unstable and Vec-only.
+On 100,000 seeded arrays (4,730,589 keys, lengths 0–3,000, heavy on ties and on both zeros), **every order equals
+Python's stable sort** on all three targets.
+
+### P6: JSON (moves to M1)
+
+The siblings' `fmtf.cyr` (impetus's, vendored by pramana and rasayan) prints f64 only; its `im_shortest` takes a
+53-bit significand. serde_json writes bodh's three f32 fields with **f32's** shortest digits, so bodh needs an f32
+entry point on the same Burger–Dybvig core (ledger L3).
+
+Reading an f32 field through `f64_parse` then `f32_from` rounds twice (cyrius issue 2026-11-12; ledger L3b). The
+byte-for-byte check needs the printer and a Python model of serde_json's f32 layout, read from its crate source as
+text. Both land with M1's JSON codecs, where the probe's check becomes golden rows.
+
+### P7: the probit's accuracy (`p7_probit.py`, a measurement)
+
+1.1.0's AS241 probit, in its operation order on correctly rounded `ln` and `sqrt` (the value class C holds the port
+to), against Φ⁻¹(p) found at 256 bits (Newton's method on MPFR's erfc), over 83,264 values of p:
+
+| Region | p values | Max error | Correctly rounded | ≤ 1 ulp | ≤ 2 ulp |
+|---|---|---|---|---|---|
+| central, \|q\| ≤ 0.425 | 20,000 | 5.16 ulp | 38 % | 68 % | 94 % |
+| at the 0.425 split | 802 | 3.09 ulp | 22 % | 50 % | 88 % |
+| tail, r ≤ 5 | 20,000 | 4.99 ulp | 32 % | 59 % | 91 % |
+| at the r = 5 split | 401 | 2.39 ulp | 35 % | 61 % | 93 % |
+| far tail, r > 5 (to 5·10⁻³²⁴) | 22,002 | **5.88 ulp** | 35 % | 63 % | 90 % |
+| upper tail, p > 0.925 | 20,050 | 5.26 ulp | 36 % | 66 % | 92 % |
+| bodh's test values | 9 | 1.70 ulp | 5 of 9 | 6 of 9 | 9 of 9 |
+
+AS241's rational approximations are good to about 1e-16 relative, but the Horner folds and the division round several
+dozen times. So the port's value, exact against 1.1.0's algorithm, is up to 5.9 ulp from the truth. Under D4 that
+is a **2.1 candidate**: a probit within 1 ulp, as pramana's T1 did for Φ (for instance, AS241 as the start of a Newton
+step on a correctly rounded erfc). It is no 2.0 blocker: the port reproduces 1.1.0's function exactly.
+
+### P8: dead-code elimination (`p8_dce.sh`)
+
+Two consumers include `dist/bodh.cyr`, one calling exp alone and one calling all seven primitives. Both build from
+the bundle alone and run on every target. On x86_64 ELF the one-call consumer is **74,840 bytes against 123,992**:
+dead code is removed. On PE and aarch64 the toolchain only NOPs dead code in place ("compaction declined"), so the
+files stay the same size. That is a cyrius limitation pramana's P8 met too, and it is no bodh defect.

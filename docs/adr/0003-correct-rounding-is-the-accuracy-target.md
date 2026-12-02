@@ -1,7 +1,18 @@
 # 0003 — Correct rounding is the accuracy target
 
-**Status**: Accepted
+**Status**: Accepted; amended 2026-12-02 (M0 part 3, below)
 **Date**: 2026-12-02 (plan decisions D4 and D5)
+
+**Amendment, 2026-12-02 (M0 part 3):**
+- The vendored primitives are generated, not hand-merged. `scripts/vendor_crmath.py` writes `src/crmath.cyr` and
+  `src/crmath_data.cyr` from kimiya 2.0.1's, pramana 2.0.1's and ushma 2.0.0's git tags. The text for text checks of
+  item 1 are its assertions, and `--check` regenerates both files.
+- The Rust-semantics helpers of item 3 stay hand-written, in `src/mathx.cyr` (M1), as pramana splits them. So item 1's
+  "`src/mathx.cyr` … `src/mathx_data.cyr`" reads `src/crmath.cyr` … `src/crmath_data.cyr`.
+- `cr_verify.py`'s full run: 7,748,227 arguments per target, 0 mismatches on three targets (port-parity.md §2d).
+- Item 5's measurement for the probit, probe P7: AS241 in 1.1.0's operation order on these primitives is up to 5.9
+  ulp from Φ⁻¹ (port-parity.md §3). That makes it a 2.1 candidate: a probit within 1 ulp. 2.0 reproduces 1.1.0's
+  algorithm exactly, at 0 ulp.
 
 ## Context
 

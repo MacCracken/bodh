@@ -1,0 +1,169 @@
+# Probe P1 (port plan §5 step 9, D7, ADR 0002 rows 2-5 and 15): the result shapes bodh 2.0 uses, each checked against
+# its expected value on every target. Self-checking: prints one `ok`/`FAIL` line per shape and `p1: ok` when every
+# shape holds; the exit status is the number of failures. The small-struct `Result` miscompile these shapes avoid is
+# checked separately, by running cyrius's own repro (scripts/probes/run.sh).
+#
+#   cyrius build scripts/probes/p1_shapes.cyr build/probes/p1 && ./build/probes/p1
+
+include "src/constants.cyr"
+
+# A stand-in for bodh's Affect (two f64s, 16 bytes): the struct shape of seven 1.1.0 results.
+struct BdhProbeAffect {
+    valence: f64;
+    arousal: f64;
+}
+
+var p1_fails = 0;
+
+# Records one check: `ok` or `FAIL` with its name.
+fn p1_check(ok, name) {
+    if (ok == 1) {
+        print("  ok   ", 7);
+    } else {
+        print("  FAIL ", 7);
+        p1_fails = p1_fails + 1;
+    }
+    println(name);
+    return 0;
+}
+
+# Shape 1, a fallible constructor into caller storage (ADR 0002 row 2): a code, and `out` written only on success.
+#must_use
+fn BdhProbeAffect_new(out: *BdhProbeAffect, valence: f64, arousal: f64): i64 {
+    if (out == 0) { return 1; }
+    if (valence < -1.0 || valence > 1.0 || arousal < -1.0 || arousal > 1.0) { return 1; }
+    if (valence != valence || arousal != arousal) { return 1; }
+    out.valence = valence;
+    out.arousal = arousal;
+    return 0;
+}
+
+impl BdhProbeAffect {
+    # Shape 2, a method (mangled BdhProbeAffect_intensity): sqrt(v² + a²).
+    #must_use
+    fn intensity(self): f64 {
+        var v: f64 = self.valence;
+        var a: f64 = self.arousal;
+        var s: f64 = v * v + a * a;
+        var r: f64 = f64_sqrt(s);
+        return r;
+    }
+}
+
+# Shape 3, an infallible 16-byte struct returned by value (a canonical affect).
+#must_use
+fn bdh_probe_canonical(k): BdhProbeAffect {
+    var r: BdhProbeAffect;
+    r.valence = 0.8;
+    r.arousal = 0.5;
+    if (k == 1) {
+        r.valence = -0.6;
+        r.arousal = -0.4;
+    }
+    return r;
+}
+
+# Shape 4, a tuple into `out` (ADR 0002 row 3): an age range's two f64s.
+#must_use
+fn bdh_probe_age_range(stage, out): i64 {
+    if (out == 0) { return 1; }
+    var lo: f64 = 2.0;
+    var hi: f64 = 7.0;
+    if (stage == 0) {
+        lo = 0.0;
+        hi = 2.0;
+    }
+    store64(out, lo);
+    store64(out + 8, hi);
+    return 0;
+}
+
+# Shape 4b, the same tuple as a multi-value return (the alternative ADR 0002 row 3 weighed).
+#must_use
+fn bdh_probe_age_range2(stage): (f64, f64) {
+    if (stage == 0) { return (0.0, 2.0); }
+    return (2.0, 7.0);
+}
+
+# Shape 5, a one-word Option (ADR 0002 row 4): the first index with options[i] >= level, or -1.
+#must_use
+fn bdh_probe_satisfice(p, n, level: f64): i64 {
+    for (var i = 0; i < n; i = i + 1) {
+        var x: f64 = load64(p + i * 8);
+        if (x >= level) { return i; }
+    }
+    return 0 - 1;
+}
+
+# Shape 6, a caller buffer (out, cap) and a count (ADR 0002 row 5): the indices of the first `capacity` scores, or
+# -2 (BUFFER_TOO_SMALL's stand-in) when cap is short.
+#must_use
+fn bdh_probe_first(n, capacity, out, cap): i64 {
+    var k = capacity;
+    if (n < k) { k = n; }
+    if (cap < k) { return 0 - 2; }
+    for (var i = 0; i < k; i = i + 1) { store64(out + i * 8, i); }
+    return k;
+}
+
+# Shape 7, a value-form Result with an f64 payload (the BDH_ERR_* code in Err).
+#must_use
+fn bdh_probe_ratio(a: f64, b: f64) {
+    if (b == 0.0) { return Err(1); }
+    var r: f64 = a / b;
+    return Ok(r);
+}
+
+fn main(): i64 {
+    alloc_init();
+    println("## P1: result shapes");
+    var a: BdhProbeAffect;
+    a.valence = 9.0;
+    a.arousal = 9.0;
+    var c = BdhProbeAffect_new(&a, 0.6, 0.8);
+    var av: f64 = a.valence;
+    var aa: f64 = a.arousal;
+    p1_check(c == 0 && av == 0.6 && aa == 0.8, "constructor into caller storage");
+    var c2 = BdhProbeAffect_new(&a, 2.0, 0.0);
+    var av2: f64 = a.valence;
+    p1_check(c2 == 1 && av2 == 0.6, "constructor refuses and leaves out untouched");
+    p1_check(BdhProbeAffect_new(0, 0.1, 0.1) == 1, "constructor refuses a null out");
+    var it: f64 = a.intensity();
+    var it2: f64 = BdhProbeAffect_intensity(&a);
+    p1_check(it == 1.0 && it2 == 1.0, "method, and its mangled name BdhProbeAffect_intensity");
+    var k0: BdhProbeAffect = bdh_probe_canonical(0);
+    var k1: BdhProbeAffect = bdh_probe_canonical(1);
+    var k0v: f64 = k0.valence;
+    var k1a: f64 = k1.arousal;
+    p1_check(k0v == 0.8 && k1a == -0.4, "16-byte struct returned by value");
+    var rng: f64[2];
+    var rc = bdh_probe_age_range(1, &rng);
+    var r0: f64 = rng[0];
+    var r1: f64 = rng[1];
+    p1_check(rc == 0 && r0 == 2.0 && r1 == 7.0, "tuple into out");
+    var lo, hi = bdh_probe_age_range2(0);
+    var lof: f64 = lo;
+    var hif: f64 = hi;
+    p1_check(lof == 0.0 && hif == 2.0, "tuple as a multi-value return");
+    var opts: f64[4];
+    opts[0] = 0.1;
+    opts[1] = 0.4;
+    opts[2] = 0.9;
+    opts[3] = 0.95;
+    p1_check(bdh_probe_satisfice(&opts, 4, 0.5) == 2, "one-word Option: Some(2)");
+    p1_check(bdh_probe_satisfice(&opts, 4, 1.5) == 0 - 1, "one-word Option: None is -1");
+    var idx: i64[8];
+    p1_check(bdh_probe_first(5, 3, &idx, 8) == 3 && idx[2] == 2, "caller buffer and count");
+    p1_check(bdh_probe_first(5, 3, &idx, 2) == 0 - 2, "caller buffer too small");
+    var t, v = bdh_probe_ratio(1.0, 4.0);
+    var vf: f64 = v;
+    p1_check(is_ok(t) == 1 && vf == 0.25, "value-form Result: Ok(f64)");
+    var t2, v2 = bdh_probe_ratio(1.0, 0.0);
+    p1_check(is_err_result(t2) == 1 && v2 == 1, "value-form Result: Err(code)");
+    p1_check(BDH_DECISION_TK92_ALPHA == 0.88, "a generated public constant");
+    if (p1_fails == 0) { println("p1: ok"); } else { println("p1: FAIL"); }
+    return p1_fails;
+}
+
+var r = main();
+sys_exit_group(r);
