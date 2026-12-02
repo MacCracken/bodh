@@ -1,5 +1,28 @@
 # Roadmap
 
+> State lives in [`state.md`](state.md); this file is the sequencing. The plan of record for the port is
+> [`bodh-port-plan.md`](bodh-port-plan.md) (ADR 0001).
+
+## 2.0.0 — the Cyrius port (in progress)
+
+Rust 1.1.0 is the final Rust release and the functional spec, frozen in `rust-old/`; the oracle is Python with MPFR.
+Milestones (plan §7):
+
+- **M0** — freeze, scaffold, oracle, probes
+- **M1** — foundation: error codes, validators, correctly rounded primitives, JSON core, work tables
+- **M2** — closed forms: psychophysics, learning, decision, IRT, bridge
+- **M3** — cognition, memory, attention
+- **M4** — Bayesian inference, perception (AS241), psychometrics
+- **M5** — emotion, stress, motivation, social, development
+- **M6** — release 2.0.0: ledger, surface parity, benchmark record, example, migration guide
+
+## After 2.0.0
+
+- **2.0.x** changes no API: retire `rust-old/`, help consumers move, convert the upstream stand-ins as their
+  libraries ship, performance and docs.
+- **2.1.x** takes the known model limitations below, and any accuracy miss probe P7 finds.
+- **Later:** the candidate additions below, each on the oracle from day one.
+
 ## v1.0 Criteria (met)
 
 - 80%+ test coverage

@@ -1,0 +1,21 @@
+[package]
+name = "bodh"
+version = "${file:VERSION}"
+description = "bodh — psychology engine for cognition, perception, learning, and decision-making"
+license = "GPL-3.0-only"
+repository = "https://github.com/MacCracken/bodh"
+language = "cyrius"
+cyrius = "6.7.18"
+
+[build]
+entry = "src/main.cyr"
+output = "build/bodh"
+
+# The scaffold's stdlib leaves. M0 step 3 sets the full list (port plan §5 step 3): every module the code calls, at
+# least math, result, atomic (the work-table pool) and bayan (the JSON readers), and [lib] with [build] dce = true.
+[deps]
+stdlib = ["string", "fmt", "alloc", "vec", "str", "syscalls", "io", "args"]
+
+# Test / bench / fuzz compiles only. `bench` was missing from the scaffold (cyrius issue 2026-11-08).
+[test]
+stdlib = ["assert", "bench"]

@@ -5,6 +5,18 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [Unreleased] — the Cyrius port (2.0.0)
+
+bodh is being ported to Cyrius under the [port plan](docs/development/bodh-port-plan.md). Rust 1.1.0 is the
+functional spec, frozen in `rust-old/`; the oracle is Python with MPFR, and no Rust runs in the tooling
+([ADR 0001](docs/adr/0001-cyrius-port-with-python-oracle.md)).
+
+### Changed
+
+- M0 steps 0–2: the Rust benchmark column recorded on 1.1.0's sources; `cyrius port` scaffold, with the Rust crate,
+  its workflows, scripts, README and architecture overview moved to `rust-old/`; `CLAUDE.md` translated to Cyrius;
+  ADRs 0001–0004 accepted (the port, the API divergences, correct rounding, serde_json-compatible JSON).
+
 ## [1.1.0] - 2026-12-01
 
 P(-1) audit release: toolchain and dependency refresh, genuine `no_std`

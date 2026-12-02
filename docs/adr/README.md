@@ -1,11 +1,29 @@
-# Architectural decision records
+# Architecture Decision Records
 
-One file per decision, `NNNN-title.md`, from [`template.md`](template.md). Status moves
-Proposed → Accepted (or Superseded / Deprecated); accepted records are amended, never rewritten.
+Decisions about bodh — what we chose, the context, and the consequences we accept. Use these when a future reader would reasonably ask *"why did we do it this way?"*
+
+## Conventions
+
+- **Filename**: `NNNN-kebab-case-title.md`, zero-padded to four digits. Never renumber.
+- **One decision per ADR.** If a decision supersedes a prior one, add a new ADR and set the old one's status to `Superseded by NNNN`.
+- **Status lifecycle**: `Proposed` → `Accepted` → (optionally) `Superseded` or `Deprecated`. Accepted records are amended, never rewritten.
+- Use [`template.md`](template.md) as the starting point.
+
+## ADR vs. architecture note vs. guide
+
+| Kind | Lives in | Answers |
+|---|---|---|
+| ADR | `docs/adr/` | *Why did we choose X over Y?* |
+| Architecture note | `docs/architecture/` | *What non-obvious constraint is true about the code?* |
+| Guide | `docs/guides/` | *How do I do X?* |
+
+## Index
 
 | ADR | Title | Status |
 |---|---|---|
 | [0001](0001-cyrius-port-with-python-oracle.md) | Port to Cyrius as 2.0.0: Rust 1.1.0 as the functional spec, Python and MPFR as the oracle | Accepted 2026-12-02 |
+| [0002](0002-port-api-divergences.md) | API divergences from Rust 1.1.0 in the Cyrius 2.0 port | Accepted 2026-12-02 (rows appended as the port finds them) |
+| [0003](0003-correct-rounding-is-the-accuracy-target.md) | Correct rounding is the accuracy target | Accepted 2026-12-02 |
+| [0004](0004-serde-compatible-json.md) | JSON byte-identical to serde_json | Accepted 2026-12-02 |
 
-ADRs 0002 (API divergences), 0003 (correct rounding) and 0004 (JSON) are written at M0 step 2 of the
-[port plan](../development/bodh-port-plan.md).
+The plan of record is [`docs/development/bodh-port-plan.md`](../development/bodh-port-plan.md).

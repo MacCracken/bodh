@@ -4,6 +4,10 @@
 
 Part of the [AGNOS](https://github.com/MacCracken/agnosticos) science crate ecosystem.
 
+> **Porting to Cyrius.** bodh 1.1.0 is the final Rust release; the Cyrius port ships as 2.0.0. Until
+> then the Rust crate lives in [`rust-old/`](rust-old/) as the port's functional spec, and the usage below describes
+> it. See the [port plan](docs/development/bodh-port-plan.md) and [state](docs/development/state.md).
+
 ## Key Capabilities
 
 - **Psychophysics**: Weber-Fechner law, Stevens' power law, Fitts' law, Hick's law

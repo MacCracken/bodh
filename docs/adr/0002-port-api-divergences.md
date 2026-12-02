@@ -1,0 +1,48 @@
+# 0002 — API divergences from Rust 1.1.0 in the Cyrius 2.0 port
+
+**Status**: Accepted (seed list from the port plan §4.3; rows are appended as the port finds them, never renumbered)
+**Date**: 2026-12-02
+
+## Context
+
+Cyrius has no `String`-carrying error enums, no slices as parameters and no generic `Option`. A `Result` payload is
+one word, and a small struct in a `Result` is miscompiled (open issue at 6.7.18). The heap is a bump allocator that
+never frees. Some of bodh 1.1.0's API therefore can't be carried shape for shape. Every change is still compared by
+the parity harness, so nothing leaves parity silently. Where 1.1.0 is wrong, the port does it right (ADR 0001), and
+that also lands here as a row.
+
+## Decision
+
+The Cyrius API differs from Rust 1.1.0 only in the rows below, each with how the harness compares it. The port
+plan's §4.3 is the working copy; this ADR is the record.
+
+| # | Rust 1.1.0 | Cyrius 2.0.0 | Compared as |
+|---|---|---|---|
+| 1 | `Result<T, BodhError>`, each variant carrying a message `String` | a value-form `Result` with a `BDH_ERR_*` code in Rust's variant order (`INVALID_PARAMETER` 1, `MODEL_FAILED` 2, `MEASUREMENT_ERROR` 3, `COMPUTATION_ERROR` 4), then the Cyrius-only `BUFFER_TOO_SMALL`, `OUT_OF_MEMORY` and `DESERIALIZE`. No message; `bdh_err_name(code)` and `bdh_err_message(code)` give the variant and thiserror's text up to its field | A on the variant, and on which check fires first |
+| 2 | struct returns: `Affect::new`, `Affect::blend`, `BasicEmotion::canonical_affect`, `appraise`, `regulate`, `SignalDetection::new`, `fundamental_attribution_error`, the two `Default`s | fill the caller's `out` and return a code; `out` is written last, so it may alias an input | A on the code, then each field by its class |
+| 3 | tuple returns: `PiagetStage::typical_age_range`, `EriksonStage::typical_age_range`, `correlation_effect_size`, `loglog_regression_to_learning_rate` | `out` with the elements in order; an `EffectSize` as its integer | each element by its class |
+| 4 | `Option<usize>` (`satisfice`), `Option<PiagetStage>` and `Option<EriksonStage>` (`from_age`) | one word, −1 for `None` | A |
+| 5 | `Result<Vec<usize>>` (`attention_bottleneck`) | a caller buffer `(out, cap)`; returns the count, or `BDH_ERR_BUFFER_TOO_SMALL` when `cap < min(capacity, n)` | A per element |
+| 6 | `&[Vec<f32>]` items (`cronbachs_alpha`, `split_half_reliability`); items of different lengths are refused | a flat row-major f32 matrix of k items × n respondents, `(ptr, k, n)`; ragged input can't be expressed (plan D8) | the result by its class; the ragged refusal is not carried |
+| 7 | `ChunkHistory { presentation_ages: Vec<f64> }` | `BdhChunkHistory { ages, n }`, a borrowed view; its JSON reader fills a caller buffer | per element |
+| 8 | `usize` and `u32` parameters | i64 words. A negative count, or one at or past 2⁶³, is refused with `BDH_ERR_INVALID_PARAMETER` before any work. A `u32` parameter outside [0, 2³²) is refused the same way. Where 1.1.0 itself refuses the value, its own variant and check order hold | A on the code |
+| 9 | `BodhError` serialized with its message (`{"InvalidParameter":"x must be finite, got NaN"}`) | the code only. It is written as its variant with an empty message, `{"InvalidParameter":""}`, which 1.x reads; a 1.x document decodes to its code, the message dropped (ADR 0004) | A on the variant and the text |
+| 10 | the transcendentals' bits depend on the host glibc, or on `libm` without `std` | correctly rounded, identical on every target (ADR 0003) | 0 ulp on x86_64 ELF, PE and aarch64 |
+| 11 | `learning::spaced_repetition_interval` computes `ease^(repetition − 1)` with `powi` (square-and-multiply) | the correctly rounded `pow(ease, repetition − 1)` (ADR 0003) | C |
+| 12 | `bridge::correlation_to_determination` (deprecated in 1.1.0) | removed; use `bdh_correlation_effect_size` (plan D3) | — |
+| 13 | Cargo features `std`, `full`, `logging`, `hisab`, `pramana`; the `no_std` + `libm` build | one `[lib]` bundle with dead-code elimination (plan D13) | — |
+| 14 | derived `Debug` | not carried; enum names from `bdh_<enum>_name(v)` (plan D11) | A on the names |
+| 15 | Rust's module namespaces (`memory::encoding_strength` and `ProcessingLevel::encoding_strength`; `from_age` and `typical_age_range` on both stage enums) | one global namespace with the `bdh` prefix. Free functions are `bdh_<fn>`. Struct methods are `impl Bdh<Type>` methods, mangled `Bdh<Type>_<method>`. Enum methods are free functions `bdh_<enum>_<method>`. Members are `BDH_<ENUM>_<VARIANT>` (plan D9, §8.4; confirmed by M0 probe P1) | the surface-parity map |
+
+## Consequences
+
+- **Positive** — each change is named, and the harness reports it by name, so a reader of a failing row knows
+  whether it is a divergence or a defect.
+- **Negative** — consumers moving from Rust adapt to every row; the migration guide (M6) covers each.
+- **Neutral** — the list grows as milestones find more, and every new row needs its comparison column.
+
+## Alternatives considered
+
+- **Shape-for-shape ports**, errors carrying strings and constructors returning heap pointers: rejected. They leak
+  on the bump heap, or hit the small-struct `Result` miscompile.
+- **A Rust 2.0 with the same changes:** rejected (ADR 0001). The Rust line ends at 1.1.0.

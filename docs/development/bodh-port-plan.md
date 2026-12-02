@@ -19,8 +19,8 @@
 > this plan says "as pramana" or "as rasayan", follow that document.
 >
 > 🟡 **Status:** planned 2026-12-02. The maintainer **accepted D1–D13** (§0.2) the same day ("Accept all"), and
-> [ADR 0001](../adr/0001-cyrius-port-with-python-oracle.md) records them. M0 step 0 (the `1.1.0` tag) is done; nothing
-> is scaffolded.
+> [ADR 0001](../adr/0001-cyrius-port-with-python-oracle.md) records them, with ADRs 0002–0004. **M0 part 1 is done**
+> (steps 0–2: the Rust benchmark column, the `cyrius port` scaffold, the repairs); next is part 2, steps 3–7.
 
 | Thing | Value | Source |
 |---|---|---|
@@ -597,7 +597,7 @@ struct calls, and `f64_parse` dropping exponent digits.
 
 | Milestone | Status | Golden rows | Rust tests carried | Benches | Notes |
 |---|---|---|---|---|---|
-| M0 Freeze, scaffold, oracle, probes | ⬜ planned (step 0: tag `1.1.0` done) | — | — | Rust column to record at the tag | D1–D13 accepted 2026-12-02 (ADR 0001); next: step 0's bench row, then step 1 |
+| M0 Freeze, scaffold, oracle, probes | 🟡 part 1 done 2026-12-02 (steps 0–2); part 2 next (steps 3–7) | — | — | Rust column recorded: 48 rows on 1.1.0's sources (`rust-old/bench-history.csv`, `8a18564`) | D1–D13 accepted (ADR 0001); ADRs 0002–0004 written; the run was under load, so the record takes the faster of two runs of the same sources (`state.md`) |
 | M1 Foundation | ⬜ planned | — | 12 (error 8, math 4) | — | |
 | M2 Closed forms | ⬜ planned | — | 109 | — | |
 | M3 Cognition and memory | ⬜ planned | — | 86 | — | |
