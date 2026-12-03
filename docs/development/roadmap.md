@@ -28,7 +28,11 @@ Milestones (plan §7):
     Shannon form gives 0 for D / W < 2⁻⁵³. The fix is log1p of the exact difference, or a correctly rounded
     log2(1 + x);
   - the Ebbinghaus curve: exp(−t / S) carries the quotient's rounding times |t / S|, up to 473 ulp in a study's
-    range (t / S near 600). The fix is exp of the quotient with its exact remainder (t − q·S by FMA).
+    range (t / S near 600). The fix is exp of the quotient with its exact remainder (t − q·S by FMA);
+  - the decision sums. `expected_utility`'s Σ p·u and `anchoring_bias`'s a + k·(t − a) lose bits to cancellation, up
+    to 1,200 and 116 ulp in a study's range; compensated summation and the (1 − k)·a + k·t form would fix them.
+    `probability_weighting`'s `|p − 1| < EPSILON` shortcut returns exactly 1 at p = 1 − 2⁻⁵³, where w is about 2⁻³²
+    below 1.
 - **Later:** the candidate additions below, each on the oracle from day one.
 
 ## v1.0 Criteria (met)

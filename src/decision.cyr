@@ -1,0 +1,146 @@
+# decision.cyr — decision-making: prospect theory, expected utility, anchoring, satisficing, regret and probability
+# weighting (port of Rust 1.1.0's src/decision.rs).
+#
+# Each function is 1.1.0's, in its operation order and check order, on the correctly rounded pow (src/crmath.cyr;
+# ADR 0003): prospect_theory_value's and probability_weighting's golden rows are class C at 0 ulp, the arithmetic ones
+# class B at 0 ulp, satisfice's class A. A fallible function returns a value-form Result: Ok with the f64 (or index), or
+# Err with a BDH_ERR_* code (ADR 0002 row 1). Where 1.1.0 returns a non-finite result without a finite_result check
+# (anchoring_bias's NaN for a zero factor times an infinite gap, regret's +∞, probability_weighting's NaN at an
+# enormous γ), the port returns it too. TK92's median parameters are src/constants.cyr's `BDH_DECISION_TK92_*`.
+#
+# A slice is a pointer and a count (plan §8.3): `outcomes` holds n 16-byte (probability, utility) records, `options`
+# n f64s. A null pointer with n > 0, or a negative n, is refused with BDH_ERR_INVALID_PARAMETER before any work; a null
+# pointer with n = 0 is the empty slice.
+
+# Rust's `prospect_theory_value` (Kahneman & Tversky 1979; Tversky & Kahneman 1992): the subjective value of an outcome
+# against a reference point, `(x)^α` for a gain x = outcome − reference ≥ 0 and `−λ · (−x)^β` for a loss.
+# InvalidParameter if the outcome or the reference is not finite, or α, β or λ is not positive and finite (in that
+# order); ComputationError if the value overflows (the difference itself may: 1e308 − (−1e308)). x = −0 (−0 − +0) is a
+# gain, and pow(−0, α) keeps its sign for an odd integer α, as in 1.1.0.
+#must_use
+#pure
+fn bdh_prospect_theory_value(outcome: f64, reference: f64, alpha: f64, beta: f64, lambda: f64): Result {
+    var e = _bdh_validate_finite(outcome);
+    if (e != BDH_ERR_NONE) { return Err(e); }
+    e = _bdh_validate_finite(reference);
+    if (e != BDH_ERR_NONE) { return Err(e); }
+    e = _bdh_validate_positive(alpha);
+    if (e != BDH_ERR_NONE) { return Err(e); }
+    e = _bdh_validate_positive(beta);
+    if (e != BDH_ERR_NONE) { return Err(e); }
+    e = _bdh_validate_positive(lambda);
+    if (e != BDH_ERR_NONE) { return Err(e); }
+    var x: f64 = outcome - reference;
+    var v: f64 = 0.0;
+    if (x >= 0.0) {
+        v = _bdh_cr_pow(x, alpha);
+    } else {
+        var nl: f64 = -lambda;
+        var nx: f64 = -x;
+        var p: f64 = _bdh_cr_pow(nx, beta);
+        v = nl * p;
+    }
+    e = _bdh_finite_result(v);
+    if (e != BDH_ERR_NONE) { return Err(e); }
+    return Ok(v);
+}
+
+# Rust's `expected_utility`: `EU = Σ p_i · u_i` over n (probability, utility) records at `outcomes`, 16 bytes each,
+# folded left to right from +0. The probabilities may sum to less than 1, not to more: InvalidParameter if a probability
+# is outside [0, 1] or a utility is not finite (record by record, probability first), or the probabilities' running
+# total ends above 1 + 1e-9; ComputationError if the sum overflows.
+#must_use
+fn bdh_expected_utility(outcomes, n): Result {
+    if (n < 0 || (outcomes == 0 && n > 0)) { return Err(BDH_ERR_INVALID_PARAMETER); }
+    var eu: f64 = 0.0;
+    var total_p: f64 = 0.0;
+    for (var k = 0; k < n; k = k + 1) {
+        var prob: f64 = load64(outcomes + k * 16);
+        var utility: f64 = load64(outcomes + k * 16 + 8);
+        var e = _bdh_validate_unit(prob);
+        if (e != BDH_ERR_NONE) { return Err(e); }
+        e = _bdh_validate_finite(utility);
+        if (e != BDH_ERR_NONE) { return Err(e); }
+        total_p = total_p + prob;
+        var pu: f64 = prob * utility;
+        eu = eu + pu;
+    }
+    var limit: f64 = 1.0 + 0.000000001;
+    if (total_p > limit) { return Err(BDH_ERR_INVALID_PARAMETER); }
+    var ef = _bdh_finite_result(eu);
+    if (ef != BDH_ERR_NONE) { return Err(ef); }
+    return Ok(eu);
+}
+
+# Rust's `anchoring_bias`: an estimate adjusted from an anchor toward the true value, `anchor + k · (true − anchor)`; k
+# = 0 is complete anchoring, k = 1 the true value. InvalidParameter if an input is not finite, then if k is outside
+# [0, 1]. 1.1.0 has no finite_result here: the gap may overflow, giving ±∞, or NaN for k = 0.
+#must_use
+#pure
+fn bdh_anchoring_bias(anchor: f64, true_value: f64, adjustment_factor: f64): Result {
+    var e = _bdh_validate_finite(anchor);
+    if (e != BDH_ERR_NONE) { return Err(e); }
+    e = _bdh_validate_finite(true_value);
+    if (e != BDH_ERR_NONE) { return Err(e); }
+    e = _bdh_validate_unit(adjustment_factor);
+    if (e != BDH_ERR_NONE) { return Err(e); }
+    var gap: f64 = true_value - anchor;
+    var shift: f64 = adjustment_factor * gap;
+    var est: f64 = anchor + shift;
+    return Ok(est);
+}
+
+# Rust's `satisfice` (Simon's bounded rationality): the index of the first of the n utilities at `options` that meets
+# the aspiration level (`utility >= aspiration_level`, so never for a NaN), or −1 for None (ADR 0002 row 4). 1.1.0's
+# can't fail; the port's Err(InvalidParameter) is for a null pointer with n > 0 or a negative n (ADR 0002 row 18).
+#must_use
+fn bdh_satisfice(options, n, aspiration_level: f64): Result {
+    if (n < 0 || (options == 0 && n > 0)) { return Err(BDH_ERR_INVALID_PARAMETER); }
+    for (var k = 0; k < n; k = k + 1) {
+        var utility: f64 = load64(options + k * 8);
+        if (utility >= aspiration_level) { return Ok(k); }
+    }
+    return Ok(0 - 1);
+}
+
+# Rust's `regret`: how much better the best outcome was than the chosen one, `(best − chosen).max(0.0)`.
+# InvalidParameter if an input is not finite. A difference that overflows is Ok(+∞); an equal pair gives +0 (max's
+# second operand).
+#must_use
+#pure
+fn bdh_regret(chosen_outcome: f64, best_outcome: f64): Result {
+    var e = _bdh_validate_finite(chosen_outcome);
+    if (e != BDH_ERR_NONE) { return Err(e); }
+    e = _bdh_validate_finite(best_outcome);
+    if (e != BDH_ERR_NONE) { return Err(e); }
+    var d: f64 = best_outcome - chosen_outcome;
+    var r: f64 = _bdh_max(d, 0.0);
+    return Ok(r);
+}
+
+# Rust's `probability_weighting` (Tversky & Kahneman 1992): the decision weight `w(p) = p^γ / (p^γ + (1 − p)^γ)^(1/γ)`,
+# which overweights small probabilities. InvalidParameter if p is outside [0, 1] or not finite, or γ is not positive and
+# finite, or γ is below BDH_DECISION_PROBABILITY_WEIGHTING_MIN_GAMMA (0.28, where w stops being monotone). w(0) = 0, and
+# w(p) = 1 for |p − 1| < f64::EPSILON (so for 1 − 2^-53 too), as in 1.1.0.
+#must_use
+#pure
+fn bdh_probability_weighting(p: f64, gamma: f64): Result {
+    var e = _bdh_validate_unit(p);
+    if (e != BDH_ERR_NONE) { return Err(e); }
+    e = _bdh_validate_positive(gamma);
+    if (e != BDH_ERR_NONE) { return Err(e); }
+    if (gamma < BDH_DECISION_PROBABILITY_WEIGHTING_MIN_GAMMA) { return Err(BDH_ERR_INVALID_PARAMETER); }
+    if (p == 0.0) { return Ok(0.0); }
+    var pm1: f64 = p - 1.0;
+    var dist: f64 = f64_abs(pm1);
+    var eps: f64 = _BDH_F64_EPSILON;
+    if (dist < eps) { return Ok(1.0); }
+    var pg: f64 = _bdh_cr_pow(p, gamma);
+    var q: f64 = 1.0 - p;
+    var qg: f64 = _bdh_cr_pow(q, gamma);
+    var sum: f64 = pg + qg;
+    var inv: f64 = 1.0 / gamma;
+    var den: f64 = _bdh_cr_pow(sum, inv);
+    var w: f64 = pg / den;
+    return Ok(w);
+}

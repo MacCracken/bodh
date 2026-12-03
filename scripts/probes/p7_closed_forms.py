@@ -10,7 +10,7 @@ worse than a few ulp is a 2.1 candidate.
 
     python3 -I -B scripts/probes/p7_closed_forms.py [module ...]     # default: every module listed below
 
-M2 part 1: psychophysics; part 2: learning. Each later part adds its module's truths."""
+M2 part 1: psychophysics; part 2: learning; part 3: decision. Each later part adds its module's truths."""
 import ctypes
 import math
 import struct
@@ -21,7 +21,8 @@ sys.dont_write_bytecode = True
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts" / "golden"))
 import mpfr_ref  # noqa: E402
-from emit import m_learning as LRN  # noqa: E402  (the models: 1.1.0's order, MPFR primitives)
+from emit import m_decision as DEC  # noqa: E402  (the models: 1.1.0's order, MPFR primitives)
+from emit import m_learning as LRN  # noqa: E402
 from emit import m_psychophysics as PSY  # noqa: E402
 from emit.model import Refusal  # noqa: E402
 
@@ -40,6 +41,7 @@ for name, args in (("log", [_P, _P, ctypes.c_int]), ("exp", [_P, _P, ctypes.c_in
                    ("set_ui", [_P, ctypes.c_ulong, ctypes.c_int]), ("set_str", [_P, ctypes.c_char_p, ctypes.c_int,
                                                                                ctypes.c_int])):
     getattr(_m, "mpfr_" + name).argtypes = args
+_m.mpfr_sgn.argtypes = [_P]
 _m.mpfr_get_emin_min.restype = ctypes.c_long
 _m.mpfr_get_emax_max.restype = ctypes.c_long
 _REGS = [_T() for _ in range(8)]
@@ -151,6 +153,43 @@ def t_power_law(n, a, b):                        # a · N^(−b)
 def t_rescorla(a, b, lam, v):                    # α · β · (λ − ΣV)
     W.d(1, a); W.d(2, b); W.d(3, lam); W.d(4, v)
     W.op("sub", 3, 3, 4); W.op("mul", 0, 1, 2); W.op("mul", 0, 0, 3)
+
+
+def t_prospect(o, r, a, b, lam):                 # x^α for x = o − r ≥ 0, else −λ · (−x)^β, x exact
+    W.d(1, o); W.d(2, r); W.op("sub", 1, 1, 2)
+    if o - r >= 0.0:                             # the branch the port takes (x's sign survives rounding)
+        W.d(3, a); W.op("pow", 0, 1, 3)
+    else:
+        W.op("neg", 1, 1); W.d(3, b); W.d(4, lam)
+        W.op("pow", 0, 1, 3); W.op("mul", 0, 0, 4); W.op("neg", 0, 0)
+
+
+def t_expected_utility(*pairs):                  # Σ p · u, exact
+    _m.mpfr_set_ui(B(_REGS[0]), 0, R)
+    for pr, u in pairs:
+        W.d(1, pr); W.d(2, u); W.op("mul", 1, 1, 2); W.op("add", 0, 0, 1)
+
+
+def t_anchoring(a, tv, k):                       # a + k · (t − a), exact
+    W.d(1, a); W.d(2, tv); W.d(3, k)
+    W.op("sub", 2, 2, 1); W.op("mul", 2, 2, 3); W.op("add", 0, 1, 2)
+
+
+def t_regret(c, b):                              # max(b − c, 0), exact
+    W.d(1, c); W.d(2, b); W.op("sub", 0, 2, 1)
+    if _m.mpfr_sgn(B(_REGS[0])) < 0:
+        _m.mpfr_set_ui(B(_REGS[0]), 0, R)
+
+
+def t_weighting(p, g):                           # p^γ / (p^γ + (1 − p)^γ)^(1/γ), exact
+    W.d(1, p); W.d(2, g)
+    _m.mpfr_set_ui(B(_REGS[3]), 1, R)
+    W.op("sub", 3, 3, 1)                         # 1 − p
+    W.op("pow", 4, 1, 2); W.op("pow", 3, 3, 2)   # p^γ, (1 − p)^γ
+    W.op("add", 3, 3, 4)
+    _m.mpfr_set_ui(B(_REGS[5]), 1, R)
+    W.op("div", 5, 5, 2)                         # 1 / γ
+    W.op("pow", 3, 3, 5); W.op("div", 0, 4, 3)
 
 
 W = Wide()
@@ -322,7 +361,64 @@ def learning():
         report(name, "golden rows (full range)", errs, zt)
 
 
-MODULES = {"psychophysics": psychophysics, "learning": learning}
+MODEL_DECISION = {
+    "prospect_theory_value": (DEC.prospect_theory_value, t_prospect),
+    "expected_utility": (lambda *prs: DEC.expected_utility(prs), t_expected_utility),
+    "anchoring_bias": (DEC.anchoring_bias, t_anchoring),
+    "regret": (DEC.regret, t_regret),
+    "probability_weighting": (DEC.probability_weighting, t_weighting),
+}
+
+
+def golden_pairs(module, fn):
+    """expected_utility's Ok rows: (the pairs, the output)."""
+    out = []
+    path = ROOT / "tests" / "golden" / f"{module}.tsv"
+    for line in path.read_text(encoding="utf-8").split("\n")[5:]:
+        if not line.startswith(f"{module}::{fn}\t"):
+            continue
+        _, _, ins, outs, _ = line.split("\t")
+        if not outs.startswith("f:"):
+            continue
+        y = struct.unpack("<d", struct.pack("<Q", int(outs[2:], 16)))[0]
+        xs = [struct.unpack("<d", struct.pack("<Q", int(tok[2:], 16)))[0] for tok in ins.split(" ")[1:]]
+        if math.isfinite(y):
+            out.append((tuple(zip(xs[0::2], xs[1::2])), y))
+    return out
+
+
+def decision():
+    import random
+    g = random.Random(0x70C3)
+    n = 20000
+
+    def partition():
+        k = g.randint(1, 8)
+        cuts = sorted(g.random() for _ in range(k - 1))
+        b = [0.0] + cuts + [1.0]
+        return tuple((b[j + 1] - b[j], g.uniform(-100.0, 100.0)) for j in range(k))
+
+    study = {
+        "prospect_theory_value": [((g.uniform(-1000.0, 1000.0), g.uniform(-1000.0, 1000.0), g.uniform(0.5, 1.0),
+                                    g.uniform(0.5, 1.0), g.uniform(1.0, 3.0)), None) for _ in range(n)],
+        "expected_utility": [(partition(), None) for _ in range(n)],
+        "anchoring_bias": [((g.uniform(0.0, 1000.0), g.uniform(0.0, 1000.0), g.random()), None) for _ in range(n)],
+        "regret": [((g.uniform(-100.0, 100.0), g.uniform(-100.0, 100.0)), None) for _ in range(n)],
+        "probability_weighting": [((g.random(), g.uniform(0.28, 1.5)), None) for _ in range(n)],
+    }
+    rows = golden("decision")
+    rows["expected_utility"] = golden_pairs("decision", "expected_utility")
+    near = [((1.0 - 2.0 ** -k, gm), None) for k in range(1, 54) for gm in (0.28, 0.61, 0.69, 1.0)]
+    for name in MODEL_DECISION:
+        errs, zt = measure(name, study[name], MODEL_DECISION)
+        report(name, "a study's range", errs, zt)
+        errs, zt = measure(name, rows.get(name, []), MODEL_DECISION)
+        report(name, "golden rows (full range)", errs, zt)
+    errs, zt = measure("probability_weighting", near, MODEL_DECISION)
+    report("probability_weighting", "p = 1 − 2^-k (sweep)", errs, zt)
+
+
+MODULES = {"psychophysics": psychophysics, "learning": learning, "decision": decision}
 
 
 def main(argv):

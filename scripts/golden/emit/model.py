@@ -5,10 +5,12 @@ its own way.
 - A refusal is the exception `Refusal(variant)`: Rust's `?` on a validator's Err.
 - `+ − × ÷` are Python's float operations: binary64, round to nearest even (port plan §3.1).
 - `math::powi(x, n)` is the correctly rounded pow(x, n) (plan D5, ADR 0002 row 11)."""
+import math
+
 import mpfr_ref
 from . import semantics as S
 from .grids import INF, MAXF, MIN_POSITIVE, NAN, TINY
-from .tsv import bits, err, f, from_bits
+from .tsv import bits, err, f, from_bits, wire_list
 
 
 class Refusal(Exception):
@@ -46,6 +48,19 @@ def finite_result(x):
     if not S.is_finite(x):
         raise Refusal("ComputationError")
     return x
+
+
+# ── IEEE operations Python refuses ──
+
+def div(a, b):
+    """a / b in binary64 with IEEE's division by zero: ±∞ for a non-zero a (the sign the XOR of the operands'), NaN for
+    0 / 0 or NaN. Python's `/` raises there."""
+    try:
+        return a / b
+    except ZeroDivisionError:
+        if a != a or a == 0.0:
+            return NAN
+        return math.copysign(INF, math.copysign(1.0, a) * math.copysign(1.0, b))
 
 
 # ── 1.1.0's math.rs, correctly rounded ──
@@ -97,7 +112,7 @@ def rows(m, fn, cls, fun, grid, tokens, note=None):
     seen = set()
     for args in grid:
         ins = tokens(args)
-        key = tuple(ins)
+        key = wire_list(ins)            # by the wire text: Python's 0.0 == -0.0 would drop a zero's other sign
         if key in seen:
             continue
         seen.add(key)

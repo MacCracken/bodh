@@ -17,6 +17,8 @@ Written apart from gen.py on purpose, with other methods wherever there is a cho
   patterns; a fieldless enum's variants and `match self` table read with the token scanner (unit_enum_from_source),
   its rows checked by UnitEnumRows, serde_json's verdicts from SerdeModel. learning's `math::powi(x, n)` is the
   correctly rounded pow(x, n) (port plan D5), its exponent `repetition − 1` saturated to i32::MAX as 1.1.0 converts it.
+  decision's comparisons are IEEE 754's on the bit patterns (order_key), its consts come from the token scanner, and
+  expected_utility's `1.0 + 1e-9` is read from the source and added in binary64.
 
 Every module's rows are also checked for format: header, row count, classes, and the class each fn must have."""
 import math
@@ -29,7 +31,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import mpfr_ref  # noqa: E402
 
-MODULES = ["constants", "math", "error", "json", "psychophysics", "learning"]
+MODULES = ["constants", "math", "error", "json", "psychophysics", "learning", "decision"]
 U64 = (1 << 64) - 1
 
 # ── tokens ──
@@ -1777,6 +1779,305 @@ def check_learning(root, rows, notes):
     return fails, len(variants), rs.reads, rs.mapped
 
 
+# decision.rs, one fn each, in the same manner. Every comparison is IEEE 754's, made on the bit patterns (order_key):
+# false when a side is NaN, −0.0 equal to +0.0, so `x >= 0.0` holds at x = −0.0. `-x` is neg (sign bit flipped);
+# `.abs()` clears the sign bit; `f64::max` is rust_maxmin_safe. The consts (PROBABILITY_WEIGHTING_MIN_GAMMA, the
+# TK92 medians) and `f64::EPSILON` come from independent_constants; expected_utility's `1.0 + 1e-9` is read from the
+# source by dc_sum_limit and evaluated in binary64.
+
+DC = "decision::"
+DEC = {}                # filled by check_decision: "min_gamma", "eps", "limit", the TK92 medians
+
+
+def order_key(x):
+    """An integer ordering the non-NaN binary64 values as IEEE 754 compares them: the magnitude's bits (monotone in a
+    non-negative float's value), negated under the sign bit, so −0.0 and +0.0 both map to 0."""
+    w = bits(x)
+    assert not is_nan_b(w)
+    mag = w & ~SIGN
+    return -mag if w >> 63 else mag
+
+
+def f_cmp(a, op, b):
+    """IEEE 754's ordered comparison `a op b` (Rust's `<`, `<=`, `>`, `>=`, `==` on f64): false if either is NaN."""
+    if is_nan_b(bits(a)) or is_nan_b(bits(b)):
+        return False
+    ka, kb = order_key(a), order_key(b)
+    return {"<": ka < kb, "<=": ka <= kb, ">": ka > kb, ">=": ka >= kb, "==": ka == kb}[op]
+
+
+def f_abs(x):
+    return from_bits(bits(x) & ~SIGN)
+
+
+def dc_sum_limit(root):
+    """expected_utility's bound `total_p > 1.0 + 1e-9`, read from rust-old/src/decision.rs's library code with lex: the
+    two literals, each rounded once from its exact decimal value, then added in binary64."""
+    text = (root / "rust-old" / "src" / "decision.rs").read_text(encoding="utf-8")
+    text = text[: text.index("\n#[cfg(test)]\nmod tests")]
+    toks = lex(text)
+    hits = [k for k in range(len(toks) - 5) if toks[k] == ("id", "total_p") and toks[k + 1] == ("p", ">")]
+    assert len(hits) == 1, f"one `total_p >` in decision.rs, found {len(hits)}"
+    a, plus, b, brace = toks[hits[0] + 2:hits[0] + 6]
+    assert a[0] == "num" and plus == ("p", "+") and b[0] == "num" and brace == ("p", "{"), (a, plus, b, brace)
+    lit = lambda t: round_rational(Fraction(t.replace("_", "")), F64)       # noqa: E731
+    return ieee_add(lit(a[1]), lit(b[1]), F64), f"{a[1]} + {b[1]}"
+
+
+def dc_prospect_theory_value(outcome, reference, alpha, beta, lam, info):
+    v_finite(outcome)
+    v_finite(reference)
+    v_positive(alpha)
+    v_positive(beta)
+    v_positive(lam)
+    x = ieee_sub(outcome, reference)                    # finite operands: ±∞ only by overflow, never NaN
+    info["x"] = bits(x)
+    if f_cmp(x, ">=", 0.0):
+        info["branch"] = "gain"
+        v = powf(x, alpha)
+    else:
+        info["branch"] = "loss"
+        v = ieee_mul(neg(lam), powf(neg(x), beta))      # `-lambda * powf(-x, beta)`: unary minus binds first
+    return finite_result(v)
+
+
+def dc_expected_utility(pairs, info):
+    eu = 0.0
+    total_p = 0.0
+    for prob, utility in pairs:                         # left to right; a pair's checks before its sums
+        v_unit(prob)
+        v_finite(utility)
+        total_p = ieee_add(total_p, prob, F64)
+        eu = ieee_add(eu, ieee_mul(prob, utility), F64)
+    info["total_p"] = bits(total_p)
+    if f_cmp(total_p, ">", DEC["limit"]):              # before finite_result: a refused sum wins over an overflow
+        info["sum_refused"] = True
+        raise Refusal(IP)
+    return finite_result(eu)
+
+
+def dc_anchoring_bias(anchor, true_value, af, info):
+    v_finite(anchor)
+    v_finite(true_value)
+    v_finite(af)
+    if not (f_cmp(0.0, "<=", af) and f_cmp(af, "<=", 1.0)):      # `!(0.0..=1.0).contains(&adjustment_factor)`
+        raise Refusal(IP)
+    # `anchor + adjustment_factor * (true_value - anchor)`, no finite_result: an overflow is returned as it falls.
+    return ieee_add(anchor, ieee_mul(af, ieee_sub(true_value, anchor)), F64)
+
+
+def dc_satisfice(options, aspiration, info):
+    for idx, utility in enumerate(options):             # `.position(|&u| u >= aspiration_level)`
+        if f_cmp(utility, ">=", aspiration):
+            info["found"] = (utility, aspiration)
+            return idx
+    return "n:"
+
+
+def dc_regret(chosen, best, info):
+    v_finite(chosen)
+    v_finite(best)
+    d = ieee_sub(best, chosen)
+    info["d"] = bits(d)
+    return rust_maxmin_safe(True, d, 0.0)              # `(best - chosen).max(0.0)`, no finite_result
+
+
+def dc_probability_weighting(p, gamma, info):
+    v_unit(p)
+    v_positive(gamma)
+    if f_cmp(gamma, "<", DEC["min_gamma"]):
+        info["gamma_refused"] = True
+        raise Refusal(IP)
+    if f_cmp(p, "==", 0.0):
+        info["branch"] = "p == 0"
+        return 0.0
+    if f_cmp(f_abs(ieee_sub(p, 1.0)), "<", DEC["eps"]):
+        info["branch"] = "|p - 1| < EPSILON"
+        return 1.0
+    info["branch"] = "formula"
+    pg = powf(p, gamma)
+    qg = powf(ieee_sub(1.0, p), gamma)
+    # `pg / math::powf(pg + qg, 1.0 / gamma)`, no finite_result.
+    return ieee_div(pg, powf(ieee_add(pg, qg, F64), ieee_div(1.0, gamma)))
+
+
+DEC_FNS = {  # fn: (class, model, the error variants it can return)
+    DC + "prospect_theory_value": ("C", dc_prospect_theory_value, {IP, CE}),
+    DC + "expected_utility": ("B", dc_expected_utility, {IP, CE}),
+    DC + "anchoring_bias": ("B", dc_anchoring_bias, {IP}),
+    DC + "satisfice": ("A", dc_satisfice, set()),
+    DC + "regret": ("B", dc_regret, {IP}),
+    DC + "probability_weighting": ("C", dc_probability_weighting, {IP}),
+}
+DEC_ARITY = {"prospect_theory_value": 5, "anchoring_bias": 3, "regret": 2, "probability_weighting": 2}
+
+
+def dc_args(fn, ins):
+    """The row's inputs as the model's arguments, or None when they are not the fn's shape: a fixed count of f64s;
+    expected_utility `v:n` then n (prob, utility) pairs as 2n f64s; satisfice `v:n`, n f64s, then the aspiration."""
+    name = fn[len(DC):]
+    if not all(isinstance(x, float) for x in ins[1:]):
+        return None
+    if name in DEC_ARITY:
+        return list(ins) if len(ins) == DEC_ARITY[name] and isinstance(ins[0], float) else None
+    if not ins or not (isinstance(ins[0], tuple) and ins[0][0] == "v") or ins[0][1] < 0:
+        return None
+    n, rest = ins[0][1], ins[1:]
+    if name == "expected_utility":
+        return [[(rest[2 * j], rest[2 * j + 1]) for j in range(n)]] if len(rest) == 2 * n else None
+    return [rest[:n], rest[n]] if len(rest) == n + 1 else None
+
+
+def dc_same(want, got):
+    """Class A on one token: the same kind (f64, integer, n:, E:), then identical bits or both NaN, or equal."""
+    if type(want) is not type(got):
+        return False
+    return same(want, got) if isinstance(want, float) else want == got
+
+
+def check_decision(root, rows, notes):
+    """Every decision row re-derived, and the grid's coverage of each fn's outcomes and branch points. Returns (fails,
+    the source values read: a description)."""
+    fails = []
+    consts = independent_constants(root)
+    for name in ("PROBABILITY_WEIGHTING_MIN_GAMMA", "TK92_ALPHA", "TK92_LAMBDA", "TK92_GAMMA_GAINS",
+                 "TK92_GAMMA_LOSSES"):
+        DEC[name] = consts[DC + name]
+    DEC["min_gamma"] = DEC["PROBABILITY_WEIGHTING_MIN_GAMMA"]
+    DEC["eps"] = consts["f64::EPSILON"]
+    DEC["limit"], limit_text = dc_sum_limit(root)
+    assert bits(DEC["eps"]) == bits(round_rational(Fraction(1, 1 << 52), F64)), "f64::EPSILON is 2^-52"
+    vnames = [n for n, _ in error_variants(root)]
+    for code in (IP, CE):
+        if code[2:] not in vnames:
+            fails.append(f"{code[2:]} is no BodhError variant in rust-old/src/error.rs")
+    seen = {}                         # fn → the set of its outcomes ("ok", an E: token; satisfice "found" / "none")
+    pt_branch, pt_x, pt_tk = set(), set(), set()
+    eu_empty = eu_at_limit = eu_past_limit = False
+    sat = set()
+    rg_d = set()
+    pw_branch, pw_gamma_ok, pw_gamma_refused, pw_p, pw_tk = set(), False, False, set(), set()
+    limit_w = bits(DEC["limit"])
+    min_gamma_w = bits(DEC["min_gamma"])
+    tk = (bits(DEC["TK92_ALPHA"]), bits(DEC["TK92_ALPHA"]), bits(DEC["TK92_LAMBDA"]))
+    for k, fn, cls, ins, outs in rows:
+        if fn not in DEC_FNS:
+            fails.append(f"line {k}: {fn} is not a decision fn")
+            continue
+        want_cls, model, _errs = DEC_FNS[fn]
+        if cls != want_cls:
+            fails.append(f"line {k}: {fn} is class {cls}, must be {want_cls}")
+        if len(outs) != 1:
+            fails.append(f"line {k}: {fn} has {len(outs)} outputs")
+            continue
+        if notes[k].startswith("ADR 0002"):
+            fails.append(f"line {k}: an ADR 0002 note on {fn}: {notes[k][:40]!r}")
+        args = dc_args(fn, ins)
+        if args is None:
+            fails.append(f"line {k}: {fn}: the inputs {ins} are not its shape")
+            continue
+        info = {}
+        try:
+            want = model(*args, info)
+            outcome = "ok"
+        except Refusal as r:
+            want = outcome = str(r)
+        if not dc_same(want, outs[0]):
+            fails.append(f"line {k}: {fn}{tuple(ins)} = {outs[0]!r}, the model gives {want!r}")
+        name = fn[len(DC):]
+        if name == "satisfice":
+            outcome = "none" if want == "n:" else "found"
+            options, aspiration = args
+            if want == "n:":
+                sat.add("None")
+            else:
+                sat.add("index 0" if want == 0 else "a later index")
+                u, a = info["found"]
+                if bits(u) == bits(a):
+                    sat.add("a tie")
+                elif f_cmp(u, "==", a):
+                    sat.add("a tie of opposite zeros")
+            if is_nan_b(bits(aspiration)):
+                sat.add("a NaN aspiration")
+            if any(is_nan_b(bits(u)) for u in options):
+                sat.add("a NaN option")
+                if want != "n:" and any(is_nan_b(bits(u)) for u in options[:want]):
+                    sat.add("a NaN option passed over")
+        seen.setdefault(fn, set()).add(outcome)
+        if name == "prospect_theory_value" and "x" in info:
+            pt_x.add(info["x"])
+            pt_branch.add((info["branch"], outcome))
+            if outcome == "ok" and tuple(bits(v) for v in args[2:]) == tk:
+                pt_tk.add(info["branch"])
+        elif name == "expected_utility":
+            if not args[0] and outcome == "ok":
+                eu_empty = True
+            if info.get("total_p") == limit_w and outcome == "ok":
+                eu_at_limit = True
+            if info.get("total_p") == limit_w + 1 and info.get("sum_refused"):
+                eu_past_limit = True
+        elif name == "regret" and "d" in info:
+            d = from_bits(info["d"])
+            rg_d.add("−0.0" if info["d"] == SIGN else "+0.0" if info["d"] == 0 else
+                     "+∞" if math.isinf(d) and d > 0 else "−∞" if math.isinf(d) else
+                     "positive" if f_cmp(d, ">", 0.0) else "negative")
+        elif name == "probability_weighting":
+            p, gamma = args
+            if "branch" in info:
+                pw_branch.add(info["branch"])
+                pw_p.add((bits(p), info["branch"]))
+                pw_gamma_ok |= bits(gamma) == min_gamma_w and info["branch"] == "formula"
+                if outcome == "ok" and info["branch"] == "formula":
+                    pw_tk.add(bits(gamma))
+            pw_gamma_refused |= bits(gamma) == min_gamma_w - 1 and info.get("gamma_refused", False)
+    # Coverage: every fn, each outcome it can have, and the branch points of the docstring above.
+    for fn, (_c, _m, errs) in DEC_FNS.items():
+        can = {"found", "none"} if fn == DC + "satisfice" else {"ok"} | errs
+        if fn not in seen:
+            fails.append(f"coverage: no {fn} row")
+            continue
+        if can - seen[fn]:
+            fails.append(f"coverage: {fn} has no row for {sorted(can - seen[fn])}")
+        if seen[fn] - can:
+            fails.append(f"coverage: {fn} returns {sorted(seen[fn] - can)}, which rust-old/src's code cannot")
+    for want in (("gain", "ok"), ("loss", "ok"), ("gain", CE), ("loss", CE)):
+        if want not in pt_branch:
+            fails.append(f"coverage: no prospect_theory_value row on the {want[0]} branch giving {want[1]}")
+    for w, what in ((0, "+0.0"), (SIGN, "−0.0")):
+        if w not in pt_x:
+            fails.append(f"coverage: no prospect_theory_value row with outcome − reference exactly {what}")
+    if pt_tk != {"gain", "loss"}:
+        fails.append(f"coverage: prospect_theory_value's Ok rows at the TK92 medians take only {sorted(pt_tk)}")
+    if not eu_empty:
+        fails.append("coverage: no expected_utility row with an empty list")
+    if not eu_at_limit:
+        fails.append(f"coverage: no accepted expected_utility row whose probabilities sum to exactly {limit_text}")
+    if not eu_past_limit:
+        fails.append(f"coverage: no expected_utility row refused with a sum one ulp above {limit_text}")
+    for what in ("None", "index 0", "a later index", "a tie", "a tie of opposite zeros", "a NaN aspiration",
+                 "a NaN option", "a NaN option passed over"):
+        if what not in sat:
+            fails.append(f"coverage: no satisfice row with {what}")
+    for what in ("+0.0", "−0.0", "positive", "negative", "+∞", "−∞"):
+        if what not in rg_d:
+            fails.append(f"coverage: no regret row whose best − chosen is {what}")
+    if pw_branch != {"p == 0", "|p - 1| < EPSILON", "formula"}:
+        fails.append(f"coverage: probability_weighting's rows past the checks take only {sorted(pw_branch)}")
+    if not pw_gamma_ok:
+        fails.append("coverage: no probability_weighting row computed at gamma = PROBABILITY_WEIGHTING_MIN_GAMMA")
+    if not pw_gamma_refused:
+        fails.append("coverage: no probability_weighting row refused at the f64 just below "
+                     "PROBABILITY_WEIGHTING_MIN_GAMMA")
+    near_one = {(bits(1.0) - 1, "|p - 1| < EPSILON"): "1 − 2^-53 inside", (bits(1.0) - 2, "formula"): "1 − 2^-52 outside"}
+    for key, what in near_one.items():
+        if key not in pw_p:
+            fails.append(f"coverage: no probability_weighting row at p = {what} the EPSILON test")
+    for name in ("TK92_GAMMA_GAINS", "TK92_GAMMA_LOSSES"):
+        if bits(DEC[name]) not in pw_tk:
+            fails.append(f"coverage: no probability_weighting Ok row at gamma = {name}")
+    return fails, f"PROBABILITY_WEIGHTING_MIN_GAMMA, the TK92 medians, f64::EPSILON and `{limit_text}`"
+
+
 def main(argv):
     root = Path(argv[1] if len(argv) > 1 else ".").resolve()
     gold = root / "tests" / "golden"
@@ -1821,6 +2122,11 @@ def main(argv):
             detail = (f"{len(rows)} rows re-derived ({nvar} ReinforcementSchedule variants and their table read "
                       f"independently; {reads} documents re-read by model 2, {mapped} of them bayan's whole-document "
                       f"refusals)")
+        elif module == "decision":
+            notes = {}
+            rows = read_corpus(gold / f"{module}.tsv", module, notes)
+            fails, read = check_decision(root, rows, notes)
+            detail = f"{len(rows)} rows re-derived ({read} read independently)"
         elif module == "error":
             fails = check_error(root, rows)
             detail = f"{len(rows)} rows re-derived ({len(error_variants(root))} variants read independently)"

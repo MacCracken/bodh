@@ -1,0 +1,309 @@
+# decision.tcyr — Rust 1.1.0's src/decision.rs tests, carried over (port plan M2 part 3), and the port's own checks of
+# what Cyrius adds: the slices' pointer checks (ADR 0002 row 18) and satisfice's −1 for None (row 4).
+#
+# Each 1.1.0 test is a group named `decision::<its Rust name>`, with its own reference values and tolerances (TK92's
+# published values to 6 significant digits). Where 1.1.0 asserts `is_err()`, the group asserts the variant its doc
+# comment names. A slice of (probability, utility) pairs is n 16-byte records; values Cyrius can't write as a literal
+# (1e308) are built from their bits. The golden rows (tests/golden/decision.tsv) pin every result's bits.
+
+include "tests/lib.cyr"
+include "tests/ulp.cyr"
+
+# 1 if |a - b| < tol.
+#must_use
+fn _t_close(a: f64, b: f64, tol: f64): i64 {
+    var d: f64 = a - b;
+    var ad: f64 = f64_abs(d);
+    if (ad < tol) { return 1; }
+    return 0;
+}
+
+# 1 when the Result (tag t, payload v) is Ok with a value within tol of want.
+#must_use
+fn _t_ok_near(t, v, want: f64, tol: f64): i64 {
+    if (is_ok(t) == 0) { return 0; }
+    var x: f64 = v;
+    return _t_close(x, want, tol);
+}
+
+# 1 when the Result is Err(code).
+#must_use
+fn _t_err(t, v, code): i64 {
+    if (is_ok(t) == 1) { return 0; }
+    if (v == code) { return 1; }
+    return 0;
+}
+
+# The Ok value of a Result known to succeed (NaN otherwise, which fails any comparison).
+#must_use
+fn _t_val(t, v): f64 {
+    if (is_ok(t) == 0) {
+        var nan: f64 = _BDH_F64_NAN;
+        return nan;
+    }
+    var x: f64 = v;
+    return x;
+}
+
+# The f64 with the given bits.
+#must_use
+fn _t_f(bits): f64 {
+    var x: f64 = 0.0;
+    store64(&x, bits);
+    return x;
+}
+
+# Writes the pair (p, u) as record k of the table at r.
+fn _t_pair(r, k, p: f64, u: f64) {
+    store64(r + k * 16, load64(&p));
+    store64(r + k * 16 + 8, load64(&u));
+    return 0;
+}
+
+# prospect_theory_value with TK92's parameters, as 1.1.0's tests call it.
+#must_use
+fn _t_pt(outcome: f64, reference: f64): f64 {
+    var t, v = bdh_prospect_theory_value(outcome, reference, 0.88, 0.88, 2.25);
+    return _t_val(t, v);
+}
+
+# w(p, γ) for a call known to succeed.
+#must_use
+fn _t_w(p: f64, gamma: f64): f64 {
+    var t, v = bdh_probability_weighting(p, gamma);
+    return _t_val(t, v);
+}
+
+# 1.1.0's monotonicity sweep: w(i / 10000, γ_min) never decreases for i in 1 … 10000.
+#must_use
+fn _t_monotone(): i64 {
+    var prev: f64 = 0.0;
+    for (var k = 1; k <= 10000; k = k + 1) {
+        var fk: f64 = f64_from(k);
+        var p: f64 = fk / 10000.0;
+        var w: f64 = _t_w(p, BDH_DECISION_PROBABILITY_WEIGHTING_MIN_GAMMA);
+        if (w < prev || w != w) { return 0; }
+        prev = w;
+    }
+    return 1;
+}
+
+# Runs 1.1.0's decision.rs tests on the port.
+fn main(): i64 {
+    alloc_init();
+    var t10: f64 = 0.0000000001;
+    var t12: f64 = 0.000000000001;
+    var t6: f64 = 0.000001;
+    var t5: f64 = 0.00001;
+    var bad = BDH_ERR_INVALID_PARAMETER;
+    var big: f64 = _t_f(0x7FE1CCF385EBC8A0);         # 1e308
+    var maxf: f64 = _BDH_F64_MAX;
+    var nbig: f64 = -big;
+    var nmax: f64 = -maxf;
+    var rec[64];
+    var r = &rec;
+    var p88: f64 = _bdh_cr_pow(100.0, 0.88);
+
+    test_group("decision::test_prospect_theory_gain");
+    var g1: f64 = _t_pt(200.0, 100.0);
+    assert(_t_close(g1, p88, t6) == 1, "a gain of 100: 100^0.88");
+
+    test_group("decision::test_prospect_theory_loss");
+    var l1: f64 = _t_pt(0.0, 100.0);
+    var nl: f64 = -2.25 * p88;
+    assert(_t_close(l1, nl, t6) == 1, "a loss of 100: −2.25 · 100^0.88");
+
+    test_group("decision::test_prospect_theory_reference_point");
+    var z1: f64 = _t_pt(100.0, 100.0);
+    assert(_t_close(z1, 0.0, t10) == 1, "at the reference point: 0");
+
+    test_group("decision::test_prospect_theory_loss_aversion");
+    var ga: f64 = f64_abs(g1);
+    var la: f64 = f64_abs(l1);
+    assert(ga < la, "a loss hurts more than an equal gain pleases");
+
+    test_group("decision::test_prospect_theory_concave_gains");
+    var v50: f64 = _t_pt(150.0, 100.0);
+    var v100: f64 = _t_pt(200.0, 100.0);
+    var twice: f64 = 2.0 * v50;
+    assert(v100 < twice, "concave for gains: v(100) < 2 v(50)");
+
+    test_group("decision::test_expected_utility");
+    _t_pair(r, 0, 0.5, 100.0);
+    _t_pair(r, 1, 0.5, 0.0);
+    var e1, f1 = bdh_expected_utility(r, 2);
+    assert(_t_ok_near(e1, f1, 50.0, t10) == 1, "½·100 + ½·0 = 50");
+
+    test_group("decision::test_expected_utility_certain");
+    _t_pair(r, 0, 1.0, 42.0);
+    var e2, f2 = bdh_expected_utility(r, 1);
+    assert(_t_ok_near(e2, f2, 42.0, t10) == 1, "a certain 42");
+
+    test_group("decision::test_anchoring_bias_no_adjustment");
+    var a1, b1 = bdh_anchoring_bias(50.0, 100.0, 0.0);
+    assert(_t_ok_near(a1, b1, 50.0, t10) == 1, "k = 0: the anchor");
+
+    test_group("decision::test_anchoring_bias_full_adjustment");
+    var a2, b2 = bdh_anchoring_bias(50.0, 100.0, 1.0);
+    assert(_t_ok_near(a2, b2, 100.0, t10) == 1, "k = 1: the true value");
+
+    test_group("decision::test_anchoring_bias_partial");
+    var a3, b3 = bdh_anchoring_bias(50.0, 100.0, 0.5);
+    assert(_t_ok_near(a3, b3, 75.0, t10) == 1, "k = ½: halfway");
+
+    test_group("decision::test_satisfice_found");
+    var opts[32];
+    var o = &opts;
+    var x3: f64 = 3.0;
+    var x5: f64 = 5.0;
+    var x8: f64 = 8.0;
+    var x2: f64 = 2.0;
+    store64(o, load64(&x3));
+    store64(o + 8, load64(&x5));
+    store64(o + 16, load64(&x8));
+    store64(o + 24, load64(&x2));
+    var s1, s2 = bdh_satisfice(o, 4, 5.0);
+    assert(is_ok(s1) == 1 && s2 == 1, "[3, 5, 8, 2] at 5: Some(1)");
+
+    test_group("decision::test_satisfice_none");
+    var y1: f64 = 1.0;
+    var y3: f64 = 3.0;
+    store64(o, load64(&y1));
+    store64(o + 8, load64(&x2));
+    store64(o + 16, load64(&y3));
+    var s3, s4 = bdh_satisfice(o, 3, 10.0);
+    assert(is_ok(s3) == 1 && s4 == 0 - 1, "[1, 2, 3] at 10: None (−1)");
+
+    test_group("decision::test_regret");
+    var r1, q1 = bdh_regret(70.0, 100.0);
+    assert(_t_ok_near(r1, q1, 30.0, t10) == 1, "chose 70 of a best 100: 30");
+
+    test_group("decision::test_regret_no_regret");
+    var r2, q2 = bdh_regret(100.0, 80.0);
+    assert(_t_ok_near(r2, q2, 0.0, t10) == 1, "chose better than the 'best': 0");
+
+    test_group("decision::test_probability_weighting_extremes");
+    var w0: f64 = _t_w(0.0, 0.61);
+    var w1: f64 = _t_w(1.0, 0.61);
+    assert(_t_close(w0, 0.0, t10) == 1, "w(0) = 0");
+    assert(_t_close(w1, 1.0, t10) == 1, "w(1) = 1");
+
+    test_group("decision::test_probability_weighting_reference_value");
+    var c1: f64 = _t_w(0.01, 0.61);
+    var c2: f64 = _t_w(0.05, 0.61);
+    var c3: f64 = _t_w(0.1, 0.61);
+    var c4: f64 = _t_w(0.5, 0.61);
+    var c5: f64 = _t_w(0.9, 0.61);
+    var c6: f64 = _t_w(0.99, 0.61);
+    var c7: f64 = _t_w(0.01, 0.69);
+    var c8: f64 = _t_w(0.1, 0.69);
+    var c9: f64 = _t_w(0.5, 0.69);
+    var c10: f64 = _t_w(0.9, 0.69);
+    assert(_t_close(c1, 0.055266, t6) == 1, "w(0.01; 0.61) = 0.055266 (TK92)");
+    assert(_t_close(c2, 0.131626, t6) == 1, "w(0.05; 0.61) = 0.131626");
+    assert(_t_close(c3, 0.186303, t6) == 1, "w(0.1; 0.61) = 0.186303");
+    assert(_t_close(c4, 0.420639, t6) == 1, "w(0.5; 0.61) = 0.420639");
+    assert(_t_close(c5, 0.711716, t6) == 1, "w(0.9; 0.61) = 0.711716");
+    assert(_t_close(c6, 0.911584, t6) == 1, "w(0.99; 0.61) = 0.911584");
+    assert(_t_close(c7, 0.039672, t6) == 1, "w(0.01; 0.69) = 0.039672");
+    assert(_t_close(c8, 0.170145, t6) == 1, "w(0.1; 0.69) = 0.170145");
+    assert(_t_close(c9, 0.453988, t6) == 1, "w(0.5; 0.69) = 0.453988");
+    assert(_t_close(c10, 0.774903, t6) == 1, "w(0.9; 0.69) = 0.774903");
+
+    test_group("decision::test_probability_weighting_monotone_at_min_gamma");
+    assert(_t_monotone() == 1, "w is monotone on 10,000 points at γ = 0.28");
+    var m1, m2 = bdh_probability_weighting(0.5, 0.25);
+    assert(_t_err(m1, m2, bad) == 1, "γ = 0.25 is refused");
+
+    test_group("decision::test_prospect_theory_reference_values");
+    var tg, tv = bdh_prospect_theory_value(100.0, 0.0, BDH_DECISION_TK92_ALPHA, BDH_DECISION_TK92_ALPHA,
+      BDH_DECISION_TK92_LAMBDA);
+    var ug, uv = bdh_prospect_theory_value(-100.0, 0.0, BDH_DECISION_TK92_ALPHA, BDH_DECISION_TK92_ALPHA,
+      BDH_DECISION_TK92_LAMBDA);
+    assert(_t_ok_near(tg, tv, 57.543993, t5) == 1, "v(+100) = 57.543993 (TK92 medians)");
+    assert(_t_ok_near(ug, uv, -129.473985, t5) == 1, "v(−100) = −129.473985");
+
+    test_group("decision::test_prospect_theory_overflow_is_error");
+    var o1, o2 = bdh_prospect_theory_value(big, nbig, 0.88, 0.88, 2.25);
+    assert(_t_err(o1, o2, BDH_ERR_COMPUTATION_ERROR) == 1, "1e308 − (−1e308) overflows: ComputationError");
+
+    test_group("decision::test_expected_utility_rejects_invalid_probabilities");
+    _t_pair(r, 0, -1.0, 100.0);
+    _t_pair(r, 1, 3.0, 10.0);
+    var i1, j1 = bdh_expected_utility(r, 2);
+    assert(_t_err(i1, j1, bad) == 1, "a probability of −1");
+    _t_pair(r, 0, 0.7, 1.0);
+    _t_pair(r, 1, 0.7, 1.0);
+    var i2, j2 = bdh_expected_utility(r, 2);
+    assert(_t_err(i2, j2, bad) == 1, "probabilities summing to 1.4");
+    _t_pair(r, 0, 0.25, 8.0);
+    var i3, j3 = bdh_expected_utility(r, 1);
+    assert(_t_ok_near(i3, j3, 2.0, t12) == 1, "a partial list (sum < 1) is allowed");
+
+    test_group("decision::test_expected_utility_extreme_utilities_stay_finite");
+    _t_pair(r, 0, 0.5, big);
+    _t_pair(r, 1, 0.5, maxf);
+    var k1, l2 = bdh_expected_utility(r, 2);
+    assert(is_ok(k1) == 1, "½·1e308 + ½·MAX stays finite");
+    _t_pair(r, 0, 1.0, maxf);
+    _t_pair(r, 1, 0.0, 1.0);
+    var k2, l3 = bdh_expected_utility(r, 2);
+    assert(is_ok(k2) == 1, "1·MAX + 0·1 stays finite");
+    _t_pair(r, 0, 0.5, nmax);
+    _t_pair(r, 1, 0.5, nmax);
+    _t_pair(r, 2, 0.0, nmax);
+    var k3, l4 = bdh_expected_utility(r, 3);
+    assert(is_ok(k3) == 1, "½·(−MAX) + ½·(−MAX) + 0 stays finite");
+
+    test_group("decision::test_probability_weighting_overweights_small");
+    var ws: f64 = _t_w(0.05, 0.61);
+    assert(ws > 0.05, "w(0.05) > 0.05");
+
+    test_group("decision::test_probability_weighting_underweights_moderate");
+    var wm: f64 = _t_w(0.9, 0.61);
+    assert(wm < 0.9, "w(0.9) < 0.9");
+
+    test_group("decision::test_probability_weighting_invalid");
+    var n1, n2 = bdh_probability_weighting(-0.1, 0.61);
+    assert(_t_err(n1, n2, bad) == 1, "p = −0.1");
+    var n3, n4 = bdh_probability_weighting(1.1, 0.61);
+    assert(_t_err(n3, n4, bad) == 1, "p = 1.1");
+    var n5, n6 = bdh_probability_weighting(0.5, 0.0);
+    assert(_t_err(n5, n6, bad) == 1, "γ = 0");
+
+    # ── the port's own checks ──
+
+    test_group("decision: the slices' pointers and counts (ADR 0002 row 18)");
+    var p1, p2 = bdh_expected_utility(0, 2);
+    assert(_t_err(p1, p2, bad) == 1, "expected_utility: a null pointer with n > 0");
+    var p3, p4 = bdh_expected_utility(r, 0 - 1);
+    assert(_t_err(p3, p4, bad) == 1, "expected_utility: a negative n");
+    var p5, p6 = bdh_expected_utility(0, 0);
+    assert(is_ok(p5) == 1 && p6 == 0, "expected_utility: the empty slice is Ok(+0)");
+    var p7, p8 = bdh_satisfice(0, 3, 1.0);
+    assert(_t_err(p7, p8, bad) == 1, "satisfice: a null pointer with n > 0");
+    var p9, p10 = bdh_satisfice(o, 0 - 2, 1.0);
+    assert(_t_err(p9, p10, bad) == 1, "satisfice: a negative n");
+    var p11, p12 = bdh_satisfice(0, 0, 1.0);
+    assert(is_ok(p11) == 1 && p12 == 0 - 1, "satisfice: the empty slice is None");
+
+    test_group("decision: the branch points");
+    var negz: f64 = -0.0;
+    var zg, zv = bdh_prospect_theory_value(negz, 0.0, 1.0, 1.0, 2.25);
+    assert(is_ok(zg) == 1 && zv == load64(&negz), "x = −0 − 0 = −0 is a gain, and pow(−0, 1) keeps the sign");
+    var near: f64 = 0.9999999999999999;                # 1 − 2^-53: inside |p − 1| < EPSILON
+    var wn: f64 = _t_w(near, 0.61);
+    assert(wn == 1.0, "w(1 − 2^-53) = 1 exactly, as 1.1.0's EPSILON test gives");
+    var below: f64 = 0.9999999999999998;               # 1 − 2^-52: outside it
+    var wb: f64 = _t_w(below, 0.61);
+    assert(wb < 1.0, "w(1 − 2^-52) is computed");
+    var rz, rv = bdh_regret(0.0, negz);
+    assert(is_ok(rz) == 1 && rv == 0, "regret(0, −0) is +0: max's second operand");
+    assert_eq(_bdh_scratch_claimed(), 0, "no work-table slot left claimed");
+
+    return assert_summary();
+}
+
+var exit_code = main();
+if (exit_code > 0) { exit_code = 1; }
+sys_exit_group(exit_code);

@@ -38,7 +38,9 @@
 #   codec, class A. A usize at or past 2^63 is accepted under ADR 0002 row 8 when the port refused it with
 #   InvalidParameter (the golden row keeps 1.1.0's result);
 # - `learning` rows (M2 part 2): src/learning.cyr, class C at 0 ulp (rescorla_wagner's B), ReinforcementSchedule's
-#   generated table (src/learning_data.cyr) and its JSON codec, class A.
+#   generated table (src/learning_data.cyr) and its JSON codec, class A;
+# - `decision` rows (M2 part 3): src/decision.cyr, class C at 0 ulp (prospect theory, probability weighting), B at
+#   0 ulp (expected utility, anchoring, regret), A (satisfice: its index, or None for the port's Ok(−1)).
 
 include "tests/ulp.cyr"
 include "src/constants.cyr"
@@ -55,6 +57,7 @@ include "src/psychophysics_data.cyr"
 include "src/psychophysics.cyr"
 include "src/learning_data.cyr"
 include "src/learning.cyr"
+include "src/decision.cyr"
 
 alloc_init();
 
@@ -617,6 +620,76 @@ fn _par_learning(fp, fl): i64 {
     return 0;
 }
 
+# ── decision ────────────────────────────────────────────────────────────────────────
+# `decision` rows (M2 part 3): src/decision.cyr against 1.1.0's decision.rs.
+
+# The pairs from token k on, written to the scratch table as n 16-byte records: `v:n` then 2n `f:` tokens. Returns n,
+# or -1.
+fn _par_in_pairs(k): i64 {
+    if (k >= _par_in_n || load64(_par_in_k + k * 8) != 118) { return 0 - 1; }
+    var n = _par_in(k);
+    if (n < 0 || k + 1 + 2 * n > _par_in_n) { return 0 - 1; }
+    if (2 * n > _par_fcap) {
+        _par_fbuf = alloc(n * 16 + 8);
+        _par_fcap = 2 * n;
+    }
+    for (var j = 0; j < 2 * n; j = j + 1) { store64(_par_fbuf + j * 8, _par_in(k + 1 + j)); }
+    return n;
+}
+
+fn _par_decision(fp, fl): i64 {
+    if (_par_eq(fp, fl, "decision::expected_utility") == 1) {
+        var n = _par_in_pairs(0);
+        if (n < 0) { return 0 - 1; }
+        var te, ve = bdh_expected_utility(_par_fbuf, n);
+        _par_got_result(te, ve);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "decision::satisfice") == 1) {
+        var m = _par_in_f64_list(0);
+        if (m < 0 || _par_in_n != m + 2) { return 0 - 1; }
+        var asp: f64 = _par_in(m + 1);
+        var ts, vs = bdh_satisfice(_par_fbuf, m, asp);
+        if (is_ok(ts) == 0) {
+            _par_got_err(vs);
+        } elif (vs < 0) {
+            _par_got_none();
+        } else {
+            _par_got_i(vs);
+        }
+        return 1;
+    }
+    if (_par_in_n < 2) { return 0; }
+    var x: f64 = _par_in(0);
+    var y: f64 = _par_in(1);
+    if (_par_eq(fp, fl, "decision::regret") == 1) {
+        var t1, v1 = bdh_regret(x, y);
+        _par_got_result(t1, v1);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "decision::probability_weighting") == 1) {
+        var t2, v2 = bdh_probability_weighting(x, y);
+        _par_got_result(t2, v2);
+        return 1;
+    }
+    if (_par_in_n < 3) { return 0; }
+    var z: f64 = _par_in(2);
+    if (_par_eq(fp, fl, "decision::anchoring_bias") == 1) {
+        var t3, v3 = bdh_anchoring_bias(x, y, z);
+        _par_got_result(t3, v3);
+        return 1;
+    }
+    if (_par_in_n < 5) { return 0; }
+    var a: f64 = _par_in(3);
+    var b: f64 = _par_in(4);
+    if (_par_eq(fp, fl, "decision::prospect_theory_value") == 1) {
+        var t4, v4 = bdh_prospect_theory_value(x, y, z, a, b);
+        _par_got_result(t4, v4);
+        return 1;
+    }
+    return 0;
+}
+
 # ── routing and hooks ───────────────────────────────────────────────────────────────
 
 # Routes a row to its module's dispatcher. 0 (pending) for a module or function with no Cyrius code yet: the science
@@ -629,6 +702,7 @@ fn _par_dispatch(mp, ml, fp, fl): i64 {
     if (_par_eq(mp, ml, "json") == 1) { return _par_json(fp, fl); }
     if (_par_eq(mp, ml, "psychophysics") == 1) { return _par_psychophysics(fp, fl); }
     if (_par_eq(mp, ml, "learning") == 1) { return _par_learning(fp, fl); }
+    if (_par_eq(mp, ml, "decision") == 1) { return _par_decision(fp, fl); }
     return 0;
 }
 
@@ -769,6 +843,7 @@ fn _par_c_bound(fp, fl): i64 {
     if (_par_eq(fp, fl, "f64::atan2") == 1) { return 0; }
     if (fl > 15 && memeq(fp, "psychophysics::", 15) == 1) { return 0; }
     if (fl > 10 && memeq(fp, "learning::", 10) == 1) { return 0; }
+    if (fl > 10 && memeq(fp, "decision::", 10) == 1) { return 0; }
     return 0 - 1;
 }
 

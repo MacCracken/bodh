@@ -1,0 +1,57 @@
+# decision.bcyr — twins of 1.1.0's three decision criterion benches (rust-old/benches/benchmarks.rs), same names and
+# arguments. Every result goes into a sink the loop's end reads, as criterion's `black_box` keeps Rust's. The Rust
+# column is in docs/benchmarks-rust-v-cyrius.md.
+
+include "tests/lib.cyr"
+
+var BM_N = 1000000;
+
+# Writes the pair (p, u) as record k of the table at r.
+fn bm_pair(r, k, p: f64, u: f64) {
+    store64(r + k * 16, load64(&p));
+    store64(r + k * 16 + 8, load64(&u));
+    return 0;
+}
+
+# Runs 1.1.0's decision benches.
+fn main(): i64 {
+    alloc_init();
+    var sink = 0;
+
+    var b1 = bench_new("decision/prospect_theory_value");
+    bench_batch_start(b1);
+    for (var i = 0; i < BM_N; i = i + 1) {
+        var t1, v1 = bdh_prospect_theory_value(200.0, 100.0, 0.88, 0.88, 2.25);
+        sink = sink + t1 + v1;
+    }
+    bench_batch_stop(b1, BM_N);
+    bench_report(b1);
+
+    var b2 = bench_new("decision/probability_weighting");
+    bench_batch_start(b2);
+    for (var j = 0; j < BM_N; j = j + 1) {
+        var t2, v2 = bdh_probability_weighting(0.3, 0.61);
+        sink = sink + t2 + v2;
+    }
+    bench_batch_stop(b2, BM_N);
+    bench_report(b2);
+
+    var rec[48];
+    bm_pair(&rec, 0, 0.2, 100.0);
+    bm_pair(&rec, 1, 0.5, 20.0);
+    bm_pair(&rec, 2, 0.3, -40.0);
+    var b3 = bench_new("decision/expected_utility");
+    bench_batch_start(b3);
+    for (var k = 0; k < BM_N; k = k + 1) {
+        var t3, v3 = bdh_expected_utility(&rec, 3);
+        sink = sink + t3 + v3;
+    }
+    bench_batch_stop(b3, BM_N);
+    bench_report(b3);
+
+    if (sink == 7) { println("sink"); }
+    return 0;
+}
+
+var rc = main();
+sys_exit_group(rc);

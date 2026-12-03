@@ -706,3 +706,106 @@ bits on every error, math and science row.
 
 The study's range is t from 0.01 to 1,000 days, S from 0.5 to 100, repetitions 1–30, trials 1–1,000, and α, β in
 [0, 1].
+
+### 5c. Part 3: decision (2026-12-02)
+
+**What ports.** `src/decision.cyr` holds 1.1.0's six functions: `prospect_theory_value`, `expected_utility`,
+`anchoring_bias`, `satisfice`, `regret` and `probability_weighting`. The five TK92 constants are M0's generated
+`BDH_DECISION_*`. Two shapes are new:
+- **A slice of pairs.** `expected_utility` takes n 16-byte (probability, utility) records (plan §8.3).
+- **An `Option`.** `satisfice` returns the index, or −1 for None (ADR 0002 row 4).
+
+A slice's pointer is checked first. A null pointer with n > 0, or a negative n, is InvalidParameter; a null pointer
+with n = 0 is the empty slice. So `satisfice`, which 1.1.0 can't fail, returns a Result in the port (ADR 0002 row 18,
+new).
+
+Details the rows pin:
+- x = −0 − (+0) is a gain, and pow(−0, α) keeps its sign for an odd integer α;
+- the probability sum's limit is `1.0 + 1e-9` in binary64;
+- `|p − 1| < EPSILON` returns 1 at p = 1 − 2⁻⁵³;
+- `regret`'s `max(d, 0.0)` returns +0 for d = −0, as max's second operand;
+- probability_weighting returns Ok(NaN) when both powers underflow (γ = MAX), as 1.1.0 does.
+
+**Golden rows**, `decision.tsv`, 8,510 in all:
+
+| Function | Class | Rows | Ok | InvalidParameter | ComputationError |
+|---|---|---|---|---|---|
+| `prospect_theory_value` | C | 1,010 | 766 | 207 | 37 |
+| `expected_utility` | B | 679 | 516 | 160 | 3 |
+| `anchoring_bias` | B | 4,514 | 1,592 | 2,922 | — |
+| `satisfice` | A | 566 | 328 found, 238 None | — | — |
+| `regret` | B | 659 | 572 | 87 | — |
+| `probability_weighting` | C | 1,082 | 691 | 391 | — |
+
+The lists run from empty to 64 pairs. They include 1.1.0's own cases, the check order across pairs, and running totals
+exactly at the limit and a ulp either side, after one to four additions.
+
+**Two models.** Model 2 was written by a separate agent from the Rust source alone, and it agrees on all 8,510 rows.
+It reads the constants and the `1.0 + 1e-9` limit with `validate.py`'s own lexer, compares on bit patterns, and checks
+token kinds strictly (an `f:0` where an `i:0` belongs fails). Its tamper tests each failed exactly the planted row:
+- flipped bits in prospect_theory_value, expected_utility and probability_weighting outputs;
+- the sign of regret(0, −0);
+- a satisfice index;
+- an `i:` changed to `f:`.
+
+Its coverage checks caught each deleted set: the rows at the limit, at γ = 0.28, and at x = −0.
+
+**A defect in model 1, found by a tamper test.** Swapping regret's `max(d, 0)` to `max(0, d)` passed. That swap changes
+only the sign of a zero, and no row held a −0 difference. The cause: the row loop dropped repeated inputs with Python's
+tuple `==`, and `0.0 == -0.0` is true there. So an input list that differed from another only in a zero's sign had been
+dropped, in every M2 module, since part 1. The loop now keys on the wire text. The corpus gains those rows:
+
+| Module | Rows before | After |
+|---|---|---|
+| psychophysics | 19,160 | 21,679 |
+| learning | 10,038 | 11,269 |
+| decision | 7,550 | 8,510 |
+
+The port and both models match all of them, and the swapped `max` now fails its zero-sign row. §5a's and §5b's tables
+hold the counts before the fix. ADR 0002 row 8 now covers 620 hicks rows, 440 of them accepted.
+
+**Tamper tests on the port** (each restored):
+
+| Change | Rows that fail |
+|---|---|
+| probability_weighting's `dist < EPSILON` written `<=` | 11 |
+| regret's `max(d, 0.0)` written `max(0.0, d)` | 1 (the zero-sign row; none before the fix above) |
+
+**Harness:** `7 modules, 0 failing | rows: 81266 ok, 0 failed, 0 measured, 0 pending, 449 accepted`, one line on ELF,
+`--bounds`, PE and aarch64. `scripts/gates.sh`: all steps exit 0 (201 s, beside other builds); execution coverage 32 of
+32 public functions.
+
+**Tests:**
+- `tests/decision.tcyr` has 53 checks:
+  - all 24 of decision.rs's tests, including TK92's published weights and values to 6 digits;
+  - the pointer and count checks;
+  - the branch points.
+- The ledger carries 78 of 422 tests, and surface parity maps 41 items in 5 modules.
+
+**Bench** (`tests/decision.bcyr`, x86_64; the machine carried other builds, load average 6–10, so each is the fastest
+of six runs):
+
+| Twin | Rust | Cyrius | Ratio |
+|---|---|---|---|
+| `prospect_theory_value(200, 100, 0.88, 0.88, 2.25)` | 15.53 ns | 182 ns | 11.7× |
+| `probability_weighting(0.3, 0.61)` | 48.21 ns | 473 ns | 9.8× |
+| `expected_utility` (three pairs) | 10.97 ns | 40 ns | 3.6× |
+
+**P7** (`p7_closed_forms.py decision`):
+
+| Function | A study's range: max (≤ 1 ulp) | Golden rows: max |
+|---|---|---|
+| `regret` | 0.50 ulp (100 %) | 0.50 ulp |
+| `prospect_theory_value` | 1.86 ulp (98 %+) | 1.11 ulp |
+| `probability_weighting` | 4.42 ulp (83.3 %) | 4.06 ulp; 1.1·10¹² ulp at p = 1 − 2⁻⁵³ |
+| `anchoring_bias` | 116 ulp (97.1 %) | 179 ulp |
+| `expected_utility` | 1,200 ulp | 76.9 ulp |
+
+- **regret** is one correctly rounded subtraction.
+- **prospect_theory_value** is one correctly rounded pow of a rounded difference, times λ.
+- **probability_weighting** chains three pows.
+- **Cancellation** sets `expected_utility`'s error (gains and losses summed) and `anchoring_bias`'s (a + k·(t − a) when
+  the result is small against a).
+- **The EPSILON shortcut** at p = 1 − 2⁻⁵³ returns 1 where the true weight is about 1 − 2⁻³².
+
+All three are 2.1 candidates in the roadmap.

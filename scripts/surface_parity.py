@@ -26,7 +26,7 @@ SRC = ROOT / "src"
 
 # The modules ported so far, in the plan's order. A milestone adds its modules here with their SURFACE entries.
 # math.rs has no public item (its shims are crate-private); it is listed so the table shows it.
-PORTED = ["error", "math", "psychophysics", "learning"]
+PORTED = ["error", "math", "psychophysics", "learning", "decision"]
 # Modules in progress, part by part: an item without a SURFACE entry is listed as pending, not failed, until the
 # module moves to PORTED at its milestone's gate.
 PARTIAL = {}
@@ -70,6 +70,13 @@ SURFACE = {
     "learning::ReinforcementSchedule#Serialize": ["fn bdh_reinforcement_schedule_to_json"],
     "learning::ReinforcementSchedule#Deserialize": ["fn bdh_reinforcement_schedule_from_json"],
     "learning::rescorla_wagner": ["fn bdh_rescorla_wagner"],
+    # decision.rs (M2 part 3; its five pub consts are src/constants.cyr's BDH_DECISION_*, generated at M0)
+    "decision::prospect_theory_value": ["fn bdh_prospect_theory_value"],
+    "decision::expected_utility": ["fn bdh_expected_utility"],
+    "decision::anchoring_bias": ["fn bdh_anchoring_bias"],
+    "decision::satisfice": ["fn bdh_satisfice"],
+    "decision::regret": ["fn bdh_regret"],
+    "decision::probability_weighting": ["fn bdh_probability_weighting"],
 }
 
 DERIVES = {"Debug", "Clone", "PartialEq", "Serialize", "Deserialize", "Error"}

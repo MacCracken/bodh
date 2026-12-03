@@ -27,9 +27,9 @@ Rust.
 | `cognition/attention_bottleneck` | M3 | 42.15 | — | — |
 | `cognition/cognitive_load` | M3 | 11.63 | — | — |
 | `cognition/nback_accuracy` | M3 | 7.30 | — | — |
-| `decision/expected_utility` | M2 | 10.97 | — | — |
-| `decision/probability_weighting` | M2 | 48.21 | — | — |
-| `decision/prospect_theory_value` | M2 | 15.53 | — | — |
+| `decision/expected_utility` | M2 | 10.97 | 40 | 3.6× |
+| `decision/probability_weighting` | M2 | 48.21 | 473 | 9.8× |
+| `decision/prospect_theory_value` | M2 | 15.53 | 182 | 11.7× |
 | `emotion/appraise` | M5 | 6.44 | — | — |
 | `emotion/classify_emotion` | M5 | 13.46 | — | — |
 | `emotion/yerkes_dodson` | M5 | 2.78 | — | — |
@@ -89,3 +89,8 @@ Rust.
   | `psychophysics/fitts_law_shannon` | 132 ns | 131 ns |
 
   The table above has the after column. The M2 twins now run at 4.7–23.1× Rust.
+- **M2 part 3, decision** (2026-12-02): 3 of 3 twins: prospect_theory_value (one pow) 182 ns, 11.7×;
+  probability_weighting (three pows) 473 ns, 9.8×; expected_utility (three pairs, arithmetic) 40 ns, 3.6×. The
+  machine carried other builds (load average 6–10), so each is the fastest of six runs (the last in `scripts/gates.sh`);
+  the same twins measured up to 2.1× slower under that load. In isolation one `pow(100, 0.88)` takes 154 ns and the whole of prospect_theory_value
+  177 ns.

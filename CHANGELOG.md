@@ -111,6 +111,24 @@ functional spec, frozen in `rust-old/`; the oracle is Python with MPFR, and no R
     ReinforcementSchedule.
   - **P7:** spaced repetition is correctly rounded, and the power law and Rescorla-Wagner are within 1.8 ulp of their
     formula. The Ebbinghaus curve carries the quotient's rounding times |t / S|, up to 473 ulp: a 2.1 candidate.
+- M2 part 3: decision.
+  - **Module:** `src/decision.cyr` ports `prospect_theory_value`, `expected_utility`, `anchoring_bias`, `satisfice`,
+    `regret` and `probability_weighting`. A slice of (probability, utility) pairs is n 16-byte records, and
+    `satisfice`'s `Option<usize>` is −1 for None.
+  - **New divergence:** a slice's pointer is checked first, so `satisfice` returns a Result
+    ([ADR 0002](docs/adr/0002-port-api-divergences.md) row 18).
+  - **Golden rows:** `decision.tsv`, 8,510 rows, and model 2 agrees on every one. The corpus is 81,266 rows ok and 449
+    accepted on three targets.
+  - **Tests:** all 24 of decision.rs's tests are carried in `tests/decision.tcyr`, TK92's published values included.
+  - **P7:** regret is correctly rounded and prospect theory within 1.9 ulp. The decision sums' cancellation and the
+    weighting function's EPSILON shortcut are 2.1 candidates.
+
+### Fixed
+
+- M2 part 3: the golden emitters' row loop dropped an input list that differed from another only in a zero's sign:
+  Python's `0.0 == -0.0`. It now keys on the wire text. A tamper test found it, regret's `max` operands swapped,
+  which then passed. The M2 corpora gain their −0 rows (psychophysics 19,160 → 21,679 and learning 10,038 → 11,269),
+  and the port matches every one.
 
 ### Performance
 

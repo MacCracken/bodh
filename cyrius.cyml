@@ -58,4 +58,5 @@ modules = [
     "src/psychophysics.cyr",
     "src/learning_data.cyr",
     "src/learning.cyr",
+    "src/decision.cyr",
 ]

@@ -25,8 +25,8 @@
 > math check, [`port-parity.md`](port-parity.md) §0–2), and **part 3** (steps 8–10: `scripts/gates.sh` on three
 > targets, the correctly rounded primitives vendored and verified, the probes, the upstream drafts). **M0 is
 > complete.** **M1 is complete** (parts 1, 2, 3a and 3b: the error codes and validators, the Rust f64 surface, the
-> work-table pool, and serde_json's JSON written and read, [`state.md`](state.md)). **M2 parts 1 and 2 are done**
-> (psychophysics and learning, [`port-parity.md`](port-parity.md) §5a–5b); next is part 3, decision.
+> work-table pool, and serde_json's JSON written and read, [`state.md`](state.md)). **M2 parts 1–3 are done**
+> (psychophysics, learning and decision, [`port-parity.md`](port-parity.md) §5a–5c); next is part 4, irt.
 
 | Thing | Value | Source |
 |---|---|---|
@@ -295,7 +295,7 @@ the bound (tanmatra's rule). These are the 1.1.0 tests' sources, carried and wid
 | M1 | `lib.rs` + the 5 public consts | 22 | (consts) | — | — | `src/constants.cyr` (generated) |
 | M2 | `psychophysics.rs` | 106 | 10 | 24 | ln, log2, powf | `src/psychophysics_data.cyr` (generated), `src/psychophysics.cyr` ✅ |
 | M2 | `learning.rs` | 76 | 6 | 18 | exp, powf, powi | `src/learning_data.cyr` (generated), `src/learning.cyr` ✅ |
-| M2 | `decision.rs` | 95 | 6 | 24 | powf | `src/decision.cyr` |
+| M2 | `decision.rs` | 95 | 6 | 24 | powf | `src/decision.cyr` ✅ |
 | M2 | `irt.rs` | 107 | 9 | 23 | exp, sqrt | `src/irt.cyr` |
 | M2 | `bridge.rs` | 128 | 11 (D3) | 20 | exp, ln_1p, sqrt, tanh | `src/bridge.cyr` |
 | M3 | `cognition.rs` | 129 | 8 | 27 | exp | `src/cognition.cyr` |
@@ -631,7 +631,7 @@ struct calls, and `f64_parse` dropping exponent digits.
 |---|---|---|---|---|---|
 | M0 Freeze, scaffold, oracle, probes | ✅ done 2026-12-02 (parts 1–3: steps 0–10; `scripts/gates.sh` green in 127 s) | constants 60, math 21,303: all 21,363 ok on ELF, `--bounds`, PE and aarch64, class C at 0 ulp on `src/crmath.cyr`; `cr_verify.py` 7,748,227 arguments per target, 0 mismatches | — | Rust column recorded: 48 rows on 1.1.0's sources (`rust-old/bench-history.csv`, `8a18564`) | D1–D13 accepted (ADR 0001); ADRs 0002–0004 written; the run was under load, so the record takes the faster of two runs of the same sources (`state.md`) |
 | M1 Foundation | ✅ done 2026-12-02: parts 1 (errors, validators, the f64 surface), 2 (the work-table pool), 3a (JSON writers) and 3b (JSON readers) | error 1,638 and json 17,256 (A; 9,831 documents read); corpus 40,248 ok and 9 accepted (ADR 0002 row 16) on three targets | 12 of 12 | Cyrius-only: the primitives 46–138 ns; JSON writes 0.09–4.4 µs, reads 0.52–4.0 µs | `scripts/rust_test_ledger.py`, `scripts/surface_parity.py` in the gates; the readers fuzzed (`tests/bodh.fcyr`) |
-| M2 Closed forms | 🟡 parts 1–2 of 5 done 2026-12-02 (psychophysics, learning) | psychophysics 19,160 and learning 10,038 (C, B, A), from two models, the second written by a separate agent; corpus 69,058 ok and 397 accepted (ADR 0002 rows 8 and 16) on three targets | 42 of 109 | 8 twins, 4.7–23.1× Rust (`docs/benchmarks-rust-v-cyrius.md`); the validators inlined (rescorla_wagner 47 → 22 ns) | enums, tables and their rows shared (`emit/datafile.py`, `emit/enumrows.py`, `emit/model.py`); class B gated at 0 ulp (§6); P7 for the closed forms (`scripts/probes/p7_closed_forms.py`): the log forms near a zero result and the Ebbinghaus curve's exp condition are 2.1 candidates |
+| M2 Closed forms | 🟡 parts 1–3 of 5 done 2026-12-02 (psychophysics, learning, decision) | psychophysics 21,679, learning 11,269 and decision 8,510 (C, B, A), from two models, the second written by a separate agent per part; corpus 81,266 ok and 449 accepted (ADR 0002 rows 8 and 16) on three targets | 66 of 109 | 11 twins, 3.6–23.1× Rust (`docs/benchmarks-rust-v-cyrius.md`); the validators inlined (rescorla_wagner 47 → 22 ns) | enums, tables and their rows shared (`emit/datafile.py`, `emit/enumrows.py`, `emit/model.py`); class B gated at 0 ulp (§6); model 1's dedupe fixed to keep signed zeros (§5c); P7 for the closed forms (`scripts/probes/p7_closed_forms.py`): the log forms near a zero result, the Ebbinghaus curve's exp condition and the decision sums' cancellation are 2.1 candidates |
 | M3 Cognition and memory | ⬜ planned | — | 86 | — | |
 | M4 Inference and measurement | ⬜ planned | — | 67 | — | |
 | M5 Affect, motivation, social | ⬜ planned | — | 116 | — | |
