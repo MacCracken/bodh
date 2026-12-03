@@ -11,8 +11,8 @@ worse than a few ulp is a 2.1 candidate.
     python3 -I -B scripts/probes/p7_closed_forms.py [module ...]     # default: every module listed below
 
 M2 part 1: psychophysics; part 2: learning; part 3: decision; part 4: irt; part 5: bridge. M3 part 1: cognition;
-part 2: memory; part 3: attention. M4 part 1: bayesian; part 2: perception; part 3: psychometrics. Each later part
-adds its module's truths."""
+part 2: memory; part 3: attention. M4 part 1: bayesian; part 2: perception; part 3: psychometrics. M5 part 1: emotion.
+Each later part adds its module's truths."""
 import ctypes
 import math
 from fractions import Fraction
@@ -28,6 +28,7 @@ from emit import m_attention as ATT  # noqa: E402  (the models: 1.1.0's order, M
 from emit import m_bayesian as BAY  # noqa: E402
 from emit import m_bridge as BRG  # noqa: E402
 from emit import m_cognition as COG  # noqa: E402
+from emit import m_emotion as EMO  # noqa: E402
 from emit import m_decision as DEC  # noqa: E402
 from emit import m_irt as IRT  # noqa: E402
 from emit import m_learning as LRN  # noqa: E402
@@ -593,6 +594,68 @@ def t_similarity(*ab):                           # a·b / √(|a|²·|b|²), exa
     sb = sum(Fraction(x) ** 2 for x in b)
     _set_frac(1, sa * sb); W.op("sqrt", 1, 1)
     _set_frac(2, sum(Fraction(x) * Fraction(y) for x, y in zip(a, b))); W.op("div", 0, 2, 1)
+    return None
+
+
+def t_hypot(dv, da):                             # √(dv² + da²), dv and da exact differences
+    _set_frac(0, dv * dv + da * da); W.op("sqrt", 0, 0)
+    return None
+
+
+def t_distance2(sv, sa, ov, oa):                 # √((v₁ − v₂)² + (a₁ − a₂)²)
+    return t_hypot(Fraction(sv) - Fraction(ov), Fraction(sa) - Fraction(oa))
+
+
+def t_intensity(v, a):
+    return t_hypot(Fraction(v), Fraction(a))
+
+
+def t_angle(v, a):                               # atan2(a, v) at 256 bits
+    W.d(1, a); W.d(2, v); W.op("atan2", 0, 1, 2)
+    return None
+
+
+def _clampq(x, lo, hi):
+    return min(max(x, lo), hi)
+
+
+def t_blend(k, sv, sa, ov, oa, t):               # field k of self + t·(other − self), t clamped, exact
+    tc = _clampq(Fraction(t), 0, 1)
+    s, o = (sv, ov) if k == 0 else (sa, oa)
+    _set_frac(0, Fraction(s) + tc * (Fraction(o) - Fraction(s)))
+    return None
+
+
+def t_appraise(k, n, p, g, c, nc):               # field k: 0.5p + 0.5g, or 0.6n − 0.4c, clamped; the weights as rustc reads them
+    x = Fraction(0.5) * (Fraction(p) + Fraction(g)) if k == 0 else Fraction(0.6) * Fraction(n) - Fraction(0.4) * Fraction(c)
+    _set_frac(0, _clampq(x, -1, 1))
+    return None
+
+
+def t_regulate(k, v, a, strategy, effort):       # field k times 1 − effectiveness · clamp(effort), exact
+    red = Fraction(EMO.EFFECT[strategy]) * _clampq(Fraction(effort), 0, 1)
+    _set_frac(0, Fraction(v if k == 0 else a) * (1 - red))
+    return None
+
+
+def t_yerkes(a, o, s):                           # max(1 − (a − o)² / s², 0), exact
+    _set_frac(0, max(1 - (Fraction(a) - Fraction(o)) ** 2 / Fraction(s) ** 2, Fraction(0)))
+    return None
+
+
+def t_mood_bias(base, cv, ca, mv, ma, w):        # base · (1 + w · (1 − min(d / 2√2, 1))), clamped; √ at 256 bits
+    d2 = (Fraction(cv) - Fraction(mv)) ** 2 + (Fraction(ca) - Fraction(ma)) ** 2
+    if d2 >= 8:
+        _set_frac(0, _clampq(Fraction(base), 0, 1))
+        return None
+    _set_frac(1, d2 / 8); W.op("sqrt", 1, 1)                             # d / 2√2
+    _m.mpfr_set_ui(B(_REGS[2]), 1, R); W.op("sub", 1, 2, 1)              # 1 − d / 2√2
+    _set_frac(2, Fraction(w)); W.op("mul", 1, 1, 2)
+    _m.mpfr_set_ui(B(_REGS[2]), 1, R); W.op("add", 1, 1, 2)
+    _set_frac(2, Fraction(base)); W.op("mul", 0, 1, 2)
+    y = _m.mpfr_get_d(B(_REGS[0]), R)
+    if y < 0.0 or y > 1.0:
+        _set_frac(0, Fraction(min(max(y, 0.0), 1.0)))
     return None
 
 
@@ -1204,9 +1267,55 @@ def psychometrics():
     report("cronbachs_alpha", "uncorrelated items (alpha ≈ 0)", errs, zt)
 
 
+MODEL_EMOTION = {
+    "Affect::distance": (EMO.distance, t_distance2),
+    "Affect::intensity": (EMO.intensity, t_intensity),
+    "Affect::angle": (EMO.angle, t_angle),
+    "Affect::blend.valence": (lambda *a: EMO.blend(*a)[0], lambda *a: t_blend(0, *a)),
+    "Affect::blend.arousal": (lambda *a: EMO.blend(*a)[1], lambda *a: t_blend(1, *a)),
+    "appraise.valence": (lambda *a: EMO.appraise(*a)[0], lambda *a: t_appraise(0, *a)),
+    "appraise.arousal": (lambda *a: EMO.appraise(*a)[1], lambda *a: t_appraise(1, *a)),
+    "regulate.valence": (lambda *a: EMO.regulate(*a)[0], lambda *a: t_regulate(0, *a)),
+    "regulate.arousal": (lambda *a: EMO.regulate(*a)[1], lambda *a: t_regulate(1, *a)),
+    "yerkes_dodson": (EMO.yerkes_dodson, t_yerkes),
+    "mood_congruent_bias": (EMO.mood_congruent_bias, t_mood_bias),
+}
+
+
+def emotion():
+    import random
+    g = random.Random(0x70CC)
+    n = 5000
+
+    def u(lo=-1.0, hi=1.0):                        # full 53-bit significands (uniform()'s carry at most 52)
+        return g.uniform(lo, hi) * 0.7853981633974483 / 0.7853981633974484
+
+    study = {
+        "Affect::distance": [((u(), u(), u(), u()), None) for _ in range(n)],
+        "Affect::intensity": [((u(), u()), None) for _ in range(n)],
+        "Affect::angle": [((u(), u()), None) for _ in range(n)],
+        "Affect::blend.valence": [((u(), u(), u(), u(), g.random()), None) for _ in range(n)],
+        "appraise.valence": [(tuple(u() for _ in range(5)), None) for _ in range(n)],
+        "regulate.valence": [((u(), u(), g.choice(EMO.STRATEGIES), g.random()), None) for _ in range(n)],
+        "yerkes_dodson": [((g.random(), g.random(), g.uniform(0.1, 1.0)), None) for _ in range(n)],
+        "mood_congruent_bias": [((g.random(), u(), u(), u(), u(), g.uniform(0.0, 1.0)), None) for _ in range(n)],
+    }
+    for k in ("Affect::blend", "appraise", "regulate"):
+        study[k + ".arousal"] = study[k + ".valence"]
+    rows = golden("emotion", drop_counts=False)
+    for name in MODEL_EMOTION:
+        errs, zt = measure(name, study[name], MODEL_EMOTION)
+        report(name, "a study's range", errs, zt)
+        key = name.split(".")[0]
+        if key in rows and name in ("Affect::distance", "Affect::intensity", "Affect::angle", "yerkes_dodson",
+                                    "mood_congruent_bias"):
+            errs, zt = measure(name, rows[key], MODEL_EMOTION)
+            report(name, "golden rows", errs, zt)
+
+
 MODULES = {"psychophysics": psychophysics, "learning": learning, "decision": decision, "irt": irt, "bridge": bridge,
            "cognition": cognition, "memory": memory, "attention": attention, "bayesian": bayesian,
-           "perception": perception, "psychometrics": psychometrics}
+           "perception": perception, "psychometrics": psychometrics, "emotion": emotion}
 
 
 def main(argv):

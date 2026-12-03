@@ -210,6 +210,31 @@ def method_table(root, module, ty, method):
     return out
 
 
+def method_struct_table(root, module, ty, method, struct):
+    """{variant: {field: f64}} of `impl <ty>`'s `fn <method>(self) -> <struct> { match self { Self::A => <struct> {
+    field: <literal>, ... }, ... } }` (BasicEmotion::canonical_affect), from rust-old/src/<module>.rs's library text,
+    each arm's fields in the struct's declaration order."""
+    text = library_text(Path(root) / "rust-old" / "src" / f"{module}.rs")
+    im = re.search(r"\nimpl %s \{" % re.escape(ty), text)
+    if not im:
+        raise ValueError(f"{module}: no `impl {ty}` block")
+    fm = re.compile(r"\bpub fn %s\(self\) -> %s \{\s*match self \{(.*?)\n\s*\}\s*\n\s*\}"
+                    % (re.escape(method), re.escape(struct)), re.S)
+    m = fm.search(text, im.end())
+    if not m:
+        raise ValueError(f"{module}::{ty}::{method}: no `match self` table returning {struct}")
+    names = [n for n, _ in struct_fields(root, module, struct)]
+    out = {}
+    for arm in re.finditer(r"Self::(\w+)\s*=>\s*%s\s*\{(.*?)\}" % re.escape(struct), m.group(1), re.S):
+        fields = re.findall(r"(\w+):\s*([-0-9._eE]+(?:_?f64)?),?", arm.group(2))
+        if [n for n, _ in fields] != names:
+            raise ValueError(f"{module}::{ty}::{method}::{arm.group(1)}: fields {fields}, the struct {names}")
+        if arm.group(1) in out:
+            raise ValueError(f"{module}::{ty}::{method}: {arm.group(1)} twice")
+        out[arm.group(1)] = {n: rust_float(lit) for n, lit in fields}
+    return out
+
+
 def struct_fields(root, module, name):
     """[(field, Rust type)] of `pub struct <name> { pub field: Type, ... }` in rust-old/src/<module>.rs, in order."""
     text = library_text(Path(root) / "rust-old" / "src" / f"{module}.rs")

@@ -2,9 +2,10 @@
 # types hold (f64, f32, usize, Vec<f64>, a struct of all four, a unit-variant enum), bdh_err_from_json, and each science
 # type's reader as its module lands (M2: StevensExponent, ReinforcementSchedule, ItemParameters, EffectSize; M3:
 # WorkingMemory, DualProcess, ChunkHistory, ProcessingLevel, CueValidity, SearchType; M4: SignalDetection,
-# GestaltPrinciple, ItemResponse, BigFiveProfile, BigFiveDimension), on documents mutated from a valid one by a seeded
-# xorshift (a bit flipped, a byte dropped or inserted from JSON's alphabet, a span doubled, the text cut, another seed
-# spliced in, deep nesting). pramana 2.0.1's tests/pramana.fcyr, cut to bodh's readers.
+# GestaltPrinciple, ItemResponse, BigFiveProfile, BigFiveDimension; M5: Affect, AppraisalDimensions, BasicEmotion,
+# RegulationStrategy), on documents mutated from a valid one by a seeded xorshift (a bit flipped, a byte dropped or
+# inserted from JSON's alphabet, a span doubled, the text cut, another seed spliced in, deep nesting). pramana 2.0.1's
+# tests/pramana.fcyr, cut to bodh's readers.
 #
 # For each it checks:
 # - a refusal is BDH_ERR_DESERIALIZE, never a crash or another code (no document here is big enough to make memory
@@ -17,7 +18,7 @@
 
 include "tests/lib.cyr"
 
-var FZ_KINDS = 22;
+var FZ_KINDS = 26;
 var FZ_OUT = 768;
 var fz_x = 88172645463325252;
 var fz_fail = 0;
@@ -141,6 +142,20 @@ fn fz_dec(k, buf, n, out): i64 {
         return BDH_ERR_NONE;
     }
     if (k == 19) { return BdhItemResponse_from_json(out, buf, n); }
+    if (k == 22) { return BdhAffect_from_json(out, buf, n); }
+    if (k == 23) { return BdhAppraisalDimensions_from_json(out, buf, n); }
+    if (k == 24) {
+        var et2, ev2 = bdh_basic_emotion_from_json(buf, n);
+        if (is_ok(et2) == 0) { return ev2; }
+        store64(out, ev2);
+        return BDH_ERR_NONE;
+    }
+    if (k == 25) {
+        var rt2, rv2 = bdh_regulation_strategy_from_json(buf, n);
+        if (is_ok(rt2) == 0) { return rv2; }
+        store64(out, rv2);
+        return BDH_ERR_NONE;
+    }
     if (k == 20) { return BdhBigFiveProfile_from_json(out, buf, n); }
     if (k == 21) {
         var bt, bv = bdh_big_five_dimension_from_json(buf, n);
@@ -209,6 +224,10 @@ fn fz_enc(k, out, sb): i64 {
     if (k == 17) { return BdhSignalDetection_to_json(out, sb); }
     if (k == 18) { return bdh_gestalt_principle_to_json(load64(out), sb); }
     if (k == 19) { return BdhItemResponse_to_json(out, sb); }
+    if (k == 22) { return BdhAffect_to_json(out, sb); }
+    if (k == 23) { return BdhAppraisalDimensions_to_json(out, sb); }
+    if (k == 24) { return bdh_basic_emotion_to_json(load64(out), sb); }
+    if (k == 25) { return bdh_regulation_strategy_to_json(load64(out), sb); }
     if (k == 20) { return BdhBigFiveProfile_to_json(out, sb); }
     if (k == 21) { return bdh_big_five_dimension_to_json(load64(out), sb); }
     if (k == 10) { return bdh_effect_size_to_json(load64(out), sb); }
@@ -241,6 +260,10 @@ fn fz_seed(k): i64 {
     if (k == 19) { return "{\"confidence\":8e-1,\"zz\":[],\"score\":16777217.0000000000001}"; }
     if (k == 20) { return "[3.5,4.0,-2.5e2,3.8e-300,2]"; }
     if (k == 21) { return "{\"Agreeableness\": null}"; }
+    if (k == 22) { return "{\"arousal\":-3e-1,\"zz\":{\"a\":[1]},\"valence\":0.5}"; }
+    if (k == 23) { return "[0.5,-0.3,2e-1,8e-1,1e-1]"; }
+    if (k == 24) { return "\"Surprise\""; }
+    if (k == 25) { return "{ \"CognitiveChange\":null }"; }
     if (k == 9) { return "{\"guessing\":0.2,\"zz\":[1,{}],\"difficulty\":-1.25e-3,\"discrimination\":17}"; }
     return "{\"ComputationError\":\"overflow \\u00e9 \\ud83d\\ude00\"}";
 }

@@ -1,0 +1,394 @@
+# emotion.tcyr — Rust 1.1.0's src/emotion.rs tests, carried over (port plan M5 part 1), and the port's own checks of
+# what Cyrius adds: the Affect results through `out` and their aliasing (ADR 0002 row 2), null structs (row 20),
+# members that are no member (row 17), and the four JSON codecs.
+#
+# Each 1.1.0 test is a group named `emotion::<its Rust name>`, with its own reference values and tolerances. Where 1.1.0
+# asserts `is_err()`, the group asserts the variant its doc comment names. The golden rows (tests/golden/emotion.tsv)
+# pin every result's bits.
+
+include "tests/lib.cyr"
+include "tests/ulp.cyr"
+
+# 1 if |a - b| < tol.
+#must_use
+fn _t_close(a: f64, b: f64, tol: f64): i64 {
+    var d: f64 = a - b;
+    var ad: f64 = f64_abs(d);
+    if (ad < tol) { return 1; }
+    return 0;
+}
+
+# The f64 with the given bits.
+#must_use
+fn _t_f(bits): f64 {
+    var x: f64 = 0.0;
+    store64(&x, bits);
+    return x;
+}
+
+# The Ok value of a Result known to succeed (NaN otherwise, which fails any comparison).
+#must_use
+fn _t_val(t, v): f64 {
+    if (is_ok(t) == 0) {
+        var nan: f64 = _BDH_F64_NAN;
+        return nan;
+    }
+    var x: f64 = v;
+    return x;
+}
+
+# 1 when the Result is Err(code).
+#must_use
+fn _t_err(t, v, code): i64 {
+    if (is_ok(t) == 1) { return 0; }
+    if (v == code) { return 1; }
+    return 0;
+}
+
+# An Affect at p from its two fields, as a struct literal sets them (no clamp).
+fn _t_aff(p, v: f64, a: f64) {
+    store64(p, v);
+    store64(p + 8, a);
+    return 0;
+}
+
+#must_use
+fn _t_yd(a: f64, o: f64, s: f64): f64 {
+    var t, v = bdh_yerkes_dodson(a, o, s);
+    return _t_val(t, v);
+}
+
+#must_use
+fn _t_bias(base: f64, cur, mem, w: f64): f64 {
+    var t, v = bdh_mood_congruent_bias(base, cur, mem, w);
+    return _t_val(t, v);
+}
+
+# An AppraisalDimensions at p from its five fields.
+fn _t_dims(p, n: f64, pl: f64, g: f64, c: f64, nc: f64) {
+    store64(p, n);
+    store64(p + 8, pl);
+    store64(p + 16, g);
+    store64(p + 24, c);
+    store64(p + 32, nc);
+    return 0;
+}
+
+# 1 when an enum member survives its JSON text, through the module's codec pair: written, read back, the same member.
+#must_use
+fn _t_enum_roundtrip(m, sb, kind): i64 {
+    store64(sb + 8, 0);
+    if (kind == 0) {
+        if (bdh_basic_emotion_to_json(m, sb) != BDH_ERR_NONE) { return 0; }
+        var t, v = bdh_basic_emotion_from_json(load64(sb), load64(sb + 8));
+        if (is_ok(t) == 1 && v == m) { return 1; }
+        return 0;
+    }
+    if (bdh_regulation_strategy_to_json(m, sb) != BDH_ERR_NONE) { return 0; }
+    var t2, v2 = bdh_regulation_strategy_from_json(load64(sb), load64(sb + 8));
+    if (is_ok(t2) == 1 && v2 == m) { return 1; }
+    return 0;
+}
+
+# Runs 1.1.0's emotion.rs tests on the port.
+fn main(): i64 {
+    alloc_init();
+    var t10: f64 = _t_f(0x3DDB7CDFD9D7BDBB);         # 1e-10
+    var t12: f64 = _t_f(0x3D719799812DEA11);         # 1e-12
+    var t15: f64 = _t_f(0x3CD203AF9EE75616);         # 1e-15
+    var bad = BDH_ERR_INVALID_PARAMETER;
+    var none = BDH_ERR_NONE;
+    var sb = str_builder_new();
+    var nan: f64 = _BDH_F64_NAN;
+    var a: BdhAffect = BdhAffect { 0.0, 0.0 };
+    var b: BdhAffect = BdhAffect { 0.0, 0.0 };
+    var c: BdhAffect = BdhAffect { 0.0, 0.0 };
+    var d: BdhAppraisalDimensions = BdhAppraisalDimensions { 0.0, 0.0, 0.0, 0.0, 0.0 };
+
+    test_group("emotion::test_affect_new_clamps");
+    assert_eq(BdhAffect_new(&a, 2.0, -3.0), none, "new(2, −3)");
+    var av: f64 = a.valence;
+    var aa: f64 = a.arousal;
+    assert(_t_close(av, 1.0, t10) == 1, "valence clamped to 1");
+    assert(_t_close(aa, -1.0, t10) == 1, "arousal clamped to −1");
+
+    test_group("emotion::test_affect_invalid");
+    assert_eq(BdhAffect_new(&a, nan, 0.0), bad, "a NaN valence: InvalidParameter");
+
+    test_group("emotion::test_affect_distance_same");
+    assert_eq(BdhAffect_new(&a, 0.5, 0.5), none, "new(0.5, 0.5)");
+    var dsame: f64 = a.distance(&a);
+    assert(dsame < t10, "an affect is 0 from itself");
+
+    test_group("emotion::test_affect_distance_opposites");
+    assert_eq(BdhAffect_new(&a, 1.0, 1.0), none, "new(1, 1)");
+    assert_eq(BdhAffect_new(&b, -1.0, -1.0), none, "new(−1, −1)");
+    var dop: f64 = a.distance(&b);
+    var s2: f64 = f64_sqrt(2.0);
+    var two_s2: f64 = 2.0 * s2;
+    assert(_t_close(dop, two_s2, t10) == 1, "opposite corners: 2√2");
+
+    test_group("emotion::test_affect_intensity");
+    assert_eq(BdhAffect_new(&a, 0.0, 0.0), none, "new(0, 0)");
+    var i0: f64 = a.intensity();
+    assert(i0 < t10, "the origin: 0");
+    assert_eq(BdhAffect_new(&b, 1.0, 0.0), none, "new(1, 0)");
+    var i1: f64 = b.intensity();
+    assert(_t_close(i1, 1.0, t10) == 1, "(1, 0): 1");
+
+    test_group("emotion::test_affect_blend");
+    assert_eq(BdhAffect_new(&b, 1.0, 1.0), none, "new(1, 1)");
+    assert_eq(a.blend(&b, 0.5, &c), none, "blend at 0.5");
+    var mv: f64 = c.valence;
+    var ma: f64 = c.arousal;
+    assert(_t_close(mv, 0.5, t10) == 1 && _t_close(ma, 0.5, t10) == 1, "the midpoint (0.5, 0.5)");
+
+    test_group("emotion::test_affect_blend_endpoints");
+    assert_eq(BdhAffect_new(&a, -0.5, 0.3), none, "new(−0.5, 0.3)");
+    assert_eq(BdhAffect_new(&b, 0.8, -0.2), none, "new(0.8, −0.2)");
+    assert_eq(a.blend(&b, 0.0, &c), none, "blend at 0");
+    var e0: f64 = c.valence;
+    assert(_t_close(e0, -0.5, t10) == 1, "t = 0: self");
+    assert_eq(a.blend(&b, 1.0, &c), none, "blend at 1");
+    var e1: f64 = c.valence;
+    assert(_t_close(e1, 0.8, t10) == 1, "t = 1: other");
+
+    test_group("emotion::test_affect_serde_roundtrip");
+    assert_eq(BdhAffect_new(&a, 0.5, -0.3), none, "new(0.5, −0.3)");
+    store64(sb + 8, 0);
+    assert_eq(a.to_json(sb), none, "to_string writes");
+    assert_eq(BdhAffect_from_json(&c, load64(sb), load64(sb + 8)), none, "from_str reads");
+    assert(memeq(&a, &c, 16) == 1, "the same affect");
+
+    test_group("emotion::test_classify_happiness");
+    _t_aff(&a, 0.9, 0.2);
+    assert_eq(bdh_classify_emotion(&a), BDH_BASIC_EMOTION_HAPPINESS, "(0.9, 0.2): Happiness");
+
+    test_group("emotion::test_classify_sadness");
+    _t_aff(&a, -0.6, -0.6);
+    assert_eq(bdh_classify_emotion(&a), BDH_BASIC_EMOTION_SADNESS, "(−0.6, −0.6): Sadness");
+
+    test_group("emotion::test_classify_anger");
+    _t_aff(&a, -0.5, 0.6);
+    assert_eq(bdh_classify_emotion(&a), BDH_BASIC_EMOTION_ANGER, "(−0.5, 0.6): Anger");
+
+    test_group("emotion::test_basic_emotion_serde_roundtrip");
+    var all = 1;
+    for (var m = 0; m < _BDH_BASIC_EMOTION_COUNT; m = m + 1) {
+        if (_t_enum_roundtrip(m, sb, 0) == 0) { all = 0; }
+    }
+    assert(all == 1, "every BasicEmotion survives to_string and from_str");
+
+    test_group("emotion::test_appraise_pleasant_novel");
+    _t_dims(&d, 0.8, 0.9, 0.7, 0.3, 0.5);
+    assert_eq(bdh_appraise(&d, &c), none, "appraise");
+    var pv: f64 = c.valence;
+    var pa: f64 = c.arousal;
+    assert(pv > 0.5, "pleasant");
+    assert(pa > 0.3, "novel with low coping: aroused");
+
+    test_group("emotion::test_appraise_neutral");
+    _t_dims(&d, 0.0, 0.0, 0.0, 0.0, 0.0);
+    assert_eq(bdh_appraise(&d, &c), none, "appraise");
+    var nv: f64 = c.valence;
+    var na: f64 = c.arousal;
+    var nva: f64 = f64_abs(nv);
+    var naa: f64 = f64_abs(na);
+    assert(nva < t15 && naa < t15, "an all-zero appraisal is neutral (no inverted coping)");
+
+    test_group("emotion::test_appraise_reference_values");
+    _t_dims(&d, 0.0, 0.0, 0.0, 1.0, 0.0);
+    assert_eq(bdh_appraise(&d, &c), none, "calm");
+    var ca: f64 = c.arousal;
+    var cap: f64 = ca + 0.4;
+    var capa: f64 = f64_abs(cap);
+    assert(capa < t15, "full control: arousal −0.4");
+    _t_dims(&d, 1.0, -1.0, -1.0, -1.0, 0.0);
+    assert_eq(bdh_appraise(&d, &c), none, "alarm");
+    var lv: f64 = c.valence;
+    var la: f64 = c.arousal;
+    assert(lv == -1.0 && la == 1.0, "novelty with no control: exactly (−1, 1)");
+
+    test_group("emotion::test_affect_angle_reference_values");
+    var pi2: f64 = _t_f(0x3FF921FB54442D18);
+    var pi: f64 = _t_f(0x400921FB54442D18);
+    assert_eq(BdhAffect_new(&a, 0.0, 1.0), none, "new(0, 1)");
+    var g1: f64 = a.angle();
+    assert(_t_close(g1, pi2, t15) == 1, "(0, 1): π/2");
+    assert_eq(BdhAffect_new(&a, -1.0, 0.0), none, "new(−1, 0)");
+    var g2: f64 = a.angle();
+    assert(_t_close(g2, pi, t15) == 1, "(−1, 0): π");
+    assert_eq(BdhAffect_new(&a, 0.0, -1.0), none, "new(0, −1)");
+    var g3: f64 = a.angle();
+    var npi2: f64 = -pi2;
+    assert(_t_close(g3, npi2, t15) == 1, "(0, −1): −π/2");
+
+    test_group("emotion::test_classify_each_canonical_emotion");
+    var each = 1;
+    for (var k = 0; k < _BDH_BASIC_EMOTION_COUNT; k = k + 1) {
+        if (bdh_basic_emotion_canonical_affect(k, &a) != none) { each = 0; }
+        if (bdh_classify_emotion(&a) != k) { each = 0; }
+    }
+    assert(each == 1, "every canonical affect classifies as its emotion");
+
+    test_group("emotion::test_regulate_and_mood_bias_reference_values");
+    assert_eq(BdhAffect_new(&a, -0.8, 0.7), none, "new(−0.8, 0.7)");
+    assert_eq(bdh_regulate(&a, BDH_REGULATION_STRATEGY_COGNITIVE_CHANGE, 1.0, &c), none, "reappraisal at full effort");
+    var rv: f64 = c.valence;
+    var ra: f64 = c.arousal;
+    assert(_t_close(rv, -0.12, t12) == 1, "valence −0.12");
+    assert(_t_close(ra, 0.105, t12) == 1, "arousal 0.105");
+    assert_eq(BdhAffect_new(&b, 0.3, 0.3), none, "new(0.3, 0.3)");
+    var bs: f64 = _t_bias(0.5, &b, &b, 0.5);
+    assert(_t_close(bs, 0.75, t12) == 1, "mood_congruent_bias(0.5, same, same, 0.5) = 0.75");
+    var y1: f64 = _t_yd(0.25, 0.5, 0.5);
+    assert(_t_close(y1, 0.75, t12) == 1, "yerkes_dodson(0.25, 0.5, 0.5) = 0.75");
+
+    test_group("emotion::test_mood_congruent_bias_rejects_nan_affect");
+    _t_aff(&a, nan, 0.0);
+    assert_eq(BdhAffect_new(&b, 0.1, 0.1), none, "new(0.1, 0.1)");
+    var n1, n2 = bdh_mood_congruent_bias(0.5, &a, &b, 0.5);
+    assert(_t_err(n1, n2, bad) == 1, "a NaN affect: InvalidParameter, not Ok(base)");
+
+    test_group("emotion::test_appraisal_serde_roundtrip");
+    _t_dims(&d, 0.5, -0.3, 0.2, 0.8, 0.1);
+    var d2: BdhAppraisalDimensions = BdhAppraisalDimensions { 0.0, 0.0, 0.0, 0.0, 0.0 };
+    store64(sb + 8, 0);
+    assert_eq(d.to_json(sb), none, "to_string writes");
+    assert_eq(BdhAppraisalDimensions_from_json(&d2, load64(sb), load64(sb + 8)), none, "from_str reads");
+    assert(memeq(&d, &d2, 40) == 1, "the same appraisal");
+
+    test_group("emotion::test_regulate_reduces_intensity");
+    assert_eq(BdhAffect_new(&a, -0.8, 0.7), none, "new(−0.8, 0.7)");
+    assert_eq(bdh_regulate(&a, BDH_REGULATION_STRATEGY_COGNITIVE_CHANGE, 1.0, &c), none, "regulate");
+    var ri: f64 = c.intensity();
+    var ai: f64 = a.intensity();
+    assert(ri < ai, "less intense after reappraisal");
+
+    test_group("emotion::test_regulate_zero_effort");
+    assert_eq(BdhAffect_new(&a, 0.5, 0.5), none, "new(0.5, 0.5)");
+    assert_eq(bdh_regulate(&a, BDH_REGULATION_STRATEGY_COGNITIVE_CHANGE, 0.0, &c), none, "no effort");
+    var zv: f64 = c.valence;
+    assert(_t_close(zv, 0.5, t10) == 1, "unchanged");
+
+    test_group("emotion::test_regulation_strategy_ordering");
+    var reap: f64 = bdh_regulation_strategy_effectiveness(BDH_REGULATION_STRATEGY_COGNITIVE_CHANGE);
+    var supp: f64 = bdh_regulation_strategy_effectiveness(BDH_REGULATION_STRATEGY_RESPONSE_MODULATION);
+    assert(reap > supp, "reappraisal outranks suppression");
+
+    test_group("emotion::test_regulation_strategy_serde_roundtrip");
+    var all2 = 1;
+    for (var s = 0; s < _BDH_REGULATION_STRATEGY_COUNT; s = s + 1) {
+        if (_t_enum_roundtrip(s, sb, 1) == 0) { all2 = 0; }
+    }
+    assert(all2 == 1, "every RegulationStrategy survives to_string and from_str");
+
+    test_group("emotion::test_yerkes_dodson_optimal");
+    var yo: f64 = _t_yd(0.5, 0.5, 1.0);
+    assert(_t_close(yo, 1.0, t10) == 1, "at the optimum: 1");
+
+    test_group("emotion::test_yerkes_dodson_inverted_u");
+    var at_opt: f64 = _t_yd(0.5, 0.5, 0.5);
+    var below: f64 = _t_yd(0.0, 0.5, 0.5);
+    var above: f64 = _t_yd(1.0, 0.5, 0.5);
+    assert(at_opt > below && at_opt > above, "an inverted U");
+
+    test_group("emotion::test_yerkes_dodson_floors_at_zero");
+    var yf: f64 = _t_yd(10.0, 0.5, 0.5);
+    assert(_t_close(yf, 0.0, t10) == 1, "far from the optimum: 0");
+
+    test_group("emotion::test_mood_congruent_bias_same_affect");
+    assert_eq(BdhAffect_new(&a, 0.5, 0.5), none, "new(0.5, 0.5)");
+    var sm: f64 = _t_bias(0.5, &a, &a, 0.5);
+    assert(sm > 0.5, "a congruent memory is boosted");
+
+    test_group("emotion::test_mood_congruent_bias_opposite_affect");
+    assert_eq(BdhAffect_new(&a, 0.8, 0.8), none, "new(0.8, 0.8)");
+    assert_eq(BdhAffect_new(&b, -0.8, -0.8), none, "new(−0.8, −0.8)");
+    var same: f64 = _t_bias(0.5, &a, &a, 0.5);
+    var opp: f64 = _t_bias(0.5, &a, &b, 0.5);
+    assert(same > opp, "same beats opposite");
+
+    test_group("emotion::test_mood_congruent_bias_zero_weight");
+    assert_eq(BdhAffect_new(&a, 0.5, 0.5), none, "new(0.5, 0.5)");
+    assert_eq(BdhAffect_new(&b, -0.5, -0.5), none, "new(−0.5, −0.5)");
+    var zw: f64 = _t_bias(0.3, &a, &b, 0.0);
+    assert(_t_close(zw, 0.3, t10) == 1, "no weight: the base probability");
+
+    # ── the port's own checks ──
+
+    test_group("emotion: the Affect results through out (ADR 0002 row 2)");
+    assert_eq(BdhAffect_new(&a, 0.25, -0.75), none, "new(0.25, −0.75)");
+    memcpy(&c, &a, 16);
+    assert_eq(BdhAffect_new(&a, 0.5, nan), bad, "a NaN arousal");
+    assert(memeq(&a, &c, 16) == 1, "and out is left as it was");
+    assert_eq(BdhAffect_new(0, 0.5, 0.5), bad, "a null out");
+    var mz: f64 = -0.0;
+    assert_eq(BdhAffect_new(&a, mz, 0.5), none, "new(−0, 0.5)");
+    var zb = load64(&a);
+    assert(zb == (1 << 63), "−0 keeps its sign through the clamp");
+    assert_eq(BdhAffect_new(&a, 0.0, 0.0), none, "new(0, 0)");
+    assert_eq(BdhAffect_new(&b, 1.0, 1.0), none, "new(1, 1)");
+    assert_eq(a.blend(&b, 0.5, &a), none, "blend into self");
+    var bv: f64 = a.valence;
+    assert(bv == 0.5, "out may be self");
+    assert_eq(BdhAffect_new(&a, 0.0, 0.0), none, "new(0, 0)");
+    assert_eq(a.blend(&b, 0.25, &b), none, "blend into other");
+    var bw: f64 = b.arousal;
+    assert(bw == 0.25, "out may be other");
+    assert_eq(a.blend(&b, nan, &c), bad, "a NaN t");
+    assert_eq(a.blend(&b, 2.0, &c), none, "t = 2 is clamped to 1");
+    assert(memeq(&c, &b, 16) == 1, "and gives other");
+    assert_eq(BdhAffect_new(&a, -0.8, 0.7), none, "new(−0.8, 0.7)");
+    assert_eq(bdh_regulate(&a, BDH_REGULATION_STRATEGY_COGNITIVE_CHANGE, 1.0, &a), none, "regulate in place");
+    var iv: f64 = a.valence;
+    assert(_t_close(iv, -0.12, t12) == 1, "out may be the affect");
+
+    test_group("emotion: null structs and members that are no member (ADR 0002 rows 17 and 20)");
+    var dn: f64 = BdhAffect_distance(0, &a);
+    assert(dn != dn, "distance from a null affect: NaN");
+    var inn: f64 = BdhAffect_intensity(0);
+    var ann: f64 = BdhAffect_angle(0);
+    assert(inn != inn && ann != ann, "intensity and angle of a null affect: NaN");
+    assert_eq(bdh_classify_emotion(0), BDH_BASIC_EMOTION_HAPPINESS, "a null affect classifies as a NaN one: Happiness");
+    _t_aff(&a, nan, nan);
+    assert_eq(bdh_classify_emotion(&a), BDH_BASIC_EMOTION_HAPPINESS, "a NaN affect: Happiness, as in 1.1.0");
+    _t_aff(&a, 0.0, 0.0);
+    assert_eq(bdh_classify_emotion(&a), BDH_BASIC_EMOTION_DISGUST, "the origin: Disgust, as documented");
+    assert_eq(bdh_basic_emotion_canonical_affect(6, &a), bad, "canonical_affect of a value that is no member");
+    assert_eq(bdh_basic_emotion_canonical_affect(0 - 1, &a), bad, "or a negative one");
+    assert_eq(bdh_basic_emotion_canonical_affect(0, 0), bad, "a null out");
+    var en: f64 = bdh_regulation_strategy_effectiveness(5);
+    assert(en != en, "the effectiveness of a value that is no member: NaN");
+    assert_eq(bdh_regulate(&a, 5, 0.5, &c), bad, "regulate with a value that is no member");
+    assert_eq(bdh_regulate(0, 0, 0.5, &c), bad, "regulate a null affect");
+    assert_eq(bdh_regulate(&a, 0, nan, &c), bad, "a NaN effort");
+    assert_eq(bdh_appraise(0, &c), bad, "appraise a null appraisal");
+    assert_eq(bdh_appraise(&d, 0), bad, "appraise into a null out");
+    var m1, m2 = bdh_mood_congruent_bias(0.5, 0, &a, 0.5);
+    assert(_t_err(m1, m2, bad) == 1, "mood_congruent_bias with a null affect");
+    var m3, m4 = bdh_mood_congruent_bias(0.5, &a, &a, -0.5);
+    assert(_t_err(m3, m4, bad) == 1, "a negative weight");
+
+    test_group("emotion: the documents (ADR 0002 row 17)");
+    store64(sb + 8, 0);
+    assert_eq(bdh_basic_emotion_to_json(6, sb), bad, "to_json of a value that is no member");
+    assert_eq(bdh_regulation_strategy_to_json(5, sb), bad, "to_json of a strategy that is no member");
+    assert_eq(load64(sb + 8), 0, "and writes nothing");
+    var j1 = "{\"Surprise\":null}";
+    var q1, q2 = bdh_basic_emotion_from_json(j1, strlen(j1));
+    assert(is_ok(q1) == 1 && q2 == BDH_BASIC_EMOTION_SURPRISE, "the map form");
+    var j2 = "[2.5,-3]";
+    assert_eq(BdhAffect_from_json(&a, j2, strlen(j2)), none, "the sequence form");
+    var jv: f64 = a.valence;
+    assert(jv == 2.5, "read as is, not clamped (public fields)");
+    var j3 = "{\"valence\":0.5}";
+    assert_eq(BdhAffect_from_json(&a, j3, strlen(j3)), BDH_ERR_DESERIALIZE, "a missing field");
+    assert_eq(_bdh_scratch_claimed(), 0, "no work-table slot left claimed");
+
+    return assert_summary();
+}
+
+var exit_code = main();
+if (exit_code > 0) { exit_code = 1; }
+sys_exit_group(exit_code);

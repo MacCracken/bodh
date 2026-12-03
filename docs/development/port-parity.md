@@ -1822,3 +1822,147 @@ What M4 changed for every later milestone:
 
 P7's 2.1 candidates from M4 are in the roadmap: the Bayesian log-odds route near a zero result, and M0's probit.
 Psychometrics adds none.
+
+## 8. M5, affect, motivation and social
+
+### 8a. Part 1: emotion (2026-12-03)
+
+**What ports.** `src/emotion.cyr` holds:
+- `BdhAffect` (two f64s) with `BdhAffect_new(out, valence, arousal)` (both validated, then clamped to [-1, 1]) and the
+  methods `distance`, `intensity`, `angle` (the correctly rounded `atan2(arousal, valence)`, class C) and `blend`;
+- `bdh_basic_emotion_canonical_affect(v, out)` and `bdh_classify_emotion(affect)`, the nearest canonical affect by
+  1.1.0's strict `<` from f64::MAX in its order Happiness, Sadness, Anger, Fear, Disgust, Surprise;
+- `BdhAppraisalDimensions` (five f64s) and `bdh_appraise(dims, out)`;
+- `bdh_regulate(affect, strategy, effort, out)` on the generated effectiveness table;
+- `bdh_yerkes_dodson` and `bdh_mood_congruent_bias`;
+- JSON for both structs; the two enums' codecs.
+
+An Affect result fills the caller's `out`, written last, so `out` may be an input (ADR 0002 row 2). 1.1.0 passes an
+Affect by value; the port passes a pointer (row 20 extended): a null one is refused where the function is fallible
+and gives NaN from a measure, and Happiness from the classifier, as a NaN affect does in 1.1.0. Row 17 names
+`regulate` and `canonical_affect`. No ADR 0002 row is new.
+
+`src/emotion_data.cyr` holds BasicEmotion (6 members) and RegulationStrategy (5), their names and the effectiveness
+table, generated. `BasicEmotion::canonical_affect` is a `match self` of `Affect { … }` literals, a table shape the
+generator did not read before: `rustsrc.method_struct_table` reads it, and `datafile.py` writes one private table a
+field (`_bdh_basic_emotion_canonical_affect_valence(v)`, `_arousal(v)`) and one constant a member and field
+(`_BDH_BASIC_EMOTION_CANONICAL_AFFECT_<MEMBER>_<FIELD>`). The classifier's six steps are written out on the constants.
+
+**Golden rows**, `emotion.tsv`, 21,632 in all:
+
+| Function | Class | Rows | Ok | Refused |
+|---|---|---|---|---|
+| `Affect::new` | A | 938 | 851 | 87 `InvalidParameter` |
+| `Affect::distance` / `intensity` | B | 494 / 972 | all | — |
+| `Affect::angle` | C | 972 | all | — |
+| `Affect::blend` | B | 412 | 388 | 24 `InvalidParameter` |
+| `BasicEmotion::canonical_affect` | A | 6 | 6 | — |
+| `classify_emotion` | A | 9,819 | all | — |
+| `appraise` | B | 944 | 919 | 25 `InvalidParameter` |
+| `RegulationStrategy::effectiveness` | A | 5 | 5 | — |
+| `regulate` | B | 662 | 572 | 90 `InvalidParameter` |
+| `yerkes_dodson` | B | 4,582 | 1,838 | 2,744 `InvalidParameter` |
+| `mood_congruent_bias` | B | 563 | 525 | 38 `InvalidParameter` |
+| `Affect::to_json` / `from_json` | A | 87 / 422 | 87 texts, 233 read | 189 `Deserialize` (9 under row 16) |
+| `AppraisalDimensions::to_json` / `from_json` | A | 63 / 455 | 63 texts, 233 read | 222 `Deserialize` (9 under row 16) |
+| `BasicEmotion::to_json` / `from_json` | A | 6 / 121 | 6 texts, 31 read | 90 `Deserialize` |
+| `RegulationStrategy::to_json` / `from_json` | A | 5 / 104 | 5 texts, 26 read | 78 `Deserialize` |
+
+The classifier's grid: a 49 × 49 lattice of [-1.2, 1.2]²; every boundary between two canonical emotions, the points
+on it found exactly in rationals where those two are the nearest, then six ulps either way in each coordinate; the five
+corners where three meet; past f64::MAX's distance (Happiness) and NaN (Happiness); the origin (Disgust).
+
+**bhava's call shapes** (port plan §2 item 8). 1,217 rows carry a `bhava: <fn>` note: bhava 2.0.0's
+`src/psychology.rs` calls, on its own f32 arithmetic widened and clamped:
+
+| bhava's fn | Rows | The call |
+|---|---|---|
+| `affect_from_mood` | 332 | `Affect::new(((joy − frustration + trust) / 3) as f32, arousal)` |
+| `classify_mood` | 332 | `classify_emotion` of that affect |
+| `affect_from_appraisal` | 200 | `appraise` with novelty 1 − likelihood, coping 0.5 or −0.2 |
+| `yerkes_dodson_performance` | 155 | `yerkes_dodson` on three f32s |
+| `mood_congruent_bias` | 198 | weight 0.5, a memory at arousal 0 |
+
+**Two models.** Model 2 was written by a separate agent from the Rust source alone. It compares every emotion.rs
+function, error.rs's validators and math.rs's `sqrt` and `atan2` shims token for token with its own transcription. It
+reads the twelve canonical values, the appraisal weights, the effectiveness table, both structs' fields and both enums'
+variants from the source. Its arithmetic is exact rationals rounded once per operation, with MPFR's atan2. It computes
+the canonical positions' Voronoi diagram exactly (10 adjacent pairs, 5 vertices) and requires both sides of each
+boundary, a row where two distances tie and the earlier emotion wins, and the rows near each vertex.
+
+It agreed on every row of the first corpus and found no misreading by model 1. It listed 19 inputs that no row
+reached, each now in the grid and required:
+- `mood_congruent_bias` with a −0.0 base gives −0.0, which a clamp written as max/min loses (it gives +0.0);
+- at arousal +0.0 the f64 Happiness|Disgust boundary sits 31 ulps below the exact bisector, outside the six-ulp
+  sweep;
+- the final clamp at and one ulp either side of 0 and 1, an overflow to −∞, an infinite distance capped;
+- the appraisal's arousal one ulp inside ±1 and its −0.0 fields, regulate's effort one ulp below 0 and a subnormal
+  product, intensity's squares summing past f64::MAX, and three check-order cases.
+
+It now requires 308 branch points and check-order cases, all reached, and each of bhava's five noted shapes.
+
+**Tamper tests on the port** (each restored). All 13 changes fail rows:
+
+| Change | Rows failed |
+|---|---|
+| the classifier's ties to the later emotion (`<=`) | 1,015 |
+| Anger and Fear stepped in the other order | 88 |
+| Anger's step reading Fear's valence | 2,396 |
+| blend as `(1 − t)·s + t·o` | 62 |
+| blend without its t clamp | 173 |
+| appraise's valence as `0.5·(p + g)` | 23 |
+| regulate as `v − v·reduction` | 119 |
+| yerkes_dodson's floor as `perf < 0` (a NaN stays) | 176 |
+| mood bias without `min(…, 1)` | 4 |
+| mood bias's clamp without its upper bound | 164 |
+| mood bias clamped as `min(max(x, 0), 1)` | 1 |
+| angle's arguments swapped | 913 |
+| `new` without the arousal clamp | 188 |
+
+The `0.5·(p + g)` tamper first passed. Halving a subnormal rounds (ties to even), so `0.5·p + 0.5·g` and
+`0.5·(p + g)` differ only when both are subnormal, and the grid varied one dimension at a time. Pairs of subnormal
+pleasantness and goal conduciveness are now in it. The max/min clamp fails on model 2's −0.0 row alone.
+
+**Harness:** `16 modules, 0 failing | rows: 247106 ok, 0 failed, 0 measured, 0 pending, 888 accepted`, one line on
+ELF, `--bounds`, PE and aarch64. `scripts/gates.sh`: all steps exit 0 (230 s); execution coverage 134 of 134 public
+functions. A first run failed one step: under wine, `tests/bayesian.tcyr` exited 0 having printed nothing. The file is
+unchanged since M4 part 1 and passed three runs on its own under wine, and the full rerun was green.
+
+**Tests:**
+- `tests/emotion.tcyr` has 120 checks:
+  - all 30 of emotion.rs's tests;
+  - the Affect results through `out`: a refusal leaves `out` as it was, −0 keeps its sign through the clamp, `blend`
+    into self or other, `regulate` in place;
+  - null structs, members that are no member, and the JSON edges.
+- The ledger carries 303 of 422 tests, and surface parity maps 220 items in 14 modules.
+- `tests/bodh.fcyr` reads 26 kinds: 78,000 documents a pass, 2,981 accepted and round-tripped.
+
+**Bench** (`tests/emotion.bcyr`, x86_64, at a load average of 3):
+
+| Twin | Rust | Cyrius | Ratio |
+|---|---|---|---|
+| `yerkes_dodson(0.7, 0.5, 0.4)` | 2.78 ns | 21 ns | 7.6× |
+| `appraise` | 6.44 ns | 30 ns | 4.7× |
+| `classify_emotion((−0.6, 0.7))` | 13.46 ns | 39 ns | 2.9× |
+
+`classify_emotion` first measured 90 ns, a loop calling the two generated table functions a step. Written out on the
+generated constants it measured 41 ns against 90 in alternation, the same rows.
+
+**P7** (`p7_closed_forms.py emotion`; the truths exact rationals, with a 256-bit sqrt or atan2; an Affect result
+measured a field at a time; the study's inputs carry full 53-bit significands):
+
+| Function | A study's range |
+|---|---|
+| `Affect::angle` | 0.5 ulp (one correctly rounded atan2) |
+| `Affect::distance` / `intensity` | 1.49 / 1.07 ulp |
+| `Affect::blend` | 6,660 ulp where the result nears 0 |
+| `appraise` | valence 0.5 ulp; arousal 332 ulp where it nears 0 |
+| `regulate` | 3.19 ulp |
+| `yerkes_dodson` | 511 ulp where performance nears 0 |
+| `mood_congruent_bias` | 1.82 ulp |
+
+- **blend, the appraisal's arousal and yerkes_dodson near a zero result** each subtract nearly equal quantities
+  (`s + t·(o − s)`, `0.6·n − 0.4·c`, `1 − q`). Each problem is as ill-conditioned in its inputs there, and the
+  absolute error stays a few ulp of the operands. Recorded, not proposed.
+- **distance and intensity** square without scaling, so fields past 1e154 overflow and below 1e-154 underflow; an
+  Affect built by `new` lies in [-1, 1]².

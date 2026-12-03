@@ -212,6 +212,23 @@ functional spec, frozen in `rust-old/`; the oracle is Python with MPFR, and no R
     three targets.
   - **Tests:** all 25 of psychometrics.rs's tests are carried in `tests/psychometrics.tcyr`, and the fuzz harness reads
     ItemResponse, BigFiveProfile and BigFiveDimension.
+- M5 part 1: emotion.
+  - **Module:** `src/emotion.cyr` ports Russell's circumplex (`BdhAffect` with `_new`, `distance`, `intensity`, `angle`
+    on the correctly rounded atan2, and `blend`), Ekman's basic emotions and `classify_emotion`, Scherer's
+    `appraise` (`BdhAppraisalDimensions`), Gross's `regulate`, the Yerkes-Dodson law and mood-congruent bias, with JSON
+    for both structs. `src/emotion_data.cyr` holds `BdhBasicEmotion` and `BdhRegulationStrategy`, generated, with
+    their JSON codecs, the effectiveness table, and the canonical affects as tables and constants.
+  - **Generated tables:** a `match self` that returns a struct literal (`BasicEmotion::canonical_affect`) is now read
+    from the source and generated, one table and one constant a field.
+  - **Struct results:** `Affect::new`, `blend`, `canonical_affect`, `appraise` and `regulate` fill the caller's `out`,
+    written last, so it may be an input ([ADR 0002](docs/adr/0002-port-api-divergences.md) row 2).
+  - **Divergence rows:** none new. Row 20 now covers an Affect passed by pointer where 1.1.0 passes it by value; a
+    null one gives NaN, and Happiness from the classifier, as a NaN affect does. Row 17 names `regulate` and
+    `canonical_affect`.
+  - **Golden rows:** `emotion.tsv`, 21,632 rows, with bhava 2.0.0's six call shapes as noted rows. The corpus is
+    247,106 rows ok and 888 accepted on three targets.
+  - **Tests:** all 30 of emotion.rs's tests are carried in `tests/emotion.tcyr`, and the fuzz harness reads Affect,
+    AppraisalDimensions, BasicEmotion and RegulationStrategy.
 
 ### Fixed
 
@@ -232,6 +249,9 @@ functional spec, frozen in `rust-old/`; the oracle is Python with MPFR, and no R
   `validate_sums`, the totals' sum and `is_zero_variance`'s scale taken in the same pass. On 1.1.0's benches alpha
   (5 × 10) goes from 775 to 663 ns (Rust 118.70 ns) and split-half (10 × 50) from 2.82 to 1.85 µs (Rust 255.07 ns),
   with the same rows.
+- M5 part 1: `classify_emotion` steps through the six emotions written out, in 1.1.0's order, on the canonical
+  affects' generated constants, not a loop over the table functions: 90 → 39 ns on 1.1.0's bench (Rust 13.46 ns), the
+  same rows.
 
 ## [1.1.0] - 2026-12-01
 

@@ -73,4 +73,6 @@ modules = [
     "src/perception.cyr",
     "src/psychometrics_data.cyr",
     "src/psychometrics.cyr",
+    "src/emotion_data.cyr",
+    "src/emotion.cyr",
 ]

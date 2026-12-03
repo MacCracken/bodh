@@ -30,9 +30,9 @@ Rust.
 | `decision/expected_utility` | M2 | 10.97 | 40 | 3.6× |
 | `decision/probability_weighting` | M2 | 48.21 | 473 | 9.8× |
 | `decision/prospect_theory_value` | M2 | 15.53 | 182 | 11.7× |
-| `emotion/appraise` | M5 | 6.44 | — | — |
-| `emotion/classify_emotion` | M5 | 13.46 | — | — |
-| `emotion/yerkes_dodson` | M5 | 2.78 | — | — |
+| `emotion/appraise` | M5 | 6.44 | 30 | 4.7× |
+| `emotion/classify_emotion` | M5 | 13.46 | 39 | 2.9× |
+| `emotion/yerkes_dodson` | M5 | 2.78 | 21 | 7.6× |
 | `irt/item_information_2pl` | M2 | 5.37 | 37 | 6.9× |
 | `irt/item_information_3pl` | M2 | 16.96 | 112 | 6.6× |
 | `irt/rasch_probability` | M2 | 6.13 | 65 | 10.6× |
@@ -126,3 +126,9 @@ Rust.
   summed in one pass (a pass per half measured 2.35 µs). Each variant was measured in alternation in one binary.
   `profile_distance` (20 ns) is five differences, a sum of squares and a sqrt. **M4 is complete: 8 of 8 twins,
   2.7–9.2× Rust; 37 of 48 twins so far.**
+- **M5 part 1, emotion** (2026-12-03): 3 of 3 twins, 2.9–7.6× Rust, at a load average of 3; none calls a
+  transcendental. `classify_emotion` first measured 90 ns: a loop over the six emotions calling the generated table
+  functions twice a step. The six steps written out in 1.1.0's order on the canonical affects' generated constants
+  (`_BDH_BASIC_EMOTION_CANONICAL_AFFECT_<MEMBER>_<FIELD>`) take 39 ns (41 ns against 90 measured in alternation), the
+  same rows. `appraise` (30 ns) writes the caller's `out`; `yerkes_dodson` (21 ns) is three validators and five
+  operations. **40 of 48 twins so far.**

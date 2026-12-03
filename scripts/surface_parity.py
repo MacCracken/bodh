@@ -27,7 +27,7 @@ SRC = ROOT / "src"
 # The modules ported so far, in the plan's order. A milestone adds its modules here with their SURFACE entries.
 # math.rs has no public item (its shims are crate-private); it is listed so the table shows it.
 PORTED = ["error", "math", "psychophysics", "learning", "decision", "irt", "bridge", "cognition", "memory", "attention",
-          "bayesian", "perception", "psychometrics"]
+          "bayesian", "perception", "psychometrics", "emotion"]
 # Modules in progress, part by part: an item without a SURFACE entry is listed as pending, not failed, until the
 # module moves to PORTED at its milestone's gate.
 PARTIAL = {}
@@ -232,6 +232,44 @@ SURFACE = {
     "psychometrics::raw_to_t_score": ["fn bdh_raw_to_t_score"],
     "psychometrics::profile_distance": ["fn bdh_profile_distance"],
     "psychometrics::profile_similarity": ["fn bdh_profile_similarity"],
+    # emotion.rs (M5 part 1; BasicEmotion, RegulationStrategy and their tables generated into src/emotion_data.cyr; the
+    # Affect results through `out`, ADR 0002 row 2; an Affect passed by pointer, row 20)
+    "emotion::Affect": ["struct BdhAffect"],
+    "emotion::Affect.new": ["fn BdhAffect_new"],
+    "emotion::Affect.distance": ["method BdhAffect.distance"],
+    "emotion::Affect.intensity": ["method BdhAffect.intensity"],
+    "emotion::Affect.angle": ["method BdhAffect.angle"],
+    "emotion::Affect.blend": ["method BdhAffect.blend"],
+    "emotion::Affect#Debug": "plan D11: not carried",
+    "emotion::Affect#Clone": "a struct copy (16 bytes) clones it (Copy likewise)",
+    "emotion::Affect#PartialEq": "the tests compare fields; `memeq` on the 16 bytes where no field is NaN or ±0",
+    "emotion::Affect#Serialize": ["method BdhAffect.to_json"],
+    "emotion::Affect#Deserialize": ["fn BdhAffect_from_json"],
+    "emotion::BasicEmotion": ["enum BdhBasicEmotion", "fn bdh_basic_emotion_name"],
+    "emotion::BasicEmotion.canonical_affect": ["fn bdh_basic_emotion_canonical_affect"],
+    "emotion::BasicEmotion#Debug": "plan D11: not carried; bdh_basic_emotion_name gives the name",
+    "emotion::BasicEmotion#Clone": "a member is a word: copying it clones it (Copy likewise)",
+    "emotion::BasicEmotion#PartialEq": "members compare as integers (`==`; Eq likewise)",
+    "emotion::BasicEmotion#Serialize": ["fn bdh_basic_emotion_to_json"],
+    "emotion::BasicEmotion#Deserialize": ["fn bdh_basic_emotion_from_json"],
+    "emotion::classify_emotion": ["fn bdh_classify_emotion"],
+    "emotion::AppraisalDimensions": ["struct BdhAppraisalDimensions"],
+    "emotion::AppraisalDimensions#Debug": "plan D11: not carried",
+    "emotion::AppraisalDimensions#Clone": "a struct copy (40 bytes) clones it (Copy likewise)",
+    "emotion::AppraisalDimensions#PartialEq": "the tests compare fields; `memeq` on the 40 bytes where no field is NaN or ±0",
+    "emotion::AppraisalDimensions#Serialize": ["method BdhAppraisalDimensions.to_json"],
+    "emotion::AppraisalDimensions#Deserialize": ["fn BdhAppraisalDimensions_from_json"],
+    "emotion::appraise": ["fn bdh_appraise"],
+    "emotion::RegulationStrategy": ["enum BdhRegulationStrategy", "fn bdh_regulation_strategy_name"],
+    "emotion::RegulationStrategy.effectiveness": ["fn bdh_regulation_strategy_effectiveness"],
+    "emotion::RegulationStrategy#Debug": "plan D11: not carried; bdh_regulation_strategy_name gives the name",
+    "emotion::RegulationStrategy#Clone": "a member is a word: copying it clones it (Copy likewise)",
+    "emotion::RegulationStrategy#PartialEq": "members compare as integers (`==`; Eq likewise)",
+    "emotion::RegulationStrategy#Serialize": ["fn bdh_regulation_strategy_to_json"],
+    "emotion::RegulationStrategy#Deserialize": ["fn bdh_regulation_strategy_from_json"],
+    "emotion::regulate": ["fn bdh_regulate"],
+    "emotion::yerkes_dodson": ["fn bdh_yerkes_dodson"],
+    "emotion::mood_congruent_bias": ["fn bdh_mood_congruent_bias"],
 }
 
 DERIVES = {"Debug", "Clone", "PartialEq", "Serialize", "Deserialize", "Error"}

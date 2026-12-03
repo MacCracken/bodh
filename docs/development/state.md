@@ -68,6 +68,10 @@ tests carried, 11 of 11 bench twins (29 of 48 so far).
 **M4 is complete** (`port-parity.md` §7d): three modules, 52,382 golden rows from two independent models, all 67
 Rust tests carried, 8 of 8 bench twins (37 of 48 so far).
 
+| Milestone | Status |
+|---|---|
+| M5 part 1 — emotion | ✅ `src/emotion.cyr` (`BdhAffect` with `_new` and the methods `distance`, `intensity`, `angle` on the correctly rounded atan2 and `blend`; `canonical_affect` and `classify_emotion`; `BdhAppraisalDimensions` and `appraise`; `regulate`, `yerkes_dodson`, `mood_congruent_bias`; the Affect results through `out`, written last (ADR 0002 row 2), an Affect passed by pointer (row 20 extended); JSON for both structs) and `src/emotion_data.cyr` (BasicEmotion and RegulationStrategy, the effectiveness table, and the canonical affects as tables and constants, from a `match self` of struct literals the generator now reads). Golden `emotion.tsv` 21,632 rows, the classifier across every boundary between two canonical emotions, bhava 2.0.0's six call shapes as 1,217 noted rows; model 2 by a separate agent, agreeing on every row, requiring 308 branch points from the exact Voronoi diagram, all reached; the 19 inputs it found unreached are now in the grid. All 13 tampers on the port fail rows. The corpus 247,106 ok and 888 accepted on three targets; all 30 Rust tests carried (`tests/emotion.tcyr`, 120 checks; 303 of 422); fuzz 26 readers, 78,000 documents a pass; 3 bench twins 21–39 ns, 2.9–7.6× Rust (the classifier 90 → 39 ns written out on the generated constants); P7: the angle correctly rounded, the measures within 3.2 ulp, blend, the appraisal's arousal and Yerkes-Dodson near 0 ill-conditioned; `scripts/gates.sh` green (230 s) (`port-parity.md` §8a) |
+
 ## Consumers
 
 | Consumer | Language | Depends on |

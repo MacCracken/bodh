@@ -50,6 +50,13 @@ Written apart from gen.py on purpose, with other methods wherever there is a cho
   each half's bare Σd², against (4ε · max|x|)²) and the rows must reach both sides of each within a factor of 2; an
   `&[Vec<f32>]` row is a k × n matrix (a ragged one is a corpus defect, ADR 0002 row 6); ItemResponse's f32 and
   BigFiveProfile's f64 texts and documents are checked as cognition's structs', BigFiveDimension's rows by UnitEnumRows.
+  emotion's fns are matched likewise, error.rs's validate_finite / validate_positive and math.rs's sqrt and
+  `atan2(y, x)` shims too, the twelve canonical-affect magnitudes and appraise's four weights read there; Affect::angle
+  is MPFR's atan2 of (arousal, valence), classify_emotion the first strict minimum of the six distances from f64::MAX,
+  and its rows must reach both sides of every boundary of the canonical positions' Voronoi diagram (computed in exact
+  arithmetic from the literals read: 10 adjacent pairs, 5 vertices), within 2^-50 in squared distance, and an f64 tie
+  on each; Affect's and AppraisalDimensions' texts and documents are checked as cognition's structs', BasicEmotion's
+  and RegulationStrategy's rows by UnitEnumRows; the `bhava: <call>; ` notes must name the fn the row calls.
 
 Every module's rows are also checked for format: header, row count, classes, and the class each fn must have."""
 import math
@@ -63,7 +70,7 @@ sys.path.insert(0, str(HERE))
 import mpfr_ref  # noqa: E402
 
 MODULES = ["constants", "math", "error", "json", "psychophysics", "learning", "decision", "irt", "bridge",
-           "cognition", "memory", "attention", "bayesian", "perception", "psychometrics"]
+           "cognition", "memory", "attention", "bayesian", "perception", "psychometrics", "emotion"]
 U64 = (1 << 64) - 1
 
 # ── tokens ──
@@ -6210,6 +6217,1031 @@ def check_psychometrics(root, rows, notes):
     return fails, read
 
 
+# emotion.rs, one fn each: comparisons by f_cmp on the bit patterns, every `+ − × ÷` exact and rounded once (no fused
+# multiply-add: `dv * dv + da * da` rounds each square, then the sum), math::sqrt pm_sqrt (IEEE: NaN and x < 0 give NaN,
+# ±0 and +∞ themselves, else irt_sqrt's candidate proved by bracketing), math::atan2(y, x) MPFR's correctly rounded
+# atan2 with the arousal as y and the valence as x (math.rs: `atan2(y, x) => atan2 / atan2`, so `y.atan2(x)` or
+# `libm::atan2(y, x)`). `f64::clamp` is rust_clamp_b (two comparisons: NaN passes, −0.0 stays against a 0.0 bound),
+# `f64::max` / `min` rust_maxmin_safe (a NaN operand is ignored), `f64::MAX` and `SQRT_2` from STD (SQRT_2 checked to
+# be the correctly rounded √2). emotion_from_source matches each fn's whole text, signature to closing brace, token for
+# token against rust-old/src (strings blank), error.rs's validate_finite / validate_positive / invalid and math.rs's
+# sqrt and atan2 shims likewise, and reads there, as EM_LIT placeholders, the twelve canonical-affect magnitudes (the
+# signs are the transcription's) and appraise's four weights; RegulationStrategy's `effectiveness` table and both
+# enums' variants by unit_enum_from_source, the structs' fields by struct_fields. classify_emotion's loop keeps the
+# first strict minimum from f64::MAX, so a tie goes to the earlier emotion of its array and a NaN or +∞ distance never
+# replaces Happiness. Facts of 1.1.0's text the model keeps: distance, intensity, angle and classify_emotion take any
+# Affect (its fields are pub), blend validates only t and regulate only effort, so non-finite fields pass through;
+# appraise validates norm_compatibility, which enters no output; yerkes_dodson's `perf.max(0.0)` maps a NaN perf (0/0
+# when spread² underflows at the optimum, ∞/∞ when both squares overflow) to +0.0; mood_congruent_bias validates every
+# field before the weight's sign, its `dist` is never NaN after that (finite fields: at worst +∞, capped by
+# `.min(1.0)`), and its `.clamp(0.0, 1.0)` keeps a −0.0 base_probability's −0.0. appraise's weights pair to exactly 1 in
+# binary64 (0.5 + 0.5, 0.6 + 0.4), so its sums of finite dimensions stay finite (at most f64::MAX): the clamp never
+# meets ±∞.
+
+EM = "emotion::"
+EM_SRC = {}             # filled by check_emotion: "canonical" {variant: (valence, arousal)}, "weights", "effectiveness"
+EM_LIT = ("id", "LITERAL")      # in an EM_SOURCE text, a placeholder for one float literal, read from the source
+EM_ORDER = ("Happiness", "Sadness", "Anger", "Fear", "Disgust", "Surprise")    # classify_emotion's array, in its order
+EM_SIGNS = {"Happiness": ("", ""), "Sadness": ("-", "-"), "Anger": ("-", ""), "Fear": ("-", ""),
+            "Disgust": ("-", ""), "Surprise": ("", "")}         # canonical_affect's signs: (valence, arousal)
+EM_AFFECT = ("valence", "arousal")                              # the model's order of Affect's fields
+EM_DIMS = ("novelty", "pleasantness", "goal_conduciveness", "coping_potential", "norm_compatibility")   # appraise's
+EM_WEIGHTS = ("w_pleasantness", "w_goal", "w_novelty", "w_coping")       # appraise's literals, in text order
+EM_MOOD_FIELDS = ("current_affect.valence", "current_affect.arousal", "memory_affect.valence", "memory_affect.arousal")
+EM_SOURCE = {  # fn: its whole text as 1.1.0 writes it (strings blank)
+    "new": """pub fn new(valence: f64, arousal: f64) -> Result<Self> {
+        validate_finite(valence, "")?;
+        validate_finite(arousal, "")?;
+        Ok(Self { valence: valence.clamp(-1.0, 1.0), arousal: arousal.clamp(-1.0, 1.0), }) }""",
+    "distance": """pub fn distance(self, other: Self) -> f64 {
+        let dv = self.valence - other.valence;
+        let da = self.arousal - other.arousal;
+        math::sqrt(dv * dv + da * da) }""",
+    "intensity": """pub fn intensity(self) -> f64 {
+        math::sqrt(self.valence * self.valence + self.arousal * self.arousal) }""",
+    "angle": """pub fn angle(self) -> f64 { math::atan2(self.arousal, self.valence) }""",
+    "blend": """pub fn blend(self, other: Self, t: f64) -> Result<Self> {
+        validate_finite(t, "")?;
+        let t = t.clamp(0.0, 1.0);
+        Ok(Self { valence: self.valence + t * (other.valence - self.valence),
+            arousal: self.arousal + t * (other.arousal - self.arousal), }) }""",
+    "canonical_affect": "pub fn canonical_affect(self) -> Affect { match self {"
+                        + "".join(f"Self::{e} => Affect {{ valence: {sv}LITERAL, arousal: {sa}LITERAL, }},"
+                                  for e, (sv, sa) in EM_SIGNS.items()) + "} }",
+    "classify_emotion": """pub fn classify_emotion(affect: Affect) -> BasicEmotion {
+        use BasicEmotion::*;
+        let emotions = [""" + ", ".join(EM_ORDER) + """];
+        let mut best = Happiness;
+        let mut best_dist = f64::MAX;
+        for e in emotions {
+            let d = affect.distance(e.canonical_affect());
+            if d < best_dist { best_dist = d; best = e; } }
+        best }""",
+    "appraise": """pub fn appraise(dims: &AppraisalDimensions) -> Result<Affect> {
+        validate_finite(dims.novelty, "")?;
+        validate_finite(dims.pleasantness, "")?;
+        validate_finite(dims.goal_conduciveness, "")?;
+        validate_finite(dims.coping_potential, "")?;
+        validate_finite(dims.norm_compatibility, "")?;
+        let valence = (LITERAL * dims.pleasantness + LITERAL * dims.goal_conduciveness).clamp(-1.0, 1.0);
+        let arousal = (LITERAL * dims.novelty - LITERAL * dims.coping_potential).clamp(-1.0, 1.0);
+        Ok(Affect { valence, arousal }) }""",
+    "regulate": """pub fn regulate(affect: Affect, strategy: RegulationStrategy, effort: f64) -> Result<Affect> {
+        validate_finite(effort, "")?;
+        let effort = effort.clamp(0.0, 1.0);
+        let reduction = strategy.effectiveness() * effort;
+        Ok(Affect { valence: affect.valence * (1.0 - reduction), arousal: affect.arousal * (1.0 - reduction), }) }""",
+    "yerkes_dodson": """pub fn yerkes_dodson(arousal: f64, optimal: f64, spread: f64) -> Result<f64> {
+        validate_finite(arousal, "")?;
+        validate_finite(optimal, "")?;
+        crate::error::validate_positive(spread, "")?;
+        let deviation = arousal - optimal;
+        let perf = 1.0 - (deviation * deviation) / (spread * spread);
+        Ok(perf.max(0.0)) }""",
+    "mood_congruent_bias": """pub fn mood_congruent_bias(base_probability: f64, current_affect: Affect,
+            memory_affect: Affect, congruence_weight: f64,) -> Result<f64> {
+        validate_finite(base_probability, "")?;
+        validate_finite(congruence_weight, "")?;
+        for (value, name) in [(current_affect.valence, ""), (current_affect.arousal, ""),
+            (memory_affect.valence, ""), (memory_affect.arousal, ""),] { validate_finite(value, name)?; }
+        if congruence_weight < 0.0 { return Err(BodhError::InvalidParameter("".into(),)); }
+        let max_dist = core::f64::consts::SQRT_2 * 2.0;
+        let dist = current_affect.distance(memory_affect);
+        let similarity = 1.0 - (dist / max_dist).min(1.0);
+        let biased = base_probability * (1.0 + congruence_weight * similarity);
+        Ok(biased.clamp(0.0, 1.0)) }""",
+}
+EM_USE = "use crate::math; use serde::{Deserialize, Serialize}; use crate::error::{BodhError, Result, validate_finite};"
+EM_ERROR_SOURCE = {  # error.rs's fns emotion calls, from `fn` (their `pub(crate)` aside) to the closing brace
+    "invalid": """fn invalid(name: &str, requirement: &str, value: f64) -> BodhError {
+        BodhError::InvalidParameter(format!("")) }""",
+    "validate_finite": """fn validate_finite(value: f64, name: &str) -> Result<()> {
+        if value.is_finite() { Ok(()) } else { Err(invalid(name, "", value)) } }""",
+    "validate_positive": """fn validate_positive(value: f64, name: &str) -> Result<()> {
+        validate_finite(value, name)?;
+        if value > 0.0 { Ok(()) } else { Err(invalid(name, "", value)) } }""",
+}
+EM_MATH_SOURCE = (  # math.rs's shims emotion calls: sqrt (always libm's); atan2's invocation, the macro's 2-arg arms
+    "fn sqrt(x: f64) -> f64 { libm::sqrt(x) }",
+    "std_or_libm!( atan2(y, x) => atan2 / atan2 );",
+    "(@std $method:ident $x:ident, $y:ident) => { $x.$method($y) };",
+    "libm::$libm($($arg),+)",
+)
+EM_PUB = {"Affect::new", "Affect::distance", "Affect::intensity", "Affect::angle", "Affect::blend",
+          "BasicEmotion::canonical_affect", "classify_emotion", "appraise", "RegulationStrategy::effectiveness",
+          "regulate", "yerkes_dodson", "mood_congruent_bias"}
+
+
+def em_match_text(toks, k, e, text, what):
+    """toks[k:e + 1] equal token for token to lex(text), EM_LIT matching one number; returns the numbers' texts."""
+    want = lex(text)
+    got = toks[k:e + 1]
+    assert len(got) == len(want) and all(w == g or w == EM_LIT and g[0] == "num" for w, g in zip(want, got)), \
+        f"{what}: rust-old/src reads `{' '.join(v for _k, v in got)}`"
+    return [g[1] for w, g in zip(want, got) if w == EM_LIT]
+
+
+def emotion_from_source(root):
+    """From rust-old/src/emotion.rs's library code, with lex: the `use` lines that open it (EM_USE); its items, which
+    must be the structs Affect and AppraisalDimensions, the enums BasicEmotion and RegulationStrategy, one `impl` of
+    Affect, BasicEmotion and RegulationStrategy, no const or static, and the fns of EM_SOURCE plus effectiveness; each
+    EM_SOURCE fn found once and equal token for token to its text, EM_LIT matching one float literal, read there; the
+    structs' fields (struct_fields), BasicEmotion's variants (no table) and RegulationStrategy's variants and
+    `effectiveness` table (unit_enum_from_source). Also error.rs's validators and math.rs's shims, token for token.
+    Returns (the pub fns, {fn: its literals' texts}, {struct: fields}, BasicEmotion's variants, RegulationStrategy's
+    variants, its table)."""
+    toks = library_tokens(root, "emotion")
+    want = lex(EM_USE)
+    assert toks[:len(want)] == want, f"the use lines: {' '.join(v for _k, v in toks[:len(want)])}"
+    for item in ("const", "static", "trait", "macro_rules", "type", "mod", "unsafe"):
+        assert ("id", item) not in toks, f"a `{item}` in emotion.rs"
+    after = lambda kw: [toks[i + 1][1] for i in range(len(toks) - 1) if toks[i] == ("id", kw)]     # noqa: E731
+    assert after("struct") == ["Affect", "AppraisalDimensions"], f"the structs {after('struct')}"
+    assert after("enum") == ["BasicEmotion", "RegulationStrategy"], f"the enums {after('enum')}"
+    assert after("impl") == ["Affect", "BasicEmotion", "RegulationStrategy"], f"the impl blocks {after('impl')}"
+    assert sorted(after("fn")) == sorted(list(EM_SOURCE) + ["effectiveness"]), f"the fns {after('fn')}"
+    pub, lits = pub_fns(toks), {}
+    for name, text in EM_SOURCE.items():
+        _b, e = fn_body(toks, name)
+        k = next(i for i in range(len(toks) - 1) if toks[i] == ("id", "fn") and toks[i + 1] == ("id", name))
+        k -= toks[k - 1] == ("id", "pub")
+        lits[name] = em_match_text(toks, k, e, text, name)
+    # error.rs: the validators emotion calls, and the one constructor of their refusals.
+    etoks = library_tokens(root, "error")
+    for name, text in EM_ERROR_SOURCE.items():
+        _b, e = fn_body(etoks, name)
+        k = next(i for i in range(len(etoks) - 1) if etoks[i] == ("id", "fn") and etoks[i + 1] == ("id", name))
+        assert not em_match_text(etoks, k, e, text, f"error.rs's {name}")
+    # math.rs: each shim text found exactly once.
+    mtoks = library_tokens(root, "math")
+    for text in EM_MATH_SOURCE:
+        pat = lex(text)
+        hits = [i for i in range(len(mtoks) - len(pat) + 1) if mtoks[i:i + len(pat)] == pat]
+        assert len(hits) == 1, f"math.rs: `{text}` found {len(hits)} times"
+    fields = {s: struct_fields(toks, s) for s in ("Affect", "AppraisalDimensions")}
+    be, _none = unit_enum_from_source(root, "emotion", "BasicEmotion", None)
+    rs, table = unit_enum_from_source(root, "emotion", "RegulationStrategy", "effectiveness")
+    return pub, lits, fields, be, rs, table
+
+
+def em_distance(sv, sa, ov, oa, info=None):
+    """Affect::distance: `dv = self.valence - other.valence`, `da = self.arousal - other.arousal`, then
+    `math::sqrt(dv * dv + da * da)`, each operation rounded once."""
+    dv, da = ieee_sub(sv, ov), ieee_sub(sa, oa)
+    qv, qa = ieee_mul(dv, dv), ieee_mul(da, da)
+    s = ieee_add(qv, qa, F64)
+    if info is not None:
+        info.update(d=(dv, da), sq=(qv, qa), sum=s)
+    return pm_sqrt(s)
+
+
+def em_new(v, a, row):
+    row.check("valence finite", v_finite, v)
+    row.check("arousal finite", v_finite, a)
+    row.step = "ok"
+    return [rust_clamp_b(v, -1.0, 1.0), rust_clamp_b(a, -1.0, 1.0)]
+
+
+def em_distance_row(sv, sa, ov, oa, row):
+    return em_distance(sv, sa, ov, oa, row.info)
+
+
+def em_intensity(v, a, row):
+    """`math::sqrt(self.valence * self.valence + self.arousal * self.arousal)`."""
+    qv, qa = ieee_mul(v, v), ieee_mul(a, a)
+    s = ieee_add(qv, qa, F64)
+    row.info.update(sq=(qv, qa), sum=s)
+    return pm_sqrt(s)
+
+
+def em_angle(v, a, row):
+    """`math::atan2(self.arousal, self.valence)`: `arousal.atan2(valence)`, MPFR's correctly rounded value."""
+    return mpfr_ref.cr2("atan2", a, v)
+
+
+def em_blend(sv, sa, ov, oa, t, row):
+    """validate_finite(t), `t.clamp(0.0, 1.0)`, then `self.x + t * (other.x - self.x)` for each field."""
+    row.check("t finite", v_finite, t)
+    tc = rust_clamp_b(t, 0.0, 1.0)
+    row.step = "ok"
+    diffs = (ieee_sub(ov, sv), ieee_sub(oa, sa))
+    row.info.update(t=tc, diffs=diffs)
+    return [ieee_add(sv, ieee_mul(tc, diffs[0]), F64), ieee_add(sa, ieee_mul(tc, diffs[1]), F64)]
+
+
+def em_classify(v, a, row):
+    """The first strict minimum of the six distances, from `best = Happiness`, `best_dist = f64::MAX`."""
+    best, best_dist, ds = "Happiness", STD[("f64", "MAX")], []
+    for e in EM_ORDER:
+        d = em_distance(v, a, *EM_SRC["canonical"][e])
+        ds.append(d)
+        if f_cmp(d, "<", best_dist):
+            best_dist, best = d, e
+    row.info.update(ds=ds, best=best)
+    return f"e:BasicEmotion.{best}"
+
+
+def em_appraise(n, p, g, c, m, row):
+    """validate_finite on each dimension in declaration order, then `(0.5 * p + 0.5 * g).clamp(-1.0, 1.0)` and
+    `(0.6 * n - 0.4 * c).clamp(-1.0, 1.0)`, the weights read from the source."""
+    for step, x in zip(EM_DIMS, (n, p, g, c, m)):
+        row.check(step + " finite", v_finite, x)
+    row.step = "ok"
+    w = EM_SRC["weights"]
+    val = ieee_add(ieee_mul(w["w_pleasantness"], p), ieee_mul(w["w_goal"], g), F64)
+    aro = ieee_sub(ieee_mul(w["w_novelty"], n), ieee_mul(w["w_coping"], c))
+    row.info.update(raw=(val, aro))
+    return [rust_clamp_b(val, -1.0, 1.0), rust_clamp_b(aro, -1.0, 1.0)]
+
+
+def em_regulate(v, a, strategy, effort, row):
+    """validate_finite(effort), `effort.clamp(0.0, 1.0)`, `reduction = effectiveness * effort`, each field times
+    `(1.0 - reduction)`."""
+    row.check("effort finite", v_finite, effort)
+    row.step = "ok"
+    e = rust_clamp_b(effort, 0.0, 1.0)
+    keep = ieee_sub(1.0, ieee_mul(EM_SRC["effectiveness"][strategy], e))
+    row.info.update(effort=e, keep=keep)
+    return [ieee_mul(v, keep), ieee_mul(a, keep)]
+
+
+def em_yerkes_dodson(arousal, optimal, spread, row):
+    """validate_finite(arousal), validate_finite(optimal), validate_positive(spread) (finite, then `> 0.0`), then
+    `1.0 - (deviation * deviation) / (spread * spread)` and `perf.max(0.0)`."""
+    row.check("arousal finite", v_finite, arousal)
+    row.check("optimal finite", v_finite, optimal)
+    row.check("spread finite", v_finite, spread)
+    row.step = "spread positive"
+    if not f_cmp(spread, ">", 0.0):
+        raise Refusal(IP)
+    row.step = "ok"
+    dev = ieee_sub(arousal, optimal)
+    num, den = ieee_mul(dev, dev), ieee_mul(spread, spread)
+    perf = ieee_sub(1.0, ieee_div(num, den))
+    row.info.update(dev=dev, num=num, den=den, perf=perf)
+    return rust_maxmin_safe(True, perf, 0.0)
+
+
+def em_mood(bp, cv, ca, mv, ma, w, row):
+    """validate_finite on base_probability, congruence_weight, then the four affect fields; `congruence_weight < 0.0`
+    refused; then `1.0 - (dist / (SQRT_2 * 2.0)).min(1.0)`, `bp * (1.0 + w * similarity)` and `.clamp(0.0, 1.0)`."""
+    row.check("base_probability finite", v_finite, bp)
+    row.check("congruence_weight finite", v_finite, w)
+    for step, x in zip(EM_MOOD_FIELDS, (cv, ca, mv, ma)):
+        row.check(step + " finite", v_finite, x)
+    row.step = "congruence_weight sign"
+    if f_cmp(w, "<", 0.0):
+        raise Refusal(IP)
+    row.step = "ok"
+    max_dist = ieee_mul(STD[("consts", "SQRT_2")], 2.0)
+    dist = em_distance(cv, ca, mv, ma, row.info)
+    ratio = ieee_div(dist, max_dist)
+    sim = ieee_sub(1.0, rust_maxmin_safe(False, ratio, 1.0))
+    biased = ieee_mul(bp, ieee_add(1.0, ieee_mul(w, sim), F64))
+    row.info.update(dist=dist, ratio=ratio, sim=sim, biased=biased)
+    return rust_clamp_b(biased, 0.0, 1.0)
+
+
+EM_FNS = {  # fn: (class, input shape, model, the error variants it can return); shapes: f an f64, A an Affect's two
+    # fields, D AppraisalDimensions' five, r a RegulationStrategy, b a BasicEmotion
+    EM + "Affect::new": ("A", "ff", em_new, {IP}),
+    EM + "Affect::distance": ("B", "AA", em_distance_row, set()),
+    EM + "Affect::intensity": ("B", "A", em_intensity, set()),
+    EM + "Affect::angle": ("C", "A", em_angle, set()),
+    EM + "Affect::blend": ("B", "AAf", em_blend, {IP}),
+    EM + "classify_emotion": ("A", "A", em_classify, set()),
+    EM + "appraise": ("B", "D", em_appraise, {IP}),
+    EM + "regulate": ("B", "Arf", em_regulate, {IP}),
+    EM + "yerkes_dodson": ("B", "fff", em_yerkes_dodson, {IP}),
+    EM + "mood_congruent_bias": ("B", "fAAf", em_mood, {IP}),
+}
+EM_AFFECT_OUT = {EM + "Affect::new", EM + "Affect::blend", EM + "appraise", EM + "regulate"}   # Ok is an Affect
+EM_CANON = EM + "BasicEmotion::canonical_affect"
+EM_JSON = {EM + f"{s}::{m}": "A" for s in ("Affect", "AppraisalDimensions") for m in ("to_json", "from_json")}
+EM_BHAVA = {  # a `bhava: <call>; ` note: bhava's call shape → the fn it reaches
+    "affect_from_mood": EM + "Affect::new", "classify_mood": EM + "classify_emotion",
+    "affect_from_appraisal": EM + "appraise", "yerkes_dodson_performance": EM + "yerkes_dodson",
+    "mood_congruent_bias": EM + "mood_congruent_bias"}
+EM_KINDS = ("NaN", "+inf", "-inf")
+
+
+def em_pairs():
+    """The pairs of canonical emotions whose Voronoi cells share an edge in the plane (the Affect's fields are pub, so
+    classify_emotion sees the whole plane), from the canonical positions read: X and Y are adjacent when some point of
+    their bisector is strictly nearer to both than to every other emotion, in exact arithmetic (the bisector is
+    parametrised, each other emotion cuts it to a half-line, and the intersection must be a proper interval). Also the
+    Voronoi vertices: the triples whose three pairs are adjacent and whose circumcentre is nearer to none of the
+    others."""
+    P = {e: tuple(Fraction(x) for x in EM_SRC["canonical"][e]) for e in EM_ORDER}
+    d2 = lambda p, q: (p[0] - q[0]) ** 2 + (p[1] - q[1]) ** 2                    # noqa: E731
+    pairs = []
+    for i, x in enumerate(EM_ORDER):
+        for y in EM_ORDER[i + 1:]:
+            X, Y = P[x], P[y]
+            mid = ((X[0] + Y[0]) / 2, (X[1] + Y[1]) / 2)
+            dirv = (X[1] - Y[1], Y[0] - X[0])
+            lo = hi = None
+            empty = False
+            for z in EM_ORDER:
+                if z in (x, y):
+                    continue
+                Z = P[z]
+                # |p − X|² < |p − Z|² at p = mid + s·dirv is linear in s: a·s < b.
+                a = 2 * (dirv[0] * (Z[0] - X[0]) + dirv[1] * (Z[1] - X[1]))
+                b = (d2(Z, (0, 0)) - d2(X, (0, 0))) - 2 * (mid[0] * (Z[0] - X[0]) + mid[1] * (Z[1] - X[1]))
+                if a > 0:
+                    hi = b / a if hi is None else min(hi, b / a)
+                elif a < 0:
+                    lo = b / a if lo is None else max(lo, b / a)
+                elif b <= 0:
+                    empty = True
+            if not empty and (lo is None or hi is None or lo < hi):
+                pairs.append((x, y))
+    vertices = []
+    adj = set(pairs)
+    for i, x in enumerate(EM_ORDER):
+        for j, y in enumerate(EM_ORDER[i + 1:], i + 1):
+            for z in EM_ORDER[j + 1:]:
+                if not {(x, y), (x, z), (y, z)} <= adj:
+                    continue
+                (ax, ay), (bx, by), (cx, cy) = P[x], P[y], P[z]
+                den = 2 * (ax * (by - cy) + bx * (cy - ay) + cx * (ay - by))
+                if den == 0:
+                    continue
+                ux = ((ax * ax + ay * ay) * (by - cy) + (bx * bx + by * by) * (cy - ay)
+                      + (cx * cx + cy * cy) * (ay - by)) / den
+                uy = ((ax * ax + ay * ay) * (cx - bx) + (bx * bx + by * by) * (ax - cx)
+                      + (cx * cx + cy * cy) * (bx - ax)) / den
+                r2 = d2((ux, uy), P[x])
+                if all(d2((ux, uy), P[w]) > r2 for w in EM_ORDER if w not in (x, y, z)):
+                    vertices.append((x, y, z))
+    return pairs, vertices
+
+
+EM_NEAR = Fraction(1, 1 << 50)  # a classify row is at a boundary when the exact squared distances differ by this
+
+
+def em_classify_edge_names(pairs, vertices):
+    names = [f"canonical {e}: itself" for e in EM_ORDER]
+    for x, y in pairs:
+        names += [f"{x}|{y} boundary, {x} side", f"{x}|{y} boundary, {y} side",
+                  f"{x}|{y} tie (equal f64 distances): {x}, the earlier"]
+    names += [f"near the {x}|{y}|{z} vertex" for x, y, z in vertices]
+    names += ["the origin (+0.0, +0.0): Disgust", "an exact tie (equal real distances): the earlier",
+              "rounding picks the earlier emotion (exact arithmetic: the later)",
+              "rounding picks the later emotion (exact arithmetic: the earlier)",
+              "a three-way f64 tie: the earliest", "a far finite affect, all six distances equal: Happiness",
+              "a finite affect whose every distance overflows to +inf: Happiness",
+              "a NaN field: Happiness", "an infinite field (every distance +inf): Happiness",
+              "an affect outside [-1, 1]^2 (no clamp)"]
+    return names
+
+
+def em_field_kind(x):
+    w = bits(x)
+    if is_nan_b(w):
+        return "NaN"
+    if not is_finite_b(w):
+        return "+inf" if w >> 63 == 0 else "-inf"
+    if w & ~SIGN == 0:
+        return "-0.0" if w >> 63 else "+0.0"
+    return "-finite" if w >> 63 else "+finite"
+
+
+def em_subnormal(x):
+    """x is a nonzero subnormal: its exponent bits zero, its significand not."""
+    w = bits(x)
+    return (w >> 52) & 0x7FF == 0 and w & ((1 << 52) - 1) != 0
+
+
+def em_clamp_names(what, lo, hi):
+    """The names one `.clamp(lo, hi)` reaches (em_clamp_edges)."""
+    return [f"{what} < {lo} clamped", f"{what} > {hi} clamped", f"{what} exactly {lo} kept",
+            f"{what} exactly {hi} kept",
+            f"{what} one ulp below {lo} clamped", f"{what} one ulp above {hi} clamped",
+            f"{what} one ulp inside {lo} kept", f"{what} one ulp inside {hi} kept"]
+
+
+def em_clamp_edges(what, x, lo, hi):
+    """Which side of `.clamp(lo, hi)` x falls on, with its closest neighbours (lo and hi are 0.0 or ±1.0)."""
+    e = set()
+    if x != x:
+        return e
+    lo_v, hi_v = float(lo), float(hi)
+    down = lambda y: from_bits(bits(y) - 1) if y > 0 else from_bits(bits(y) + 1) if y < 0 else -from_bits(1)  # noqa
+    up = lambda y: from_bits(bits(y) + 1) if y > 0 else from_bits(bits(y) - 1) if y < 0 else from_bits(1)    # noqa
+    if f_cmp(x, "<", lo_v):
+        e.add(f"{what} < {lo} clamped")
+        if bits(x) == bits(down(lo_v)):
+            e.add(f"{what} one ulp below {lo} clamped")
+    elif f_cmp(x, ">", hi_v):
+        e.add(f"{what} > {hi} clamped")
+        if bits(x) == bits(up(hi_v)):
+            e.add(f"{what} one ulp above {hi} clamped")
+    else:
+        if bits(x) == bits(lo_v):
+            e.add(f"{what} exactly {lo} kept")
+        if bits(x) == bits(hi_v):
+            e.add(f"{what} exactly {hi} kept")
+        if bits(x) == bits(up(lo_v)):
+            e.add(f"{what} one ulp inside {lo} kept")
+        if bits(x) == bits(down(hi_v)):
+            e.add(f"{what} one ulp inside {hi} kept")
+    return e
+
+
+EM_ATAN2 = [f"valence {kv}, arousal {ka}" for kv in ("+0.0", "-0.0", "+finite", "-finite", "+inf", "-inf", "NaN")
+            for ka in ("+0.0", "-0.0", "+finite", "-finite", "+inf", "-inf", "NaN")]
+EM_EDGES = {  # fn: the branch points and check-order cases the rows must reach (em_edges' names); classify_emotion's
+    # are added by check_emotion from the canonical positions read (em_classify_edge_names)
+    "Affect::new": [f"{f} {k} refused" for f in EM_AFFECT for k in EM_KINDS]
+                   + ["a valence refusal with a non-finite arousal"]
+                   + [n for f in EM_AFFECT for n in em_clamp_names(f, "-1", "1")]
+                   + [f"{f} -0.0 kept" for f in EM_AFFECT] + [f"{f} ±f64::MAX clamped" for f in EM_AFFECT],
+    "Affect::distance": ["identical affects: +0.0", "a -0.0 difference (squared +0.0)", "a NaN field: NaN",
+                         "an infinite field: +inf", "same-signed infinities (inf - inf): NaN",
+                         "a NaN with an infinite difference: NaN (no hypot)",
+                         "a difference of finite fields that overflows: +inf",
+                         "a finite difference whose square overflows: +inf (no hypot)",
+                         "two finite squares whose sum overflows: +inf",
+                         "a nonzero difference whose square underflows (no hypot)",
+                         "opposite corners of [-1, 1]^2: SQRT_2 * 2.0"],
+    "Affect::intensity": ["the origin: +0.0", "-0.0 fields: +0.0", "a NaN field: NaN", "an infinite field: +inf",
+                          "a NaN with an infinite field: NaN (no hypot)",
+                          "a finite field whose square overflows: +inf (no hypot)",
+                          "two finite squares whose sum overflows: +inf",
+                          "a nonzero field whose square underflows (no hypot)", "a unit axis point: 1"],
+    "Affect::angle": EM_ATAN2 + ["(0, 1): pi/2", "(-1, 0): pi", "(0, -1): -pi/2", "a result that underflows",
+                                 "quadrant I", "quadrant II", "quadrant III", "quadrant IV"],
+    "Affect::blend": [f"t {k} refused" for k in EM_KINDS]
+                     + em_clamp_names("t", "0", "1")
+                     + ["t -0.0 kept by the clamp",
+                        "t -0.0 gives a -0.0 field where +0.0 gives +0.0", "t 0 with an infinite difference: NaN",
+                        "t 1 misses other by rounding", "t 1 gives other exactly", "0 < t < 1",
+                        "a NaN field passes (only t is validated)", "an infinite field passes",
+                        "a refusal with a non-finite field (only t is validated)",
+                        "a difference of finite fields that overflows"],
+    "appraise": [f"{d} {k} refused" for d in EM_DIMS for k in EM_KINDS]
+                + [f"a {d} refusal with a later non-finite dimension" for d in EM_DIMS[:-1]]
+                + [n for f in EM_AFFECT for n in em_clamp_names(f, "-1", "1")]
+                + ["valence -0.0", "arousal -0.0", "valence +0.0", "arousal +0.0", "all zeros: (+0.0, +0.0)",
+                   "a huge norm_compatibility ignored"],
+    "regulate": [f"effort {k} refused" for k in EM_KINDS]
+                + ["a refusal with a non-finite affect field"] + em_clamp_names("effort", "0", "1")
+                + ["effort -0.0 kept by the clamp", "effort 0: the affect unchanged", "a NaN affect field passes",
+                   "an infinite affect field passes", "a -0.0 affect field stays -0.0",
+                   "a product that underflows to a subnormal"],
+    "yerkes_dodson": [f"{a} {k} refused" for a in ("arousal", "optimal", "spread") for k in EM_KINDS]
+                     + ["spread +0.0 refused", "spread -0.0 refused", "spread < 0 refused",
+                        "an arousal refusal with a non-finite optimal", "an arousal refusal with an invalid spread",
+                        "an optimal refusal with an invalid spread", "spread the least subnormal accepted",
+                        "perf 1 at the optimum", "0 < perf < 1 kept", "perf exactly +0.0 (deviation = ±spread)",
+                        "perf < 0 floored to +0.0", "perf in (0, 2^-40] kept", "perf in [-2^-40, 0) floored",
+                        "perf -inf floored (the deviation's square overflows)",
+                        "perf -inf floored (spread² underflows to 0)",
+                        "perf NaN floored: 0/0 (deviation 0, spread² underflows)",
+                        "perf NaN floored: inf/inf (both squares overflow)",
+                        "the deviation of finite inputs overflows", "spread² overflows: perf 1",
+                        "a nonzero deviation whose square underflows: perf 1"],
+    "mood_congruent_bias": [f"{a} {k} refused" for a in ("base_probability", "congruence_weight") + EM_MOOD_FIELDS
+                            for k in EM_KINDS]
+                           + ["congruence_weight < 0 refused", "congruence_weight -0.0 accepted",
+                              "a base_probability refusal with a non-finite congruence_weight",
+                              "a congruence_weight refusal with a non-finite affect field",
+                              "a negative congruence_weight with a non-finite affect field (finiteness first)",
+                              "a negative congruence_weight with a non-finite base_probability",
+                              "an affect field refusal with a later non-finite field",
+                              "identical affects: similarity 1", "ratio < 1 kept", "ratio exactly 1 (opposite corners)",
+                              "ratio > 1 capped", "ratio in [1 - 2^-40, 1) kept", "ratio in (1, 1 + 2^-40] capped",
+                              "ratio +inf capped (a squared difference overflows)",
+                              "congruence_weight 0: base_probability"]
+                           + em_clamp_names("biased", "0", "1")
+                           + ["biased -0.0 kept (base_probability -0.0)", "biased overflows to +inf: 1",
+                              "biased overflows to -inf: +0.0"],
+}
+_EM_MAX, _EM_TINY = STD[("f64", "MAX")], from_bits(1)
+_EM_SAME = (0.3, 0.3, 0.3, 0.3)                                 # two identical affects: similarity 1
+EM_GAPS = {}  # fn: [(a branch point worth a row that the corpus does not reach yet, a witness: the model's
+# arguments, its outputs)]; reported, not failed; check_emotion runs each witness through the model. None now:
+# the 19 it listed are rows of the corpus, and required.
+
+
+def em_args(fn, ins, fields, be, rs):
+    """(the row's inputs as the model's arguments, None) or (None, why they are not the fn's shape): `f` one f64, `A` an
+    Affect's fields in declaration order (read from the source), handed on in EM_AFFECT's order, `D` the five
+    AppraisalDimensions fields likewise in EM_DIMS' order, `r` an `e:RegulationStrategy.<V>`, `b` an
+    `e:BasicEmotion.<V>`."""
+    shape = EM_FNS[fn][1] if fn in EM_FNS else "b"
+    args, c = [], 0
+    for s in shape:
+        if s in "AD":
+            decl = [n for n, _t in fields["Affect" if s == "A" else "AppraisalDimensions"]]
+            vals = ins[c:c + len(decl)]
+            if len(vals) != len(decl) or not all(isinstance(x, float) for x in vals):
+                return None, f"not {len(decl)} f64 fields at {c}"
+            got = dict(zip(decl, vals))
+            args += [got[n] for n in (EM_AFFECT if s == "A" else EM_DIMS)]
+            c += len(decl)
+        elif s == "f":
+            if c >= len(ins) or not isinstance(ins[c], float):
+                return None, f"no f64 at {c}"
+            args.append(ins[c])
+            c += 1
+        else:
+            enum, names = ("RegulationStrategy", rs) if s == "r" else ("BasicEmotion", be)
+            pre = f"e:{enum}."
+            if c >= len(ins) or not isinstance(ins[c], str) or not ins[c].startswith(pre) \
+                    or ins[c][len(pre):] not in names:
+                return None, f"no {enum} variant of rust-old/src at {c}"
+            args.append(ins[c][len(pre):])
+            c += 1
+    return (args, None) if c == len(ins) else (None, "tokens past the last argument")
+
+
+def em_edges(name, args, outcome, want, row, pairs):
+    """The EM_EDGES names one row reaches, from the model's trace (`row.step`, `row.info`)."""
+    e, ok, info = set(), outcome == "ok", row.info
+    nonfinite = lambda x: not is_finite_b(bits(x))                                  # noqa: E731
+    kind = em_field_kind
+    if name == "Affect::new":
+        v, a = args
+        if not ok:
+            label = row.step[:-len(" finite")]
+            e.add(f"{label} {kind(v if label == 'valence' else a)} refused")
+            if label == "valence" and nonfinite(a):
+                e.add("a valence refusal with a non-finite arousal")
+            return e
+        for f, x in zip(EM_AFFECT, args):
+            e |= em_clamp_edges(f, x, "-1", "1")
+            if bits(x) == SIGN:
+                e.add(f"{f} -0.0 kept")
+            if f_abs(x) == STD[("f64", "MAX")]:
+                e.add(f"{f} ±f64::MAX clamped")
+    elif name == "Affect::distance":
+        sv, sa, ov, oa = args
+        (dv, da), (qv, qa), s = info["d"], info["sq"], info["sum"]
+        fields = (sv, sa, ov, oa)
+        if all(x == x for x in fields) and bits(sv) == bits(ov) and bits(sa) == bits(oa) and bits(want) == 0:
+            e.add("identical affects: +0.0")
+        if any(bits(x) == SIGN for x in (dv, da)):
+            e.add("a -0.0 difference (squared +0.0)")
+        if any(x != x for x in fields):
+            e.add("a NaN field: NaN")
+        if any(math.isinf(x) for x in fields) and want == math.inf:
+            e.add("an infinite field: +inf")
+        for x, y in ((sv, ov), (sa, oa)):
+            if math.isinf(x) and math.isinf(y) and (x > 0) == (y > 0):
+                e.add("same-signed infinities (inf - inf): NaN")
+            if math.isfinite(x) and math.isfinite(y) and not math.isfinite(ieee_sub(x, y)):
+                e.add("a difference of finite fields that overflows: +inf")
+        if (dv != dv and math.isinf(da)) or (da != da and math.isinf(dv)):
+            e.add("a NaN with an infinite difference: NaN (no hypot)")
+        for d, q in ((dv, qv), (da, qa)):
+            if math.isfinite(d) and math.isinf(q):
+                e.add("a finite difference whose square overflows: +inf (no hypot)")
+            if math.isfinite(d) and d != 0.0 and math.isfinite(q) and Fraction(q) < MIN_POSITIVE_Q:
+                e.add("a nonzero difference whose square underflows (no hypot)")
+        if math.isfinite(qv) and math.isfinite(qa) and math.isinf(s):
+            e.add("two finite squares whose sum overflows: +inf")
+        if {bits(sv), bits(sa)} == {bits(1.0)} and {bits(ov), bits(oa)} == {bits(-1.0)} or \
+                {bits(sv), bits(sa)} == {bits(-1.0)} and {bits(ov), bits(oa)} == {bits(1.0)}:
+            if bits(want) == bits(ieee_mul(STD[("consts", "SQRT_2")], 2.0)):
+                e.add("opposite corners of [-1, 1]^2: SQRT_2 * 2.0")
+    elif name == "Affect::intensity":
+        v, a = args
+        (qv, qa), s = info["sq"], info["sum"]
+        if bits(v) == 0 and bits(a) == 0:
+            e.add("the origin: +0.0")
+        if bits(v) == SIGN or bits(a) == SIGN:
+            if f_cmp(v, "==", 0.0) and f_cmp(a, "==", 0.0) and bits(want) == 0:
+                e.add("-0.0 fields: +0.0")
+        if v != v or a != a:
+            e.add("a NaN field: NaN")
+            if math.isinf(v) or math.isinf(a):
+                e.add("a NaN with an infinite field: NaN (no hypot)")
+        elif math.isinf(v) or math.isinf(a):
+            e.add("an infinite field: +inf")
+        for x, q in ((v, qv), (a, qa)):
+            if math.isfinite(x) and math.isinf(q):
+                e.add("a finite field whose square overflows: +inf (no hypot)")
+            if math.isfinite(x) and x != 0.0 and math.isfinite(q) and Fraction(q) < MIN_POSITIVE_Q:
+                e.add("a nonzero field whose square underflows (no hypot)")
+        if math.isfinite(qv) and math.isfinite(qa) and math.isinf(s):
+            e.add("two finite squares whose sum overflows: +inf")
+        if sorted([f_abs(v), f_abs(a)]) == [0.0, 1.0] and want == 1.0:
+            e.add("a unit axis point: 1")
+    elif name == "Affect::angle":
+        v, a = args
+        e.add(f"valence {kind(v)}, arousal {kind(a)}")
+        named = {(0.0, 1.0): "(0, 1): pi/2", (-1.0, 0.0): "(-1, 0): pi", (0.0, -1.0): "(0, -1): -pi/2"}
+        if bits(v) in (0, bits(1.0), bits(-1.0)) and bits(a) in (0, bits(1.0), bits(-1.0)):
+            e.add(named.get((v, a), ""))
+        if em_subnormal(want):
+            e.add("a result that underflows")
+        if math.isfinite(v) and math.isfinite(a) and v != 0.0 and a != 0.0:
+            e.add({(True, True): "quadrant I", (False, True): "quadrant II", (False, False): "quadrant III",
+                   (True, False): "quadrant IV"}[(v > 0, a > 0)])
+    elif name == "Affect::blend":
+        sv, sa, ov, oa, t = args
+        fields = (sv, sa, ov, oa)
+        if not ok:
+            e.add(f"t {kind(t)} refused")
+            if any(nonfinite(x) for x in fields):
+                e.add("a refusal with a non-finite field (only t is validated)")
+            return e
+        tc, diffs = info["t"], info["diffs"]
+        e |= em_clamp_edges("t", t, "0", "1")
+        if f_cmp(t, ">", 0.0) and f_cmp(t, "<", 1.0):
+            e.add("0 < t < 1")
+        if bits(t) == SIGN and bits(tc) == SIGN:
+            e.add("t -0.0 kept by the clamp")
+            alt = em_blend(sv, sa, ov, oa, 0.0, ByRow())
+            if any(bits(x) == SIGN and bits(y) == 0 for x, y in zip(want, alt)):
+                e.add("t -0.0 gives a -0.0 field where +0.0 gives +0.0")
+        if f_cmp(tc, "==", 0.0) and any(math.isinf(d) for d in diffs) and any(x != x for x in want):
+            e.add("t 0 with an infinite difference: NaN")
+        if bits(tc) == bits(1.0) and all(math.isfinite(x) for x in fields):
+            e.add("t 1 gives other exactly" if bits(want[0]) == bits(ov) and bits(want[1]) == bits(oa)
+                  else "t 1 misses other by rounding")
+        if any(x != x for x in fields):
+            e.add("a NaN field passes (only t is validated)")
+        if any(math.isinf(x) for x in fields):
+            e.add("an infinite field passes")
+        for (x, y), d in zip(((sv, ov), (sa, oa)), diffs):
+            if math.isfinite(x) and math.isfinite(y) and math.isinf(d):
+                e.add("a difference of finite fields that overflows")
+    elif name == "classify_emotion":
+        v, a = args
+        ds, best = info["ds"], info["best"]
+        if all(math.isfinite(x) for x in (v, a)):
+            P = {x: tuple(Fraction(y) for y in EM_SRC["canonical"][x]) for x in EM_ORDER}
+            D = {x: (Fraction(v) - P[x][0]) ** 2 + (Fraction(a) - P[x][1]) ** 2 for x in EM_ORDER}
+            near = sorted(EM_ORDER, key=lambda x: (D[x], EM_ORDER.index(x)))
+            x0, x1, x2 = near[:3]
+            if (bits(v), bits(a)) == tuple(bits(y) for y in EM_SRC["canonical"][best]):
+                e.add(f"canonical {best}: itself")
+            if bits(v) == 0 and bits(a) == 0:
+                e.add(f"the origin (+0.0, +0.0): {best}")
+            if D[x1] - D[x0] <= EM_NEAR:
+                pair = tuple(sorted((x0, x1), key=EM_ORDER.index))
+                if best in pair:
+                    e.add(f"{pair[0]}|{pair[1]} boundary, {best} side")
+                if D[x1] == D[x0] and best == pair[0]:
+                    e.add("an exact tie (equal real distances): the earlier")
+            if D[x2] - D[x0] <= EM_NEAR:
+                tri = tuple(sorted((x0, x1, x2), key=EM_ORDER.index))
+                e.add(f"near the {tri[0]}|{tri[1]}|{tri[2]} vertex")
+            exact_best = min(EM_ORDER, key=lambda x: (D[x], EM_ORDER.index(x)))
+            if D[exact_best] < D[best]:
+                e.add("rounding picks the earlier emotion (exact arithmetic: the later)"
+                      if EM_ORDER.index(best) < EM_ORDER.index(exact_best)
+                      else "rounding picks the later emotion (exact arithmetic: the earlier)")
+            m = min(ds)
+            tied = [x for x, d in zip(EM_ORDER, ds) if d == m]
+            if len(tied) == 2 and tuple(tied) in pairs:
+                e.add(f"{tied[0]}|{tied[1]} tie (equal f64 distances): {best}, the earlier")
+            elif len(tied) == 3:
+                e.add("a three-way f64 tie: the earliest")
+            elif len(tied) == 6:
+                e.add("a far finite affect, all six distances equal: Happiness" if math.isfinite(m)
+                      else "a finite affect whose every distance overflows to +inf: Happiness")
+            if not (f_cmp(f_abs(v), "<=", 1.0) and f_cmp(f_abs(a), "<=", 1.0)):
+                e.add("an affect outside [-1, 1]^2 (no clamp)")
+        elif v != v or a != a:
+            e.add(f"a NaN field: {best}")
+        else:
+            e.add(f"an infinite field (every distance +inf): {best}")
+    elif name == "appraise":
+        if not ok:
+            label = row.step[:-len(" finite")]
+            at = EM_DIMS.index(label)
+            e.add(f"{label} {kind(args[at])} refused")
+            if any(nonfinite(x) for x in args[at + 1:]):
+                e.add(f"a {label} refusal with a later non-finite dimension")
+            return e
+        raw = info["raw"]
+        for f, x, y in zip(EM_AFFECT, raw, want):
+            e |= em_clamp_edges(f, x, "-1", "1")
+            e.add({0: f"{f} +0.0", SIGN: f"{f} -0.0"}.get(bits(y), ""))
+        if all(bits(x) == 0 for x in args) and [bits(y) for y in want] == [0, 0]:
+            e.add("all zeros: (+0.0, +0.0)")
+        if not (math.isfinite(raw[0]) and math.isfinite(raw[1])):
+            raise AssertionError(f"appraise's sums of finite dimensions are finite, got {raw}")
+        if f_cmp(f_abs(args[4]), ">", 1e300):
+            e.add("a huge norm_compatibility ignored")
+    elif name == "regulate":
+        v, a, _s, effort = args
+        if not ok:
+            e.add(f"effort {kind(effort)} refused")
+            if nonfinite(v) or nonfinite(a):
+                e.add("a refusal with a non-finite affect field")
+            return e
+        e |= em_clamp_edges("effort", effort, "0", "1")
+        if bits(effort) == SIGN and bits(info["effort"]) == SIGN:
+            e.add("effort -0.0 kept by the clamp")
+        if f_cmp(info["effort"], "==", 0.0) and all(bits(x) == bits(y) for x, y in zip((v, a), want)):
+            e.add("effort 0: the affect unchanged")
+        if v != v or a != a:
+            e.add("a NaN affect field passes")
+        if math.isinf(v) or math.isinf(a):
+            e.add("an infinite affect field passes")
+        if any(bits(x) == SIGN and bits(y) == SIGN for x, y in zip((v, a), want)):
+            e.add("a -0.0 affect field stays -0.0")
+        if any(em_subnormal(y) for y in want):
+            e.add("a product that underflows to a subnormal")
+    elif name == "yerkes_dodson":
+        ar, op, sp = args
+        bad_spread = nonfinite(sp) or not f_cmp(sp, ">", 0.0)
+        if not ok:
+            if row.step == "spread positive":
+                e.add({0: "spread +0.0 refused", SIGN: "spread -0.0 refused"}.get(bits(sp), "spread < 0 refused"))
+                return e
+            label = row.step[:-len(" finite")]
+            e.add(f"{label} {kind(dict(zip(('arousal', 'optimal', 'spread'), args))[label])} refused")
+            if label == "arousal" and nonfinite(op):
+                e.add("an arousal refusal with a non-finite optimal")
+            if label in ("arousal", "optimal") and bad_spread:
+                e.add(f"an {label} refusal with an invalid spread")
+            return e
+        dev, num, den, perf = info["dev"], info["num"], info["den"], info["perf"]
+        if bits(sp) == 1:
+            e.add("spread the least subnormal accepted")
+        if perf != perf:
+            e.add("perf NaN floored: 0/0 (deviation 0, spread² underflows)" if num == 0.0
+                  else "perf NaN floored: inf/inf (both squares overflow)")
+        elif perf == -math.inf:
+            e.add("perf -inf floored (the deviation's square overflows)" if math.isinf(num)
+                  else "perf -inf floored (spread² underflows to 0)" if den == 0.0 else "")
+        elif bits(perf) == bits(1.0):
+            if bits(dev) in (0, SIGN):
+                e.add("perf 1 at the optimum")
+            elif math.isinf(den):
+                e.add("spread² overflows: perf 1")
+            elif num == 0.0:
+                e.add("a nonzero deviation whose square underflows: perf 1")
+        elif bits(perf) == 0:
+            e.add("perf exactly +0.0 (deviation = ±spread)")
+        elif f_cmp(perf, ">", 0.0):
+            e.add("0 < perf < 1 kept")
+            if Fraction(perf) <= Fraction(1, 1 << 40):
+                e.add("perf in (0, 2^-40] kept")
+        else:
+            e.add("perf < 0 floored to +0.0")
+            if -Fraction(perf) <= Fraction(1, 1 << 40):
+                e.add("perf in [-2^-40, 0) floored")
+        if math.isfinite(ar) and math.isfinite(op) and math.isinf(dev):
+            e.add("the deviation of finite inputs overflows")
+    elif name == "mood_congruent_bias":
+        bp, cv, ca, mv, ma, w = args
+        labels = ("base_probability", "current_affect.valence", "current_affect.arousal", "memory_affect.valence",
+                  "memory_affect.arousal", "congruence_weight")
+        vals = dict(zip(labels, args))
+        fields = (cv, ca, mv, ma)
+        if not ok:
+            if row.step == "congruence_weight sign":
+                e.add("congruence_weight < 0 refused")
+                return e
+            label = row.step[:-len(" finite")]
+            e.add(f"{label} {kind(vals[label])} refused")
+            if label == "base_probability" and nonfinite(w):
+                e.add("a base_probability refusal with a non-finite congruence_weight")
+            if label == "base_probability" and f_cmp(w, "<", 0.0):
+                e.add("a negative congruence_weight with a non-finite base_probability")
+            if label == "congruence_weight" and any(nonfinite(x) for x in fields):
+                e.add("a congruence_weight refusal with a non-finite affect field")
+            if label in EM_MOOD_FIELDS:
+                if f_cmp(w, "<", 0.0):
+                    e.add("a negative congruence_weight with a non-finite affect field (finiteness first)")
+                if any(nonfinite(x) for x in fields[EM_MOOD_FIELDS.index(label) + 1:]):
+                    e.add("an affect field refusal with a later non-finite field")
+            return e
+        ratio, sim, biased = info["ratio"], info["sim"], info["biased"]
+        if bits(w) == SIGN:
+            e.add("congruence_weight -0.0 accepted")
+        if f_cmp(w, "==", 0.0) and bits(want) == bits(rust_clamp_b(bp, 0.0, 1.0)):
+            e.add("congruence_weight 0: base_probability")
+        if bits(sim) == bits(1.0):
+            e.add("identical affects: similarity 1")
+        if math.isinf(ratio):
+            e.add("ratio +inf capped (a squared difference overflows)")
+        elif f_cmp(ratio, "<", 1.0):
+            e.add("ratio < 1 kept")
+            if 1 - Fraction(ratio) <= Fraction(1, 1 << 40):
+                e.add("ratio in [1 - 2^-40, 1) kept")
+        elif bits(ratio) == bits(1.0):
+            e.add("ratio exactly 1 (opposite corners)")
+        else:
+            e.add("ratio > 1 capped")
+            if Fraction(ratio) - 1 <= Fraction(1, 1 << 40):
+                e.add("ratio in (1, 1 + 2^-40] capped")
+        e |= em_clamp_edges("biased", biased, "0", "1")
+        if bits(bp) == SIGN and bits(want) == SIGN:
+            e.add("biased -0.0 kept (base_probability -0.0)")
+        if biased == math.inf:
+            e.add("biased overflows to +inf: 1")
+        if biased == -math.inf:
+            e.add("biased overflows to -inf: +0.0")
+    e.discard("")
+    return e
+
+
+def check_emotion(root, rows, notes):
+    """Every emotion row re-derived bit for bit (class C too: Affect::angle at 0 ulp against MPFR's atan2; zeros' signs
+    included, any NaN for any NaN), the ADR 0002 row 16 notes placed exactly (no row 8: emotion has no usize), the
+    `bhava: <call>; ` notes on their fns, every other note a description of its call, and the grid's coverage. Returns
+    (fails, the source read and the edges reached: a description)."""
+    from urllib.parse import unquote_to_bytes
+    fails = []
+    try:
+        pub, lits, fields, be, rs, table = emotion_from_source(root)
+    except AssertionError as exc:
+        return [f"emotion.rs (or error.rs / math.rs) differs from the transcription: {exc}"], "-"
+    if len(lits["canonical_affect"]) != 2 * len(EM_ORDER) or len(lits["appraise"]) != len(EM_WEIGHTS) \
+            or any(lits[n] for n in EM_SOURCE if n not in ("canonical_affect", "appraise")):
+        return [f"emotion.rs's modelled text holds the literals {lits}"], "-"
+    ca = [lit_f64(t) for t in lits["canonical_affect"]]
+    EM_SRC["canonical"] = {e: (neg(ca[2 * j]) if sv else ca[2 * j], neg(ca[2 * j + 1]) if sa else ca[2 * j + 1])
+                           for j, (e, (sv, sa)) in enumerate(EM_SIGNS.items())}
+    EM_SRC["weights"] = dict(zip(EM_WEIGHTS, (lit_f64(t) for t in lits["appraise"])))
+    EM_SRC["effectiveness"] = table
+    if STD[("consts", "SQRT_2")] != irt_sqrt(2.0):
+        fails.append("STD's SQRT_2 is not the correctly rounded √2")
+    if set(pub) != EM_PUB:
+        fails.append(f"emotion.rs's pub fns {sorted(pub)} differ from the modelled {sorted(EM_PUB)}")
+    if list(be) != list(EM_ORDER) or set(EM_SIGNS) != set(be):
+        fails.append(f"BasicEmotion's variants {be} differ from classify_emotion's array {EM_ORDER}")
+    for s, want_names in (("Affect", EM_AFFECT), ("AppraisalDimensions", EM_DIMS)):
+        if sorted(n for n, _t in fields[s]) != sorted(want_names) or any(t != "f64" for _n, t in fields[s]):
+            return fails + [f"{s}'s fields {fields[s]}: the model takes the f64s {want_names}"], "-"
+        STRUCTS[s] = fields[s]
+    if [n for n, _t in fields["AppraisalDimensions"]] != list(EM_DIMS):
+        fails.append("AppraisalDimensions' declaration order is not appraise's validation order")
+    vnames = [n for n, _ in error_variants(root)]
+    if IP[2:] not in vnames:
+        fails.append(f"{IP[2:]} is no BodhError variant in rust-old/src/error.rs")
+    pairs, vertices = em_pairs()
+    edges_want = dict(EM_EDGES)
+    edges_want["classify_emotion"] = em_classify_edge_names(pairs, vertices)
+    bem = UnitEnumRows(EM, "BasicEmotion", be, {}, None)
+    rsm = UnitEnumRows(EM, "RegulationStrategy", rs, table, "effectiveness")
+    seen = {}                         # fn → its outcomes ("ok", an E: token; "row", "accepted", "refused" for JSON)
+    edges = {}                        # fn's short name → the EM_EDGES names reached
+    canon_rows, bhava, strategies = [], {}, set()
+    nonfinite_json, sequence_json = set(), set()
+    reads = mapped = 0
+    for k, fn, cls, ins, outs in rows:
+        note = notes[k]
+        if "ADR 0002 row 8" in note:
+            fails.append(f"line {k}: an ADR 0002 row 8 note, and emotion has no usize: {note[:50]!r}")
+        if fn in EM_FNS:
+            want_cls = EM_FNS[fn][0]
+        elif fn in EM_JSON or fn in bem.kind or fn in rsm.kind or fn == EM_CANON:
+            want_cls = "A"
+        else:
+            fails.append(f"line {k}: {fn} is not an emotion fn")
+            continue
+        if cls != want_cls:
+            fails.append(f"line {k}: {fn} is class {cls}, must be {want_cls}")
+        call = note
+        if note.startswith("bhava: ") and "; " in note:
+            shape, call = note[len("bhava: "):].split("; ", 1)
+            if EM_BHAVA.get(shape) != fn:
+                fails.append(f"line {k}: the note's bhava call {shape!r} does not reach {fn}")
+            bhava[shape] = bhava.get(shape, 0) + 1
+            if not all(isinstance(x, float) and f_cmp(f_abs(x), "<=", 1.0) for x in ins if not isinstance(x, str)):
+                fails.append(f"line {k}: a bhava row ({shape}) with an input outside [-1, 1]: {ins}")
+        if not (call.startswith(fn + "(") or note.startswith("ADR 0002 row 16: ")):
+            fails.append(f"line {k}: the note {note[:50]!r} is not a description of the {fn} call")
+        seen.setdefault(fn, set())
+        if fn in bem.kind or fn in rsm.kind:
+            if len(outs) != 1:
+                fails.append(f"line {k}: {fn} has {len(outs)} outputs")
+                continue
+            seen[fn].add("row")
+            fails += (bem if fn in bem.kind else rsm).check(k, fn, ins, outs, note)
+            continue
+        struct, _, method = fn[len(EM):].rpartition("::")
+        if method == "from_json":
+            if len(ins) != 1 or not isinstance(ins[0], str) or not ins[0].startswith("s:"):
+                fails.append(f"line {k}: from_json takes one s: document, the row gives {ins}")
+                continue
+            doc = unquote_to_bytes(ins[0][2:])
+            want = serde_read(struct, doc)
+            reads += 1
+            if len(want) != len(outs) or not all(dc_same(a, b) for a, b in zip(want, outs)):
+                fails.append(f"line {k}: {fn}({doc[:60]!r}) recorded {outs}, model 2 reads {want}")
+            if want == ["E:Deserialize"]:
+                seen[fn].add("refused")
+                bayan = None
+            else:
+                seen[fn].add("accepted")
+                if doc.lstrip(JSON_WS)[:1] == b"[":
+                    sequence_json.add(struct)
+                bayan = bayan_refusal(doc)
+            if (bayan is not None) != note.startswith("ADR 0002 row 16"):
+                fails.append(f"line {k}: {fn}({doc[:60]!r}): bayan's refusal {bayan!r}, the note {note[:40]!r}")
+            mapped += bayan is not None
+            continue
+        if note.startswith("ADR"):
+            fails.append(f"line {k}: an ADR 0002 note on {fn}: {note[:40]!r}")
+        if method == "to_json":
+            seen[fn].add("ok")
+            fails += struct_json_fails(k, fields[struct], ins, outs)
+            if any(isinstance(x, float) and not is_finite_b(bits(x)) for x in ins):
+                nonfinite_json.add(struct)
+            continue
+        args, why = em_args(fn, ins, fields, be, rs)
+        if args is None:
+            fails.append(f"line {k}: {fn}: the inputs {ins[:8]} are not its shape: {why}")
+            continue
+        if fn == EM_CANON:
+            canon_rows.append(args[0])
+            seen[fn].add("ok")
+            cv, cav = EM_SRC["canonical"][args[0]]
+            want = [dict(zip(EM_AFFECT, (cv, cav)))[n] for n, _t in fields["Affect"]]
+            if not same_tokens(want, outs):
+                fails.append(f"line {k}: {args[0]}: {outs}, rust-old/src's arm gives {want}")
+            continue
+        row = ByRow()
+        try:
+            want = EM_FNS[fn][2](*args, row)
+            outcome = "ok"
+        except Refusal as r:
+            want = outcome = str(r)
+        except AssertionError as exc:
+            fails.append(f"line {k}: {fn}{tuple(ins[:8])}: {exc}")
+            continue
+        if outcome == "ok" and fn in EM_AFFECT_OUT:
+            got = [dict(zip(EM_AFFECT, want))[n] for n, _t in fields["Affect"]]     # the fields, in declaration order
+        else:
+            got = [want]
+        if fn == EM + "regulate" and outcome == "ok":
+            strategies.add(args[2])
+        if len(got) != len(outs) or not all(dc_same(a, b) for a, b in zip(got, outs)):
+            tok = lambda x: f"f:{bits(x):016x} ({x!r})" if isinstance(x, float) else repr(x)    # noqa: E731
+            fails.append(f"line {k}: {fn}{tuple(ins)} = {[tok(x) for x in outs]}, the model gives "
+                         f"{[tok(x) for x in got]}")
+        seen[fn].add(outcome)
+        name = fn[len(EM):]
+        edges.setdefault(name, set()).update(em_edges(name, args, outcome, want, row, pairs))
+    # Coverage: every fn, each outcome it can have, the edges, the structs' JSON and the enums' rows.
+    for fn in list(EM_FNS) + list(EM_JSON) + list(bem.kind) + list(rsm.kind) + [EM_CANON]:
+        if fn not in seen:
+            fails.append(f"coverage: no {fn} row")
+    for fn, (_c, _s, _m, errs) in EM_FNS.items():
+        missing = ({"ok"} | errs) - seen.get(fn, set())
+        extra = seen.get(fn, set()) - ({"ok"} | errs)
+        if missing:
+            fails.append(f"coverage: {fn} has no row for {sorted(missing)}")
+        if extra:
+            fails.append(f"coverage: {fn} returns {sorted(extra)}, which rust-old/src's code cannot")
+    if sorted(canon_rows) != sorted(be):
+        fails.append(f"coverage: canonical_affect's rows cover {canon_rows}, not each of {be} once")
+    if strategies != set(rs):
+        fails.append(f"coverage: regulate is Ok under {sorted(strategies)}, not every one of {rs}")
+    for shape in EM_BHAVA:
+        if shape not in bhava:
+            fails.append(f"coverage: no `bhava: {shape}` row")
+    gap_names = {name: [w for w, _a, _o in items] for name, items in EM_GAPS.items()}
+    for name, items in EM_GAPS.items():
+        for what, args, outs in items:
+            row = ByRow()
+            try:
+                got, oc = EM_FNS[EM + name][2](*args, row), "ok"
+            except Refusal as r:
+                got = oc = str(r)
+            reached = em_edges(name, list(args), oc, got, row, pairs)
+            if what not in edges_want.get(name, ()) or what not in reached or not same_tokens(
+                    outs, got if isinstance(got, list) else [got]):
+                fails.append(f"EM_GAPS' {name}: {what}: the witness {args} gives {got}, reaching {sorted(reached)}")
+    for name, whats in edges_want.items():
+        for what in whats:
+            if what not in edges.get(name, set()) and what not in gap_names.get(name, ()):
+                fails.append(f"coverage: no {name} row with {what}")
+    for s in ("Affect", "AppraisalDimensions"):
+        if s not in nonfinite_json:
+            fails.append(f"coverage: no {s}::to_json row with a non-finite field (written null)")
+        for what in ("accepted", "refused"):
+            if what not in seen.get(EM + f"{s}::from_json", set()):
+                fails.append(f"coverage: {s}::from_json has no {what} row")
+        if s not in sequence_json:
+            fails.append(f"coverage: {s}::from_json accepts no sequence form")
+    fails += bem.coverage() + rsm.coverage()
+    total = sum(len(w) for w in edges_want.values())
+    reached = sum(len(set(w) & edges.get(n, set())) for n, w in edges_want.items())
+    gaps = [f"{n}: {w}" for n, ws in gap_names.items() for w in ws if w not in edges.get(n, set())]
+    read = (f"every fn's text, error.rs's validators and math.rs's sqrt and atan2(y, x) shims, Affect's and "
+            f"AppraisalDimensions' fields, BasicEmotion's {len(be)} variants and canonical positions "
+            f"({', '.join(f'{e} ({v!r}, {a!r})' for e, (v, a) in EM_SRC['canonical'].items())}), RegulationStrategy's "
+            f"{len(rs)} variants and table, appraise's `{'`, `'.join(lits['appraise'])}` read independently; "
+            f"{len(pairs)} adjacent pairs and {len(vertices)} vertices of the canonical Voronoi diagram; {reached} of "
+            f"{total} branch points and check-order cases reached"
+            + (f", {len(gaps)} known gaps not yet ({'; '.join(gaps)})" if gaps else "")
+            + f"; {', '.join(f'{n} bhava {s}' for s, n in bhava.items())}; {reads + bem.reads + rsm.reads} documents "
+              f"re-read by model 2, {mapped + bem.mapped + rsm.mapped} of them bayan's whole-document refusals")
+    return fails, read
+
+
 STD_F64_NAMES = {name for head, name in STD if head == "f64"}
 
 
@@ -6302,6 +7334,11 @@ def main(argv):
             notes = {}
             rows = read_corpus(gold / f"{module}.tsv", module, notes)
             fails, read = check_psychometrics(root, rows, notes)
+            detail = f"{len(rows)} rows re-derived ({read})"
+        elif module == "emotion":
+            notes = {}
+            rows = read_corpus(gold / f"{module}.tsv", module, notes)
+            fails, read = check_emotion(root, rows, notes)
             detail = f"{len(rows)} rows re-derived ({read})"
         elif module == "error":
             fails = check_error(root, rows)

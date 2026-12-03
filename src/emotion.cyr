@@ -1,0 +1,457 @@
+# emotion.cyr — affect models, appraisal and emotion-cognition interaction (port of Rust 1.1.0's src/emotion.rs):
+# Russell's circumplex (`BdhAffect`), Ekman's basic emotions and their classifier, Scherer's appraisal dimensions,
+# Gross's regulation strategies, the Yerkes-Dodson law and mood-congruent memory bias.
+#
+# Each function is 1.1.0's, in its operation order and check order. `Affect::angle` is the correctly rounded atan2
+# (src/crmath.cyr; ADR 0003), class C at 0 ulp; the rest is arithmetic and the IEEE sqrt, class A or B at 0 ulp. A
+# fallible function returns a value-form Result (ADR 0002 row 1); one that returns an Affect fills the caller's `out`
+# and returns a code, writing `out` last, so `out` may be one of its inputs (row 2).
+#
+# 1.1.0 passes an Affect by value; the port passes a pointer, as every struct here travels (plan §8.3). A null one is
+# refused by a fallible function and gives the neutral value of an infallible one: NaN for a distance, intensity or
+# angle, and Happiness from the classifier, the emotion 1.1.0 returns for a NaN affect (ADR 0002 row 20).
+#
+# BasicEmotion's and RegulationStrategy's members and names, the canonical affects and the effectiveness table are
+# generated into src/emotion_data.cyr from the source's text.
+
+# Rust's `Affect`: an affective state in Russell's circumplex model (1980), 16 bytes, two f64s in 1.1.0's field order:
+# valence (pleasant–unpleasant) and arousal (activated–deactivated), each in [-1, 1] when built by `new`. The fields are
+# public, so one built directly or read from JSON may hold any f64.
+struct BdhAffect {
+    # Pleasant (+1) to unpleasant (−1).
+    valence: f64;
+    # High arousal (+1) to low arousal (−1).
+    arousal: f64;
+}
+
+# Rust's `AppraisalDimensions`: the stimulus evaluation checks of Scherer's Component Process Model (2001), 40 bytes,
+# five f64s in 1.1.0's field order, each on a [-1, 1] scale.
+struct BdhAppraisalDimensions {
+    # Novelty/unexpectedness (−1 expected, +1 novel).
+    novelty: f64;
+    # Intrinsic pleasantness (−1 unpleasant, +1 pleasant).
+    pleasantness: f64;
+    # Goal relevance/conduciveness (−1 obstructive, +1 conducive).
+    goal_conduciveness: f64;
+    # Coping potential (−1 no control, +1 full control).
+    coping_potential: f64;
+    # Norm compatibility (−1 violates norms, +1 norm-consistent).
+    norm_compatibility: f64;
+}
+
+# ── Russell's circumplex ──
+
+# 1.1.0's `Affect::new` as a code: a new affect state, each value clamped to [-1, 1]. BDH_ERR_INVALID_PARAMETER for a
+# null out, then if valence, then arousal, is not finite; else BDH_ERR_NONE with out filled.
+#must_use
+fn BdhAffect_new(out: *BdhAffect, valence: f64, arousal: f64): i64 {
+    if (out == 0) { return BDH_ERR_INVALID_PARAMETER; }
+    var e = _bdh_validate_finite(valence);
+    if (e != BDH_ERR_NONE) { return e; }
+    e = _bdh_validate_finite(arousal);
+    if (e != BDH_ERR_NONE) { return e; }
+    var v: f64 = _bdh_clamp(valence, -1.0, 1.0);
+    var a: f64 = _bdh_clamp(arousal, -1.0, 1.0);
+    out.valence = v;
+    out.arousal = a;
+    return BDH_ERR_NONE;
+}
+
+impl BdhAffect {
+    # Rust's `Affect::distance`: the Euclidean distance between two affect states in the circumplex,
+    # `√((v₁ − v₂)² + (a₁ − a₂)²)`. NaN for a null affect (ADR 0002 row 20).
+    #must_use
+    fn distance(self, other: *BdhAffect): f64 {
+        if (self == 0 || other == 0) {
+            var nan: f64 = _BDH_F64_NAN;
+            return nan;
+        }
+        var dv: f64 = self.valence - other.valence;
+        var da: f64 = self.arousal - other.arousal;
+        var s: f64 = dv * dv + da * da;
+        var r: f64 = f64_sqrt(s);
+        return r;
+    }
+
+    # Rust's `Affect::intensity`: the intensity of the affective state, its distance from the neutral origin. NaN for a
+    # null affect (ADR 0002 row 20).
+    #must_use
+    fn intensity(self): f64 {
+        if (self == 0) {
+            var nan: f64 = _BDH_F64_NAN;
+            return nan;
+        }
+        var v: f64 = self.valence;
+        var a: f64 = self.arousal;
+        var s: f64 = v * v + a * a;
+        var r: f64 = f64_sqrt(s);
+        return r;
+    }
+
+    # Rust's `Affect::angle`: the angle in the circumplex in radians, counter-clockwise from the positive valence axis,
+    # `atan2(arousal, valence)` correctly rounded (ADR 0003). NaN for a null affect (ADR 0002 row 20).
+    #must_use
+    fn angle(self): f64 {
+        if (self == 0) {
+            var nan: f64 = _BDH_F64_NAN;
+            return nan;
+        }
+        var v: f64 = self.valence;
+        var a: f64 = self.arousal;
+        var r: f64 = _bdh_cr_atan2(a, v);
+        return r;
+    }
+
+    # Rust's `Affect::blend` as a code: the linear blend `self + t · (other − self)` of two affect states, t clamped to
+    # [0, 1] (0 gives self, 1 other) into out, written last, so out may be self or other (ADR 0002 row 2).
+    # BDH_ERR_INVALID_PARAMETER for a null affect or out, then for a t that is not finite.
+    #must_use
+    fn blend(self, other: *BdhAffect, t: f64, out: *BdhAffect): i64 {
+        if (self == 0 || other == 0 || out == 0) { return BDH_ERR_INVALID_PARAMETER; }
+        var e = _bdh_validate_finite(t);
+        if (e != BDH_ERR_NONE) { return e; }
+        var tc: f64 = _bdh_clamp(t, 0.0, 1.0);
+        var sv: f64 = self.valence;
+        var sa: f64 = self.arousal;
+        var ov: f64 = other.valence;
+        var oa: f64 = other.arousal;
+        var v: f64 = sv + tc * (ov - sv);
+        var a: f64 = sa + tc * (oa - sa);
+        out.valence = v;
+        out.arousal = a;
+        return BDH_ERR_NONE;
+    }
+
+    # Appends the affect's serde_json text, `{"valence":0.5,"arousal":-0.3}`: its fields in order, each f64's shortest
+    # text, `null` for NaN and ±∞. BDH_ERR_NONE, BDH_ERR_OUT_OF_MEMORY when sb can't grow, or BDH_ERR_INVALID_PARAMETER
+    # for a null affect or builder.
+    #must_use
+    fn to_json(self, sb): i64 {
+        if (self == 0 || sb == 0) { return BDH_ERR_INVALID_PARAMETER; }
+        var v: f64 = self.valence;
+        var a: f64 = self.arousal;
+        var e = _bdh_json_w_key(sb, "valence", 1);
+        if (e == BDH_ERR_NONE) { e = _bdh_json_w_f64(sb, v); }
+        if (e == BDH_ERR_NONE) { e = _bdh_json_w_key(sb, "arousal", 0); }
+        if (e == BDH_ERR_NONE) { e = _bdh_json_w_f64(sb, a); }
+        if (e == BDH_ERR_NONE) { e = _bdh_json_w_lit(sb, "}"); }
+        return e;
+    }
+}
+
+# ── Ekman's basic emotions ──
+
+# Rust's `BasicEmotion::canonical_affect` as a code: the emotion's canonical circumplex position (after Russell &
+# Barrett, 1999; the table generated into src/emotion_data.cyr) into out. Anger and Fear sit at nearly the same angle;
+# the dominance that separates them is not in a 2-D circumplex. BDH_ERR_INVALID_PARAMETER for a null out or a value that
+# is no member (ADR 0002 rows 2 and 17).
+#must_use
+fn bdh_basic_emotion_canonical_affect(v, out: *BdhAffect): i64 {
+    if (out == 0 || v < 0 || v >= _BDH_BASIC_EMOTION_COUNT) { return BDH_ERR_INVALID_PARAMETER; }
+    var cv: f64 = _bdh_basic_emotion_canonical_affect_valence(v);
+    var ca: f64 = _bdh_basic_emotion_canonical_affect_arousal(v);
+    out.valence = cv;
+    out.arousal = ca;
+    return BDH_ERR_NONE;
+}
+
+# Rust's `classify_emotion`: the basic emotion whose canonical position is nearest the affect, by Euclidean distance,
+# the first of Happiness, Sadness, Anger, Fear, Disgust, Surprise on a tie (a strict `<` from f64::MAX). There is no
+# neutral category: the origin comes out as Disgust, so check `intensity` against a threshold (≈ 0.2–0.3) first when
+# weak states should count as neutral. Anger and Fear are separated only by intensity. A NaN affect, or one so far out
+# that every distance is +∞, returns Happiness; so does a null affect (ADR 0002 row 20). The six steps are written out
+# in 1.1.0's order on the canonical affects' generated constants: 90 → 41 ns against a loop over the table functions.
+#must_use
+fn bdh_classify_emotion(affect: *BdhAffect): i64 {
+    var best = BDH_BASIC_EMOTION_HAPPINESS;
+    if (affect == 0) { return best; }
+    var v: f64 = affect.valence;
+    var a: f64 = affect.arousal;
+    var best_dist: f64 = _BDH_F64_MAX;
+    var dv: f64 = 0.0;
+    var da: f64 = 0.0;
+    var d: f64 = 0.0;
+    dv = v - _BDH_BASIC_EMOTION_CANONICAL_AFFECT_HAPPINESS_VALENCE;
+    da = a - _BDH_BASIC_EMOTION_CANONICAL_AFFECT_HAPPINESS_AROUSAL;
+    d = f64_sqrt(dv * dv + da * da);
+    if (d < best_dist) {
+        best_dist = d;
+        best = BDH_BASIC_EMOTION_HAPPINESS;
+    }
+    dv = v - _BDH_BASIC_EMOTION_CANONICAL_AFFECT_SADNESS_VALENCE;
+    da = a - _BDH_BASIC_EMOTION_CANONICAL_AFFECT_SADNESS_AROUSAL;
+    d = f64_sqrt(dv * dv + da * da);
+    if (d < best_dist) {
+        best_dist = d;
+        best = BDH_BASIC_EMOTION_SADNESS;
+    }
+    dv = v - _BDH_BASIC_EMOTION_CANONICAL_AFFECT_ANGER_VALENCE;
+    da = a - _BDH_BASIC_EMOTION_CANONICAL_AFFECT_ANGER_AROUSAL;
+    d = f64_sqrt(dv * dv + da * da);
+    if (d < best_dist) {
+        best_dist = d;
+        best = BDH_BASIC_EMOTION_ANGER;
+    }
+    dv = v - _BDH_BASIC_EMOTION_CANONICAL_AFFECT_FEAR_VALENCE;
+    da = a - _BDH_BASIC_EMOTION_CANONICAL_AFFECT_FEAR_AROUSAL;
+    d = f64_sqrt(dv * dv + da * da);
+    if (d < best_dist) {
+        best_dist = d;
+        best = BDH_BASIC_EMOTION_FEAR;
+    }
+    dv = v - _BDH_BASIC_EMOTION_CANONICAL_AFFECT_DISGUST_VALENCE;
+    da = a - _BDH_BASIC_EMOTION_CANONICAL_AFFECT_DISGUST_AROUSAL;
+    d = f64_sqrt(dv * dv + da * da);
+    if (d < best_dist) {
+        best_dist = d;
+        best = BDH_BASIC_EMOTION_DISGUST;
+    }
+    dv = v - _BDH_BASIC_EMOTION_CANONICAL_AFFECT_SURPRISE_VALENCE;
+    da = a - _BDH_BASIC_EMOTION_CANONICAL_AFFECT_SURPRISE_AROUSAL;
+    d = f64_sqrt(dv * dv + da * da);
+    if (d < best_dist) {
+        best_dist = d;
+        best = BDH_BASIC_EMOTION_SURPRISE;
+    }
+    return best;
+}
+
+# ── Scherer's appraisal ──
+
+# Rust's `appraise` as a code: an appraisal mapped to an affect state after Scherer (2001), into out, written last
+# (ADR 0002 row 2): valence `0.5 · pleasantness + 0.5 · goal_conduciveness` and arousal
+# `0.6 · novelty − 0.4 · coping_potential` (novelty raises arousal, control lowers it), each clamped to [-1, 1].
+# `norm_compatibility` is validated but does not enter the circumplex. BDH_ERR_INVALID_PARAMETER for a null dims or out
+# (row 20), then for the first dimension, in field order, that is not finite.
+#must_use
+fn bdh_appraise(dims: *BdhAppraisalDimensions, out: *BdhAffect): i64 {
+    if (dims == 0 || out == 0) { return BDH_ERR_INVALID_PARAMETER; }
+    var nov: f64 = dims.novelty;
+    var pls: f64 = dims.pleasantness;
+    var goal: f64 = dims.goal_conduciveness;
+    var cop: f64 = dims.coping_potential;
+    var norm: f64 = dims.norm_compatibility;
+    var e = _bdh_validate_finite(nov);
+    if (e == BDH_ERR_NONE) { e = _bdh_validate_finite(pls); }
+    if (e == BDH_ERR_NONE) { e = _bdh_validate_finite(goal); }
+    if (e == BDH_ERR_NONE) { e = _bdh_validate_finite(cop); }
+    if (e == BDH_ERR_NONE) { e = _bdh_validate_finite(norm); }
+    if (e != BDH_ERR_NONE) { return e; }
+    var vs: f64 = 0.5 * pls + 0.5 * goal;
+    var ar: f64 = 0.6 * nov - 0.4 * cop;
+    var v: f64 = _bdh_clamp(vs, -1.0, 1.0);
+    var a: f64 = _bdh_clamp(ar, -1.0, 1.0);
+    out.valence = v;
+    out.arousal = a;
+    return BDH_ERR_NONE;
+}
+
+# ── Gross's regulation ──
+
+# Rust's `regulate` as a code: the affect moved toward neutral by `effectiveness · effort` (effort clamped to [0, 1]),
+# each field times `1 − reduction`, into out, written last, so out may be the affect (ADR 0002 row 2). Every strategy
+# is treated as down-regulating felt affect, a simplification for response modulation (suppression mainly reduces
+# expression; Gross, 1998). BDH_ERR_INVALID_PARAMETER for a null affect or out (row 20), a strategy that is no member
+# (row 17), then for an effort that is not finite.
+#must_use
+fn bdh_regulate(affect: *BdhAffect, strategy, effort: f64, out: *BdhAffect): i64 {
+    if (affect == 0 || out == 0) { return BDH_ERR_INVALID_PARAMETER; }
+    if (strategy < 0 || strategy >= _BDH_REGULATION_STRATEGY_COUNT) { return BDH_ERR_INVALID_PARAMETER; }
+    var e = _bdh_validate_finite(effort);
+    if (e != BDH_ERR_NONE) { return e; }
+    var ef: f64 = _bdh_clamp(effort, 0.0, 1.0);
+    var eff: f64 = bdh_regulation_strategy_effectiveness(strategy);
+    var reduction: f64 = eff * ef;
+    var keep: f64 = 1.0 - reduction;
+    var av: f64 = affect.valence;
+    var aa: f64 = affect.arousal;
+    var v: f64 = av * keep;
+    var a: f64 = aa * keep;
+    out.valence = v;
+    out.arousal = a;
+    return BDH_ERR_NONE;
+}
+
+# ── emotion and cognition ──
+
+# Rust's `yerkes_dodson`: performance as an inverted U of arousal, `1 − (arousal − optimal)² / spread²`, floored at 0
+# (`f64::max`, so a NaN from ∞ / ∞ gives 0 too). Simple tasks have a higher optimal arousal, complex ones a lower.
+# Err(InvalidParameter) if arousal, then optimal, is not finite, or spread is not positive and finite.
+#must_use
+#pure
+fn bdh_yerkes_dodson(arousal: f64, optimal: f64, spread: f64): Result {
+    var e = _bdh_validate_finite(arousal);
+    if (e != BDH_ERR_NONE) { return Err(e); }
+    e = _bdh_validate_finite(optimal);
+    if (e != BDH_ERR_NONE) { return Err(e); }
+    e = _bdh_validate_positive(spread);
+    if (e != BDH_ERR_NONE) { return Err(e); }
+    var dev: f64 = arousal - optimal;
+    var num: f64 = dev * dev;
+    var den: f64 = spread * spread;
+    var q: f64 = num / den;
+    var perf: f64 = 1.0 - q;
+    var r: f64 = _bdh_max(perf, 0.0);
+    return Ok(r);
+}
+
+# Rust's `mood_congruent_bias`: the retrieval probability of a memory boosted by how close its encoded affect is to the
+# current one, `base · (1 + weight · similarity)` clamped to [0, 1], where similarity is `1 − min(distance / 2√2, 1)`
+# (2√2 the largest distance in [-1, 1]²). Err(InvalidParameter) for a null affect (ADR 0002 row 20), then if base, the
+# weight, current's valence and arousal, or memory's, is not finite, in that order, then for a negative weight.
+#must_use
+fn bdh_mood_congruent_bias(base_probability: f64, current: *BdhAffect, memory: *BdhAffect,
+  congruence_weight: f64): Result {
+    if (current == 0 || memory == 0) { return Err(BDH_ERR_INVALID_PARAMETER); }
+    var cv: f64 = current.valence;
+    var ca: f64 = current.arousal;
+    var mv: f64 = memory.valence;
+    var ma: f64 = memory.arousal;
+    var e = _bdh_validate_finite(base_probability);
+    if (e == BDH_ERR_NONE) { e = _bdh_validate_finite(congruence_weight); }
+    if (e == BDH_ERR_NONE) { e = _bdh_validate_finite(cv); }
+    if (e == BDH_ERR_NONE) { e = _bdh_validate_finite(ca); }
+    if (e == BDH_ERR_NONE) { e = _bdh_validate_finite(mv); }
+    if (e == BDH_ERR_NONE) { e = _bdh_validate_finite(ma); }
+    if (e != BDH_ERR_NONE) { return Err(e); }
+    if (congruence_weight < 0.0) { return Err(BDH_ERR_INVALID_PARAMETER); }
+    var s2: f64 = _BDH_F64_SQRT_2;
+    var max_dist: f64 = s2 * 2.0;
+    var dv: f64 = cv - mv;
+    var da: f64 = ca - ma;
+    var ss: f64 = dv * dv + da * da;
+    var dist: f64 = f64_sqrt(ss);
+    var q: f64 = dist / max_dist;
+    var capped: f64 = _bdh_min(q, 1.0);
+    var similarity: f64 = 1.0 - capped;
+    var boost: f64 = congruence_weight * similarity;
+    boost = 1.0 + boost;
+    var biased: f64 = base_probability * boost;
+    var r: f64 = _bdh_clamp(biased, 0.0, 1.0);
+    return Ok(r);
+}
+
+# ── JSON (ADR 0004) ──
+
+# An Affect document's two f64 fields, by serde derive's struct rules, into out, written only when both read.
+#must_use
+fn _bdh_affect_from_doc(doc, out): i64 {
+    var names[16];
+    store64(&names, "valence");
+    store64(&names + 8, "arousal");
+    var slots[16];
+    var e = _bdh_json_struct(_bdh_json_root(doc), &names, 2, &slots);
+    if (e != BDH_ERR_NONE) { return e; }
+    var vals[16];
+    e = _bdh_json_f64(load64(&slots), &vals);
+    if (e == BDH_ERR_NONE) { e = _bdh_json_f64(load64(&slots + 8), &vals + 8); }
+    if (e != BDH_ERR_NONE) { return e; }
+    store64(out, load64(&vals));
+    store64(out + 8, load64(&vals + 8));
+    return BDH_ERR_NONE;
+}
+
+# Reads an Affect document, buf[0, len), into out: the map form `{"valence":…,"arousal":…}` (unknown members skipped)
+# or the sequence form `[v, a]`, each any JSON number (null refused), as serde_json does; nothing is clamped, as in
+# 1.1.0 (its fields are public). BDH_ERR_NONE, BDH_ERR_DESERIALIZE for any document serde_json refuses (ADR 0002 row 16
+# for bayan's whole-document refusals), BDH_ERR_OUT_OF_MEMORY, or BDH_ERR_INVALID_PARAMETER for a null out, a null
+# buffer with len > 0 or a negative len. out is written only on success.
+#must_use
+fn BdhAffect_from_json(out: *BdhAffect, buf, len): i64 {
+    if (out == 0) { return BDH_ERR_INVALID_PARAMETER; }
+    return _bdh_json_decode(buf, len, &_bdh_affect_from_doc, out);
+}
+
+impl BdhAppraisalDimensions {
+    # Appends the appraisal's serde_json text, `{"novelty":0.5,"pleasantness":-0.3,…}`: its five f64 fields in order,
+    # each f64's shortest text, `null` for NaN and ±∞. BDH_ERR_NONE, BDH_ERR_OUT_OF_MEMORY when sb can't grow, or
+    # BDH_ERR_INVALID_PARAMETER for a null appraisal or builder.
+    #must_use
+    fn to_json(self, sb): i64 {
+        if (self == 0 || sb == 0) { return BDH_ERR_INVALID_PARAMETER; }
+        var nov: f64 = self.novelty;
+        var pls: f64 = self.pleasantness;
+        var goal: f64 = self.goal_conduciveness;
+        var cop: f64 = self.coping_potential;
+        var norm: f64 = self.norm_compatibility;
+        var e = _bdh_json_w_key(sb, "novelty", 1);
+        if (e == BDH_ERR_NONE) { e = _bdh_json_w_f64(sb, nov); }
+        if (e == BDH_ERR_NONE) { e = _bdh_json_w_key(sb, "pleasantness", 0); }
+        if (e == BDH_ERR_NONE) { e = _bdh_json_w_f64(sb, pls); }
+        if (e == BDH_ERR_NONE) { e = _bdh_json_w_key(sb, "goal_conduciveness", 0); }
+        if (e == BDH_ERR_NONE) { e = _bdh_json_w_f64(sb, goal); }
+        if (e == BDH_ERR_NONE) { e = _bdh_json_w_key(sb, "coping_potential", 0); }
+        if (e == BDH_ERR_NONE) { e = _bdh_json_w_f64(sb, cop); }
+        if (e == BDH_ERR_NONE) { e = _bdh_json_w_key(sb, "norm_compatibility", 0); }
+        if (e == BDH_ERR_NONE) { e = _bdh_json_w_f64(sb, norm); }
+        if (e == BDH_ERR_NONE) { e = _bdh_json_w_lit(sb, "}"); }
+        return e;
+    }
+}
+
+# An AppraisalDimensions document's five f64 fields, by serde derive's struct rules, into out, written only when all
+# read.
+#must_use
+fn _bdh_appraisal_dimensions_from_doc(doc, out): i64 {
+    var names[40];
+    store64(&names, "novelty");
+    store64(&names + 8, "pleasantness");
+    store64(&names + 16, "goal_conduciveness");
+    store64(&names + 24, "coping_potential");
+    store64(&names + 32, "norm_compatibility");
+    var slots[40];
+    var e = _bdh_json_struct(_bdh_json_root(doc), &names, 5, &slots);
+    if (e != BDH_ERR_NONE) { return e; }
+    var vals[40];
+    for (var k = 0; k < 5; k = k + 1) {
+        if (e == BDH_ERR_NONE) { e = _bdh_json_f64(load64(&slots + k * 8), &vals + k * 8); }
+    }
+    if (e != BDH_ERR_NONE) { return e; }
+    _bdh_copy_words(out, &vals, 5);
+    return BDH_ERR_NONE;
+}
+
+# Reads an AppraisalDimensions document, buf[0, len), into out: the map form (unknown members skipped) or the sequence
+# form of five numbers, each any JSON number (null refused), as serde_json does. BDH_ERR_NONE, BDH_ERR_DESERIALIZE for
+# any document serde_json refuses (ADR 0002 row 16 for bayan's whole-document refusals), BDH_ERR_OUT_OF_MEMORY, or
+# BDH_ERR_INVALID_PARAMETER for a null out, a null buffer with len > 0 or a negative len. out is written only on
+# success.
+#must_use
+fn BdhAppraisalDimensions_from_json(out: *BdhAppraisalDimensions, buf, len): i64 {
+    if (out == 0) { return BDH_ERR_INVALID_PARAMETER; }
+    return _bdh_json_decode(buf, len, &_bdh_appraisal_dimensions_from_doc, out);
+}
+
+# Appends a BasicEmotion's serde_json text, its unit variant `"Happiness"`. BDH_ERR_NONE, BDH_ERR_OUT_OF_MEMORY, or
+# BDH_ERR_INVALID_PARAMETER for a value that is no member or a null builder (ADR 0002 row 17).
+#must_use
+fn bdh_basic_emotion_to_json(v, sb): i64 {
+    return _bdh_json_w_enum(sb, bdh_basic_emotion_name(v));
+}
+
+# Reads a BasicEmotion document, buf[0, len): Ok(the member) for `"Name"` or `{"Name":null}`, Err(BDH_ERR_DESERIALIZE)
+# for any document serde_json refuses, Err(BDH_ERR_OUT_OF_MEMORY), or Err(BDH_ERR_INVALID_PARAMETER) for a null buffer
+# with len > 0 or a negative len.
+#must_use
+fn bdh_basic_emotion_from_json(buf, len): Result {
+    var t, v = _bdh_json_read_enum(buf, len, &bdh_basic_emotion_name, _BDH_BASIC_EMOTION_COUNT);
+    if (is_ok(t) == 0) { return Err(v); }
+    return Ok(v);
+}
+
+# Appends a RegulationStrategy's serde_json text, its unit variant `"CognitiveChange"`. BDH_ERR_NONE,
+# BDH_ERR_OUT_OF_MEMORY, or BDH_ERR_INVALID_PARAMETER for a value that is no member or a null builder (ADR 0002 row 17).
+#must_use
+fn bdh_regulation_strategy_to_json(v, sb): i64 {
+    return _bdh_json_w_enum(sb, bdh_regulation_strategy_name(v));
+}
+
+# Reads a RegulationStrategy document, buf[0, len): Ok(the member) for `"Name"` or `{"Name":null}`,
+# Err(BDH_ERR_DESERIALIZE) for any document serde_json refuses, Err(BDH_ERR_OUT_OF_MEMORY), or
+# Err(BDH_ERR_INVALID_PARAMETER) for a null buffer with len > 0 or a negative len.
+#must_use
+fn bdh_regulation_strategy_from_json(buf, len): Result {
+    var t, v = _bdh_json_read_enum(buf, len, &bdh_regulation_strategy_name, _BDH_REGULATION_STRATEGY_COUNT);
+    if (is_ok(t) == 0) { return Err(v); }
+    return Ok(v);
+}
