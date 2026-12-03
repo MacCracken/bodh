@@ -1664,3 +1664,161 @@ Both rates fall in the probit's central region: four degree-7 folds and two divi
 - **The probit** is M0's measurement again (`port-parity.md` §3, P7: 5.9 ulp), already a 2.1 candidate.
 - **d′ and c near 0** subtract two probits of nearly equal size, so they are ill-conditioned in the rates themselves;
   their absolute error stays at the probit's few ulps. Recorded, not proposed.
+
+### 7c. Part 3: psychometrics (2026-12-03)
+
+**What ports.** `src/psychometrics.cyr` holds 1.1.0's seven functions and two structs:
+- `bdh_cronbachs_alpha(items, k, n)` and `bdh_split_half_reliability(items, k, n)` on the item matrix, a flat
+  row-major f32 array of k items × n respondents (ADR 0002 row 6). The shape is checked first, as row 18's slices: a
+  negative k or n, a null matrix with cells, or k·n·4 bytes past 2⁶³ − 1 is `InvalidParameter`. Then come 1.1.0's own
+  checks, in its order, among them the scale-aware zero-variance test `var ≤ (4·ε·max|x|)²`. Alpha applies it to the
+  totals' sample variance, split-half to each half's bare sum of squares, as 1.1.0 does;
+- `bdh_likert_midpoint(lo, hi)`, exact; a word outside u32's range gives NaN (ADR 0002 row 22, new);
+- `bdh_score_dimension(items, n, reverse_keyed, nr, max_score: f32)`: two slices checked first (row 18), then 1.1.0's
+  checks. The reverse key `max_score + 1 − score` is two binary32 roundings in f32 locals, so it can overflow to ±∞,
+  which 1.1.0 returns as is. `max_score` is the library's first f32 parameter: the caller passes an f32;
+- `bdh_raw_to_t_score`, and `bdh_profile_distance` / `bdh_profile_similarity` on two `BdhBigFiveProfile` pointers (a
+  null one gives NaN, row 20 extended to struct parameters);
+- `BdhItemResponse` (two f32s, 8 bytes) and `BdhBigFiveProfile` (five f64s), each with JSON both ways.
+
+`src/psychometrics_data.cyr` holds BigFiveDimension (5 members) and its names, generated, with the enum's JSON codec.
+
+**Scratch.** The per-respondent totals (n f64s) and halves (2n) stay in the function's frame up to 1 KB, which covers
+128 and 64 respondents, and come from the work-table pool past that. The golden rows cross both cut-overs, with 128,
+129, 200, 300 and 1,000 respondents.
+
+**Golden rows**, `psychometrics.tsv`, 11,025 in all, every one class B or A:
+
+| Function | Class | Rows | Ok | Refused |
+|---|---|---|---|---|
+| `cronbachs_alpha` | B | 1,461 | 1,151 | 310 `MeasurementError` |
+| `split_half_reliability` | B | 1,461 | 662 | 799 `MeasurementError` |
+| `score_dimension` | B | 1,052 | 778 | 274 `MeasurementError` |
+| `likert_midpoint` | B | 269 | 269 | — |
+| `raw_to_t_score` | B | 4,500 | 1,756 | 2,744 `InvalidParameter` |
+| `profile_distance` / `profile_similarity` | B | 564 / 564 | all | — |
+| `BigFiveProfile::to_json` / `from_json` | A | 63 / 455 | 63 texts, 234 read | 221 `Deserialize` (9 under row 16) |
+| `ItemResponse::to_json` / `from_json` | A | 87 / 440 | 87 texts, 237 read | 203 `Deserialize` (9 under row 16) |
+| `BigFiveDimension::to_json` / `from_json` | A | 5 / 104 | 5 texts, 26 read | 78 `Deserialize` |
+
+The matrix is written as Rust's `&[Vec<f32>]`: `v:k`, then each item as `v:n` and its scores (each the f32's exact
+widening). The grid covers:
+- 1.1.0's tests and both benches;
+- every shape from 0 × 0 to 7 × 7, on Likert, quarter-point and wide-range f32 data;
+- a non-finite score at each position, and ∞ and −∞ in one respondent;
+- the zero-variance threshold for the totals and for each half, found by bisection over f32 bit patterns, six
+  patterns either way;
+- split halves whose correlation rounds to just below, at and just above −1 (40 data sets each);
+- reverse keys at n, past n and at or past 2⁶³, duplicated;
+- f32's 2²⁴ + 1 and its overflow;
+- similarity's 1e-15 cut-off from both sides.
+
+**Two models.** Model 2 was written by a separate agent from the Rust source alone. It compares all 14 functions,
+7 public and 7 private, token for token with its own transcription. It reads the eight literals, both structs'
+fields and the enum's variants from the source. Its arithmetic is exact rationals rounded once per operation, with
+the reverse key in binary32. It agreed on every row of the first corpus and found no misreading by model 1, and it
+listed ten inputs that no row reached, each now in the grid and required:
+- the one place where `sum`'s −0.0 seed reaches an output, `profile_similarity((1, −0, −0, −0, −0), (−0, 1, 1, 1, 1))`
+  = −0.0;
+- `score_dimension`'s +0.0 total over −0.0 scores;
+- a split-half r_half that rounds past 1;
+- similarities that round past ±1, an orthogonal pair, a NaN magnitude beside one below the cut-off;
+- `50 + −50 = +0.0` in the T-score, ∞ − ∞ in the distance;
+- four check-order cases.
+
+It now requires 123 branch points and check-order cases, all reached. It notes the corpus writes NaN as `fff8…` where
+its model writes `7ff8…`, which class A and B allow. Mutated in its own scratch copy, it fails rows each time: the
+reverse key in f64, either zero-variance test on the other normalisation, the Spearman-Brown `<`, the cut-off's `<=`,
+the T-score's grouping, a 2ε tolerance.
+
+**Tamper tests on the port** (each restored). All 15 changes fail rows:
+
+| Change | Rows failed |
+|---|---|
+| the zero-variance tolerance 4ε written 2ε | 306 |
+| the zero-variance `<=` written `<` | 3 |
+| alpha's total variance over n, not n − 1 | 1,151 |
+| the Spearman-Brown refusal `<=` written `<` | 129 |
+| the reverse key in f64, not f32 | 164 |
+| the reverse-key range check `>=` written `>` | 112 |
+| the T-score's `10·d / sd` written `d / sd · 10` | 172 |
+| similarity's cut-off `<` written `<=` | 3 |
+| alpha's `k / (k − 1)` written `1 / (1 − 1/k)` | 108 |
+| the distance summed from the last dimension | 59 |
+| an odd item count's last item into half 2 | 112 |
+| the halves' scales swapped | 187 |
+| the totals' scale kept at 0 | 174 |
+| `score_dimension`'s total seeded −0.0 | 1 |
+| similarity's dot seeded +0.0 | 1 |
+
+**Harness:** `15 modules, 0 failing | rows: 225492 ok, 0 failed, 0 measured, 0 pending, 870 accepted`, one line on
+ELF, `--bounds`, PE and aarch64. `scripts/gates.sh`: all steps exit 0 (201 s); execution coverage 118 of 118 public
+functions.
+
+**Tests:**
+- `tests/psychometrics.tcyr` has 71 checks:
+  - all 25 of psychometrics.rs's tests, the matrices written flat;
+  - the matrix's shape;
+  - `score_dimension`'s slices and f32: 2²⁴ + 1 = 2²⁴, so 1 reverses to 2²⁴ − 1, and f32 overflow gives Ok(+∞);
+  - `likert_midpoint`'s words, the profiles' null pointers and the cut-off at exactly 1e-15;
+  - the pool path at 300 respondents, and the JSON edges.
+- The ledger carries 273 of 422 tests, and surface parity maps 184 items in 13 modules.
+- `tests/bodh.fcyr` reads 22 kinds: 66,000 documents a pass, 2,728 accepted and round-tripped.
+
+**Bench** (`tests/psychometrics.bcyr`, x86_64, at a load average of 4.5):
+
+| Twin | Rust | Cyrius | Ratio |
+|---|---|---|---|
+| `cronbachs_alpha`, 5 × 10 | 118.70 ns | 663 ns | 5.6× |
+| `profile_distance` | 2.17 ns | 20 ns | 9.2× |
+| `split_half_reliability`, 10 × 50 | 255.07 ns | 1,845 ns | 7.2× |
+
+The reliabilities first measured 775 ns and 2.82 µs. They added each item into the totals in memory, one item at a
+time, then made a pass per check. Now each respondent's totals or halves are summed down the items in a local, in
+1.1.0's order, so the bits are the same. `validate_sums`, the totals' sum and the zero-variance scale are taken in
+that pass. Split-half sums both halves in one pass; a pass per half measured 2.35 µs. Each variant was measured in
+alternation in one binary.
+
+**P7** (`p7_closed_forms.py psychometrics`; the truths exact rationals, with one 256-bit sqrt for split-half, the
+distance and the similarity):
+
+| Function | A study's range | Notes |
+|---|---|---|
+| `cronbachs_alpha` | 354 ulp; 12.5 ulp where alpha ≥ 0.5 (90 % within 2) | 554 ulp over uncorrelated items (alpha ≈ 0) |
+| `split_half_reliability` | 4.69 ulp | |
+| `score_dimension` | 0.4 ulp | non-integer scores: f32's reverse key, by design (D8) |
+| `likert_midpoint` | 0 ulp | |
+| `raw_to_t_score` | 47 ulp, 99.1 % within 1 | near T = 0 |
+| `profile_distance` | 1.38 ulp | |
+| `profile_similarity` | 3.92 ulp | scores below 1e-154 underflow their squares |
+
+- **Alpha near 0** and **the T-score near 0** each subtract nearly equal quantities: `1 − Σ var_i / var_total` and
+  `50 + 10·(raw − mean)/sd`. Both problems are as ill-conditioned in their inputs, and the absolute error stays a few
+  ulp of 1 and of 50. Recorded, not proposed, as for d′ and c near 0.
+- **`score_dimension`** reverse-keys in f32, as 1.1.0 does (plan D8). On the golden rows' non-integer and extreme
+  scores that is far from the exact `max + 1 − score`; on integer Likert scales it is exact.
+
+### 7d. M4 complete (2026-12-03)
+
+| Module | Golden rows | Rust tests carried | Twins (Cyrius ÷ Rust) |
+|---|---|---|---|
+| bayesian | 31,671 | 29 / 29 | 3 (2.7–8.4×) |
+| perception | 9,686 | 13 / 13 | 2 (7.2–8.4×) |
+| psychometrics | 11,025 | 25 / 25 | 3 (5.6–9.2×) |
+
+The corpus is 225,492 rows ok and 870 accepted (ADR 0002 rows 8 and 16) on ELF, `--bounds`, PE and aarch64. The ledger
+carries 273 of 422 Rust tests and surface parity maps 184 items in 13 modules.
+
+What M4 changed for every later milestone:
+- **f32:** the item matrix is a flat f32 array, and `max_score` the first f32 parameter. f32 arithmetic happens only
+  in f32 locals.
+- **Accumulation order:** a sum Rust builds item by item into a per-respondent `Vec` may be taken one respondent at a
+  time, in the same order, with the later checks folded into that pass.
+- **Divergences:** ADR 0002 row 22 (an infallible u32 function gives NaN for a word that is no u32). Rows 6, 18 and
+  20 extended to the matrix's shape, `score_dimension`'s slices and struct parameters.
+- **Model 2:** each part's was written by a separate agent from the Rust source alone. Across 52,382 rows in three
+  modules it found no misreading by model 1. The cases it found missing (three in bayesian, ten in psychometrics)
+  are now in the grids.
+
+P7's 2.1 candidates from M4 are in the roadmap: the Bayesian log-odds route near a zero result, and M0's probit.
+Psychometrics adds none.

@@ -11,10 +11,11 @@ worse than a few ulp is a 2.1 candidate.
     python3 -I -B scripts/probes/p7_closed_forms.py [module ...]     # default: every module listed below
 
 M2 part 1: psychophysics; part 2: learning; part 3: decision; part 4: irt; part 5: bridge. M3 part 1: cognition;
-part 2: memory; part 3: attention. M4 part 1: bayesian; part 2: perception. Each later part adds
-its module's truths."""
+part 2: memory; part 3: attention. M4 part 1: bayesian; part 2: perception; part 3: psychometrics. Each later part
+adds its module's truths."""
 import ctypes
 import math
+from fractions import Fraction
 import struct
 import sys
 from pathlib import Path
@@ -33,6 +34,7 @@ from emit import m_learning as LRN  # noqa: E402
 from emit import m_memory as MEM  # noqa: E402
 from emit import m_perception as PER  # noqa: E402
 from emit import m_psychophysics as PSY  # noqa: E402
+from emit import m_psychometrics as PSM  # noqa: E402
 from emit.model import Refusal  # noqa: E402
 
 # ── MPFR at 256 bits ──
@@ -521,6 +523,77 @@ def t_dprime(h, fa):                             # Φ⁻¹(h) − Φ⁻¹(f)
 def t_criterion(h, fa):                          # −(Φ⁻¹(h) + Φ⁻¹(f)) / 2
     _invnorm(1, h); _invnorm(2, fa); W.op("add", 0, 1, 2)
     _m.mpfr_mul_2si(B(_REGS[0]), B(_REGS[0]), -1, R); W.op("neg", 0, 0)
+
+
+def _set_frac(k, q):                             # register k: the rational q at 256 bits (one rounding)
+    W.u(k, q.numerator); W.u(6, q.denominator); W.op("div", k, k, 6)
+
+
+def _var_exact(xs):                              # the sample variance, exact
+    n = len(xs)
+    m = sum(xs) / n
+    return sum((x - m) * (x - m) for x in xs) / (n - 1)
+
+
+def t_alpha(items):                              # (k / (k − 1)) · (1 − Σ var_i / var_total), exact
+    k, n = len(items), len(items[0])
+    fs = [[Fraction(x) for x in it] for it in items]
+    totals = [sum(fs[i][j] for i in range(k)) for j in range(n)]
+    vt = _var_exact(totals)
+    if vt == 0:
+        return SKIP
+    _set_frac(0, Fraction(k, k - 1) * (1 - sum(_var_exact(it) for it in fs) / vt))
+    return None
+
+
+def t_split(items):                              # 2r / (1 + r), r the halves' correlation at 256 bits
+    n = len(items[0])
+    h = [[sum(Fraction(it[j]) for it in items[p::2]) for j in range(n)] for p in (0, 1)]
+    mx, my = sum(h[0]) / n, sum(h[1]) / n
+    cov = sum((x - mx) * (y - my) for x, y in zip(h[0], h[1]))
+    vv = sum((x - mx) ** 2 for x in h[0]) * sum((y - my) ** 2 for y in h[1])
+    if vv == 0:
+        return SKIP
+    _set_frac(1, vv); W.op("sqrt", 1, 1); _set_frac(2, cov); W.op("div", 1, 2, 1)       # r
+    _m.mpfr_set_ui(B(_REGS[2]), 1, R); W.op("add", 2, 2, 1)                             # 1 + r
+    if _m.mpfr_sgn(B(_REGS[2])) <= 0:
+        return SKIP
+    _m.mpfr_mul_2si(B(_REGS[1]), B(_REGS[1]), 1, R); W.op("div", 0, 1, 2)
+    return None
+
+
+def t_score_dim(items, rev, max_score):          # the mean of the items, each reversed one max + 1 − score exactly
+    keyed = {k & ((1 << 64) - 1) for k in rev}
+    adj = [Fraction(max_score) + 1 - Fraction(x) if j in keyed else Fraction(x) for j, x in enumerate(items)]
+    _set_frac(0, sum(adj) / len(items))
+    return None
+
+
+def t_likert(lo, hi):                            # (min + max) / 2, exact
+    _set_frac(0, Fraction(lo + hi, 2))
+    return None
+
+
+def t_tscore(raw, m, sd):                        # 50 + 10 · (raw − mean) / sd, exact
+    _set_frac(0, 50 + 10 * (Fraction(raw) - Fraction(m)) / Fraction(sd))
+    return None
+
+
+def t_distance(*ab):                             # √Σ (a_i − b_i)², the sum exact
+    _set_frac(0, sum((Fraction(x) - Fraction(y)) ** 2 for x, y in zip(ab[:5], ab[5:]))); W.op("sqrt", 0, 0)
+    return None
+
+
+def t_similarity(*ab):                           # a·b / √(|a|²·|b|²), exact under the root; the 1e-15 cut-off guarded
+    a, b = ab[:5], ab[5:]
+    for v in (a, b):
+        if math.sqrt(sum(x * x for x in v)) < 1e-15:
+            return SKIP
+    sa = sum(Fraction(x) ** 2 for x in a)
+    sb = sum(Fraction(x) ** 2 for x in b)
+    _set_frac(1, sa * sb); W.op("sqrt", 1, 1)
+    _set_frac(2, sum(Fraction(x) * Fraction(y) for x, y in zip(a, b))); W.op("div", 0, 2, 1)
+    return None
 
 
 W = Wide()
@@ -1035,9 +1108,105 @@ def perception():
     report("d_prime", "h = f·(1 + j·2^-k), f = 0.3", errs, zt)
 
 
+MODEL_PSYCHOMETRICS = {
+    "cronbachs_alpha": (PSM.cronbachs_alpha, t_alpha),
+    "split_half_reliability": (PSM.split_half_reliability, t_split),
+    "score_dimension": (PSM.score_dimension, t_score_dim),
+    "likert_midpoint": (PSM.likert_midpoint, t_likert),
+    "raw_to_t_score": (PSM.raw_to_t_score, t_tscore),
+    "profile_distance": (lambda *ab: PSM.profile_distance(ab[:5], ab[5:]), t_distance),
+    "profile_similarity": (lambda *ab: PSM.profile_similarity(ab[:5], ab[5:]), t_similarity),
+}
+
+
+def golden_psychometrics():
+    """{fn: [(args, output)]} for psychometrics' Ok rows with a finite output, the matrices and lists rebuilt from
+    their `v:` counts."""
+    def fv(tok):
+        return struct.unpack("<d", struct.pack("<Q", int(tok[2:], 16)))[0]
+
+    out = {}
+    path = ROOT / "tests" / "golden" / "psychometrics.tsv"
+    for line in path.read_text(encoding="utf-8").split("\n")[5:]:
+        if not line:
+            continue
+        fn, cls, ins, outs, _ = line.split("\t")
+        name = fn.split("::", 1)[1]
+        if name not in MODEL_PSYCHOMETRICS or not outs.startswith("f:"):
+            continue
+        y = fv(outs)
+        if not math.isfinite(y):
+            continue
+        toks = ins.split(" ")
+        if name in ("cronbachs_alpha", "split_half_reliability"):
+            k, at, items = int(toks[0][2:]), 1, []
+            for _ in range(k):
+                n = int(toks[at][2:])
+                items.append([fv(x) for x in toks[at + 1:at + 1 + n]])
+                at += 1 + n
+            args = (items,)
+        elif name == "score_dimension":
+            n = int(toks[0][2:])
+            items = [fv(x) for x in toks[1:1 + n]]
+            m = int(toks[1 + n][2:])
+            rev = [int(x[2:]) for x in toks[2 + n:2 + n + m]]
+            args = (items, rev, fv(toks[-1]))
+        else:
+            args = tuple(fv(x) if x.startswith("f:") else int(x[2:]) & ((1 << 64) - 1) for x in toks)
+        out.setdefault(name, []).append((args, y))
+    return out
+
+
+def psychometrics():
+    import random
+    g = random.Random(0x70CB)
+    f32 = PSM.S.to_f32
+
+    def likert_matrix(k, n, noise):
+        theta = [g.gauss(0.0, 1.0) for _ in range(n)]
+        return [[f32(float(min(5, max(1, round(3.0 + th + g.gauss(0.0, noise)))))) for th in theta] for _ in range(k)]
+
+    def profile():
+        return [g.uniform(1.0, 5.0) for _ in range(5)]
+
+    study = {
+        "cronbachs_alpha": [((likert_matrix(g.randint(2, 12), g.randint(10, 80), g.uniform(0.3, 2.0)),), None)
+                            for _ in range(600)],
+        "split_half_reliability": [((likert_matrix(g.randint(4, 12), g.randint(10, 80), g.uniform(0.3, 2.0)),), None)
+                                   for _ in range(600)],
+        "score_dimension": [(([f32(float(g.randint(1, 5))) for _ in range(10)], [g.randint(0, 9) for _ in range(3)],
+                              5.0), None) for _ in range(3000)],
+        "likert_midpoint": [((g.randint(0, 10), g.randint(0, 10)), None) for _ in range(1000)],
+        "raw_to_t_score": [((g.uniform(1.0, 5.0), g.uniform(2.0, 4.0), g.uniform(0.5, 1.5)), None) for _ in range(5000)],
+        "profile_distance": [(tuple(profile() + profile()), None) for _ in range(5000)],
+        "profile_similarity": [(tuple(profile() + profile()), None) for _ in range(5000)],
+    }
+    rows = golden_psychometrics()
+    for name in MODEL_PSYCHOMETRICS:
+        errs, zt = measure(name, study[name], MODEL_PSYCHOMETRICS)
+        report(name, "a study's range", errs, zt)
+        errs, zt = measure(name, rows.get(name, []), MODEL_PSYCHOMETRICS)
+        report(name, "golden rows", errs, zt)
+    # A usable scale: alpha ≥ 0.5 (the study's range reaches toward 0 as the noise grows).
+    usable = []
+    while len(usable) < 600:
+        m = likert_matrix(g.randint(2, 12), g.randint(10, 80), g.uniform(0.3, 2.0))
+        try:
+            if PSM.cronbachs_alpha(m) >= 0.5:
+                usable.append(((m,), None))
+        except Refusal:
+            pass
+    errs, zt = measure("cronbachs_alpha", usable, MODEL_PSYCHOMETRICS)
+    report("cronbachs_alpha", "a usable scale (alpha >= 0.5)", errs, zt)
+    # Alpha near 0: Σ var_i ≈ var_total, the items uncorrelated, so 1 − Σ var_i / var_total cancels.
+    flat = [((likert_matrix(g.randint(2, 6), g.randint(10, 40), 40.0),), None) for _ in range(600)]
+    errs, zt = measure("cronbachs_alpha", flat, MODEL_PSYCHOMETRICS)
+    report("cronbachs_alpha", "uncorrelated items (alpha ≈ 0)", errs, zt)
+
+
 MODULES = {"psychophysics": psychophysics, "learning": learning, "decision": decision, "irt": irt, "bridge": bridge,
            "cognition": cognition, "memory": memory, "attention": attention, "bayesian": bayesian,
-           "perception": perception}
+           "perception": perception, "psychometrics": psychometrics}
 
 
 def main(argv):

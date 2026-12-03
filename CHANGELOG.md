@@ -198,6 +198,20 @@ functional spec, frozen in `rust-old/`; the oracle is Python with MPFR, and no R
   - **Golden rows:** `perception.tsv`, 9,686 rows. The corpus is 214,485 rows ok and 852 accepted on three targets.
   - **Tests:** all 13 of perception.rs's tests are carried in `tests/perception.tcyr`, and the fuzz harness reads
     SignalDetection and GestaltPrinciple.
+- M4 part 3: psychometrics. **M4 is complete.**
+  - **Module:** `src/psychometrics.cyr` ports Cronbach's alpha and split-half reliability (with 1.1.0's scale-aware
+    zero-variance test), the Likert midpoint, Big Five scoring with f32 reverse-keying, the T-score, and profile
+    distance and similarity. `BdhItemResponse` (two f32s) and `BdhBigFiveProfile` (five f64s) have JSON codecs both
+    ways. `src/psychometrics_data.cyr` holds `BdhBigFiveDimension`, generated, with its JSON codec.
+  - **The item matrix:** a flat row-major f32 array of k items × n respondents, `(items, k, n)`, its shape checked
+    first ([ADR 0002](docs/adr/0002-port-api-divergences.md) row 6). The per-respondent totals and halves use the
+    caller's frame up to 128 and 64 respondents, and the work-table pool past that.
+  - **Divergence rows:** row 22 is new: `likert_midpoint` gives NaN for a word that is no u32. Row 20 is extended to
+    struct parameters: a null profile gives NaN. Row 18 names `score_dimension`'s two slices.
+  - **Golden rows:** `psychometrics.tsv`, 11,025 rows. The corpus is 225,492 rows ok and 870 accepted on
+    three targets.
+  - **Tests:** all 25 of psychometrics.rs's tests are carried in `tests/psychometrics.tcyr`, and the fuzz harness reads
+    ItemResponse, BigFiveProfile and BigFiveDimension.
 
 ### Fixed
 
@@ -214,6 +228,10 @@ functional spec, frozen in `rust-old/`; the oracle is Python with MPFR, and no R
   (Rust 8.23). Every closed form is 2–25 ns faster (`docs/benchmarks-rust-v-cyrius.md`).
 - M3 part 1: `attention_bottleneck` sorts a list of up to 32 saliences in its frame by a stable insertion sort, not by
   a merge sort in a work-table claim: 259 → 130 ns on 1.1.0's eight-stimulus bench (Rust 42.15 ns), the same rows.
+- M4 part 3: the reliabilities sum each respondent down the items in a local, in 1.1.0's order, with
+  `validate_sums`, the totals' sum and `is_zero_variance`'s scale taken in the same pass. On 1.1.0's benches alpha
+  (5 × 10) goes from 775 to 663 ns (Rust 118.70 ns) and split-half (10 × 50) from 2.82 to 1.85 µs (Rust 255.07 ns),
+  with the same rows.
 
 ## [1.1.0] - 2026-12-01
 

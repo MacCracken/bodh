@@ -50,9 +50,9 @@ Rust.
 | `motivation/goal_gradient` | M5 | 3.23 | — | — |
 | `perception/criterion_c` | M4 | 17.73 | 127 | 7.2× |
 | `perception/d_prime` | M4 | 14.68 | 123 | 8.4× |
-| `psychometrics/cronbachs_alpha` | M4 | 118.70 | — | — |
-| `psychometrics/profile_distance` | M4 | 2.17 | — | — |
-| `psychometrics/split_half_reliability_10x50` | M4 | 255.07 | — | — |
+| `psychometrics/cronbachs_alpha` | M4 | 118.70 | 663 | 5.6× |
+| `psychometrics/profile_distance` | M4 | 2.17 | 20 | 9.2× |
+| `psychometrics/split_half_reliability_10x50` | M4 | 255.07 | 1,845 | 7.2× |
 | `psychophysics/fitts_law` | M2 | 5.59 | 29 | 5.2× |
 | `psychophysics/fitts_law_shannon` | M2 | 5.67 | 131 | 23.1× |
 | `psychophysics/hicks_law` | M2 | 5.75 | 27 | 4.7× |
@@ -118,3 +118,11 @@ Rust.
   rates fall in the probit's central region, so each call is four degree-7 Horner folds and two divisions, no `ln`. A
   9-argument Horner helper measured 155 ns for `d_prime`, one function a coefficient table 134 ns, and the folds written
   out in place 123 ns (the three measured in alternation); the last is kept.
+- **M4 part 3, psychometrics** (2026-12-03): 3 of 3 twins, 5.6–9.2× Rust, at a load average of 4.5; none calls a
+  transcendental. The reliabilities first measured 775 ns (alpha, 5 × 10) and 2.82 µs (split-half, 10 × 50), adding
+  each item's scores into the respondents' totals in memory, one item at a time, then a pass per check. Summing each
+  respondent down the items in a local, in the same order (so the same bits), with `validate_sums`, the totals' sum
+  and `is_zero_variance`'s scale taken in that pass, brings alpha to 663 ns and split-half to 1.85 µs, its two halves
+  summed in one pass (a pass per half measured 2.35 µs). Each variant was measured in alternation in one binary.
+  `profile_distance` (20 ns) is five differences, a sum of squares and a sqrt. **M4 is complete: 8 of 8 twins,
+  2.7–9.2× Rust; 37 of 48 twins so far.**

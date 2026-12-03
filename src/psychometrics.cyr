@@ -1,0 +1,560 @@
+# psychometrics.cyr — measuring psychological constructs (port of Rust 1.1.0's src/psychometrics.rs): Cronbach's alpha
+# and split-half reliability, Likert midpoints, Big Five scoring and norming, and profile distance and similarity.
+#
+# Each function is 1.1.0's, in its operation order and check order. All of it is arithmetic (`+ − × ÷` and the IEEE
+# sqrt), so every golden row is class B at 0 ulp. A fallible function returns a value-form Result (ADR 0002 row 1).
+#
+# The item matrix (1.1.0's `&[Vec<f32>]`) is a flat row-major f32 array of k items × n respondents, `(items, k, n)`:
+# item i's score from respondent j is the f32 at items + (i·n + j)·4 (ADR 0002 row 6, plan D8). Items of different
+# lengths can't be expressed, so 1.1.0's ragged refusal has no counterpart. The scores stay f32, and
+# `score_dimension` reverse-keys in f32 as 1.1.0 does: `max_score + 1 − score` is two binary32 roundings.
+#
+# The per-respondent totals and halves (1.1.0's `vec![0.0; n]`) live in the function's frame up to
+# _BDH_PSYCHOMETRICS_FRAME bytes and come from the work-table pool past that (src/pool.cyr; plan §8.3), given back on
+# every return path; Err(OutOfMemory) when the pool can't supply them, where Rust's `vec!` aborts.
+#
+# BigFiveDimension's members and names are generated into src/psychometrics_data.cyr.
+
+# Scratch up to this many bytes (the totals' n f64s, or the halves' 2n) stays in the caller's frame: 128 respondents
+# for alpha, 64 for split-half, which covers 1.1.0's benches (10 and 50 respondents) without a pool claim.
+const _BDH_PSYCHOMETRICS_FRAME = 1024;
+
+# Rust's `ItemResponse`: an item response with its confidence, 8 bytes, two f32s in 1.1.0's field order.
+struct BdhItemResponse {
+    # Score for this item (e.g., 1-5 on Likert scale).
+    score: f32;
+    # Confidence in the response (0.0-1.0).
+    confidence: f32;
+}
+
+# Rust's `BigFiveProfile`: Big Five trait profile, scores on each dimension, 40 bytes, five f64s in 1.1.0's field order.
+struct BdhBigFiveProfile {
+    # Openness to experience (raw score).
+    openness: f64;
+    # Conscientiousness (raw score).
+    conscientiousness: f64;
+    # Extraversion (raw score).
+    extraversion: f64;
+    # Agreeableness (raw score).
+    agreeableness: f64;
+    # Neuroticism (raw score).
+    neuroticism: f64;
+}
+
+# ── internal helpers ──
+
+# BDH_ERR_INVALID_PARAMETER for a matrix shape no caller can hold: a negative k or n, a null items with k·n > 0, or
+# k·n·4 bytes past 2^63 − 1 (ADR 0002 rows 6 and 18); else BDH_ERR_NONE.
+#must_use
+#pure
+fn _bdh_psychometrics_shape(items, k, n): i64 {
+    if (k < 0 || n < 0) { return BDH_ERR_INVALID_PARAMETER; }
+    var cells = _bdh_sz_mul(k, n);
+    if (_bdh_sz_mul(cells, 4) < 0) { return BDH_ERR_INVALID_PARAMETER; }
+    if (items == 0 && cells > 0) { return BDH_ERR_INVALID_PARAMETER; }
+    return BDH_ERR_NONE;
+}
+
+# 1.1.0's `is_zero_variance`, given the data's largest magnitude: var ≤ (4·ε·scale)², the zero test scaled to the
+# data's size so small units still pass while a constant's rounded mean does not.
+#must_use
+#pure
+fn _bdh_psychometrics_zero_var(v: f64, scale: f64): i64 {
+    var eps: f64 = _BDH_F64_EPSILON;
+    var tol: f64 = 4.0 * eps;
+    tol = tol * scale;
+    var tt: f64 = tol * tol;
+    if (v <= tt) { return 1; }
+    return 0;
+}
+
+# 1.1.0's `variance_f32`: the sample variance of the n ≥ 2 f32s at p, each widened exactly, two passes, each sum folded
+# from −0.0. (1.1.0's n < 2 branch, which gives 0, is never reached: the caller has refused n < 2 first.)
+#must_use
+fn _bdh_psychometrics_variance_f32(p, n): f64 {
+    var nf: f64 = _bdh_u64_to_f64(n);
+    var s: f64 = -0.0;
+    for (var j = 0; j < n; j = j + 1) {
+        var x: f64 = f32_to(load32(p + j * 4));
+        s = s + x;
+    }
+    var mean: f64 = s / nf;
+    var ss: f64 = -0.0;
+    for (var j2 = 0; j2 < n; j2 = j2 + 1) {
+        var x2: f64 = f32_to(load32(p + j2 * 4));
+        var d: f64 = x2 - mean;
+        ss = ss + d * d;
+    }
+    var r: f64 = ss / (nf - 1.0);
+    return r;
+}
+
+# The n respondents' totals into out: each summed down the k items in order from +0.0, the order 1.1.0's
+# `vec![0.0; n]` and its `+=` per item give it, one respondent at a time, which keeps the sum in a local. 1.1.0's
+# checks ride along: 0 for a total that is not finite (`validate_sums`), else 1, with the totals' sum at acc, folded
+# from −0.0 as `sum` folds it, and their largest magnitude at acc + 8 (`is_zero_variance`'s scale: every total is
+# finite by then, so `f64::max`'s NaN rule never applies, and its ties keep the same value). Measured on 1.1.0's bench,
+# alpha 775 → 676 ns against a pass per item and then a pass per check.
+#must_use
+fn _bdh_psychometrics_totals(items, k, n, out, acc): i64 {
+    var stride = n * 4;
+    var total: f64 = -0.0;
+    var scale: f64 = 0.0;
+    for (var j = 0; j < n; j = j + 1) {
+        var t: f64 = 0.0;
+        var p = items + j * 4;
+        for (var i = 0; i < k; i = i + 1) {
+            var x: f64 = f32_to(load32(p));
+            t = t + x;
+            p = p + stride;
+        }
+        if (_bdh_is_finite(t) == 0) { return 0; }
+        store64(out + j * 8, t);
+        total = total + t;
+        var at: f64 = f64_abs(t);
+        if (at > scale) { scale = at; }
+    }
+    store64(acc, total);
+    store64(acc + 8, scale);
+    return 1;
+}
+
+# The n respondents' half sums into h1 (items 0, 2, 4, …) and h2 (items 1, 3, 5, …), each summed in item order from
+# +0.0 as 1.1.0's `+=` per item gives it, both in one pass down each respondent's column; with
+# `_bdh_psychometrics_totals`'s checks: 0 for a sum that is not finite, else 1, with each half's sum and largest
+# magnitude at ax and ay (and + 8). Measured on 1.1.0's 10 × 50 bench, 2.82 → 1.86 µs against a pass per item.
+#must_use
+fn _bdh_psychometrics_halves(items, k, n, h1, h2, ax, ay): i64 {
+    var stride = n * 4;
+    var jump = stride + stride;
+    var tot1: f64 = -0.0;
+    var tot2: f64 = -0.0;
+    var sc1: f64 = 0.0;
+    var sc2: f64 = 0.0;
+    for (var j = 0; j < n; j = j + 1) {
+        var s1: f64 = 0.0;
+        var s2: f64 = 0.0;
+        var p = items + j * 4;
+        var i = 0;
+        while (i + 1 < k) {
+            var a: f64 = f32_to(load32(p));
+            var b: f64 = f32_to(load32(p + stride));
+            s1 = s1 + a;
+            s2 = s2 + b;
+            p = p + jump;
+            i = i + 2;
+        }
+        if (i < k) {
+            var c: f64 = f32_to(load32(p));
+            s1 = s1 + c;
+        }
+        if (_bdh_is_finite(s1) == 0 || _bdh_is_finite(s2) == 0) { return 0; }
+        store64(h1 + j * 8, s1);
+        store64(h2 + j * 8, s2);
+        tot1 = tot1 + s1;
+        tot2 = tot2 + s2;
+        var a1: f64 = f64_abs(s1);
+        var a2: f64 = f64_abs(s2);
+        if (a1 > sc1) { sc1 = a1; }
+        if (a2 > sc2) { sc2 = a2; }
+    }
+    store64(ax, tot1);
+    store64(ax + 8, sc1);
+    store64(ay, tot2);
+    store64(ay + 8, sc2);
+    return 1;
+}
+
+# 1.1.0's `pearson_correlation_f64` over the n ≥ 2 f64s at x and at y, whose sums and largest magnitudes
+# `_bdh_psychometrics_halves` left at ax and ay: Ok(r), or Err(MeasurementError) for its `None` (either series has zero
+# variance by the scaled test).
+#must_use
+fn _bdh_psychometrics_pearson(x, y, n, ax, ay): Result {
+    var nf: f64 = _bdh_u64_to_f64(n);
+    var sx: f64 = load64(ax);
+    var sy: f64 = load64(ay);
+    var mean_x: f64 = sx / nf;
+    var mean_y: f64 = sy / nf;
+    var cov: f64 = 0.0;
+    var var_x: f64 = 0.0;
+    var var_y: f64 = 0.0;
+    for (var j = 0; j < n; j = j + 1) {
+        var xi: f64 = load64(x + j * 8);
+        var yi: f64 = load64(y + j * 8);
+        var dx: f64 = xi - mean_x;
+        var dy: f64 = yi - mean_y;
+        cov = cov + dx * dy;
+        var_x = var_x + dx * dx;
+        var_y = var_y + dy * dy;
+    }
+    var scale_x: f64 = load64(ax + 8);
+    var scale_y: f64 = load64(ay + 8);
+    if (_bdh_psychometrics_zero_var(var_x, scale_x) == 1 || _bdh_psychometrics_zero_var(var_y, scale_y) == 1) {
+        return Err(BDH_ERR_MEASUREMENT_ERROR);
+    }
+    var vv: f64 = var_x * var_y;
+    var sq: f64 = f64_sqrt(vv);
+    var r: f64 = cov / sq;
+    return Ok(r);
+}
+
+# ── reliability ──
+
+# Rust's `cronbachs_alpha`: internal consistency reliability, `alpha = (k / (k − 1)) · (1 − Σ var_i / var_total)`, over
+# the f32 item matrix of k items × n respondents at items (row-major; ADR 0002 row 6). Alpha ≥ 0.7 is generally
+# considered acceptable, ≥ 0.8 good. Err(InvalidParameter) for a shape no caller can hold (a negative k or n, a null
+# items with k·n > 0); Err(MeasurementError) for fewer than 2 items, fewer than 2 respondents, a score that is not
+# finite, or a total score variance of zero (scaled to the totals' size); Err(OutOfMemory) when the totals' work table
+# can't be had.
+#must_use
+fn bdh_cronbachs_alpha(items, k, n): Result {
+    var e = _bdh_psychometrics_shape(items, k, n);
+    if (e != BDH_ERR_NONE) { return Err(e); }
+    if (k < 2) { return Err(BDH_ERR_MEASUREMENT_ERROR); }
+    if (n < 2) { return Err(BDH_ERR_MEASUREMENT_ERROR); }
+    var sum_item_var: f64 = 0.0;
+    for (var i = 0; i < k; i = i + 1) {
+        var vi: f64 = _bdh_psychometrics_variance_f32(items + i * n * 4, n);
+        sum_item_var = sum_item_var + vi;
+    }
+    var small[1024];
+    var totals = &small;
+    var slot = 0 - 1;
+    var bytes = n * 8;
+    if (bytes > _BDH_PSYCHOMETRICS_FRAME) {
+        var b, s = _bdh_scratch_take(bytes);
+        if (b == 0) { return Err(BDH_ERR_OUT_OF_MEMORY); }
+        totals = b;
+        slot = s;
+    }
+    var acc[16];
+    if (_bdh_psychometrics_totals(items, k, n, totals, &acc) == 0) {
+        _bdh_scratch_give(totals, slot);
+        return Err(BDH_ERR_MEASUREMENT_ERROR);
+    }
+    # 1.1.0's `variance_f64` of the totals, their sum already folded
+    var nf: f64 = _bdh_u64_to_f64(n);
+    var sum: f64 = load64(&acc);
+    var mean: f64 = sum / nf;
+    var ss: f64 = -0.0;
+    for (var j = 0; j < n; j = j + 1) {
+        var x: f64 = load64(totals + j * 8);
+        var d: f64 = x - mean;
+        ss = ss + d * d;
+    }
+    _bdh_scratch_give(totals, slot);
+    var var_total: f64 = ss / (nf - 1.0);
+    var big: f64 = load64(&acc + 8);
+    if (_bdh_psychometrics_zero_var(var_total, big) == 1) { return Err(BDH_ERR_MEASUREMENT_ERROR); }
+    var k_f: f64 = _bdh_u64_to_f64(k);
+    var scale: f64 = k_f / (k_f - 1.0);
+    var ratio: f64 = sum_item_var / var_total;
+    var rest: f64 = 1.0 - ratio;
+    var alpha: f64 = scale * rest;
+    return Ok(alpha);
+}
+
+# Rust's `split_half_reliability`: the correlation between the odd and even halves of a test (items 0, 2, 4, … against
+# 1, 3, 5, …, each half summed per respondent), stepped up with the Spearman-Brown prophecy formula
+# `r_full = 2 · r_half / (1 + r_half)`, over the f32 item matrix of k items × n respondents at items (row-major; ADR
+# 0002 row 6). With an odd item count the halves differ by one item and the estimate is approximate; r_half < −1/3
+# steps up below −1, which signals a mis-keyed scale. Err(InvalidParameter) for a shape no caller can hold;
+# Err(MeasurementError) for fewer than 4 items, fewer than 2 respondents, a score that is not finite, a half with zero
+# variance, or r_half ≤ −1; Err(OutOfMemory) when the halves' work table can't be had.
+#must_use
+fn bdh_split_half_reliability(items, k, n): Result {
+    var e = _bdh_psychometrics_shape(items, k, n);
+    if (e != BDH_ERR_NONE) { return Err(e); }
+    if (k < 4) { return Err(BDH_ERR_MEASUREMENT_ERROR); }
+    if (n < 2) { return Err(BDH_ERR_MEASUREMENT_ERROR); }
+    var small[1024];
+    var half1 = &small;
+    var slot = 0 - 1;
+    var bytes = n * 16;                             # below 2^63: the shape check bounds k·n·4 with k ≥ 4
+    if (bytes > _BDH_PSYCHOMETRICS_FRAME) {
+        var b, s = _bdh_scratch_take(bytes);
+        if (b == 0) { return Err(BDH_ERR_OUT_OF_MEMORY); }
+        half1 = b;
+        slot = s;
+    }
+    var half2 = half1 + n * 8;
+    var ax[16];
+    var ay[16];
+    if (_bdh_psychometrics_halves(items, k, n, half1, half2, &ax, &ay) == 0) {
+        _bdh_scratch_give(half1, slot);
+        return Err(BDH_ERR_MEASUREMENT_ERROR);
+    }
+    var t2, v2 = _bdh_psychometrics_pearson(half1, half2, n, &ax, &ay);
+    _bdh_scratch_give(half1, slot);
+    if (is_ok(t2) == 0) { return Err(v2); }
+    var r_half: f64 = v2;
+    var den: f64 = 1.0 + r_half;
+    if (den <= 0.0) { return Err(BDH_ERR_MEASUREMENT_ERROR); }
+    var num: f64 = 2.0 * r_half;
+    var r: f64 = num / den;
+    return Ok(r);
+}
+
+# Rust's `likert_midpoint`: a Likert scale's midpoint, `(min + max) / 2` for the u32 bounds lo and hi, exact. NaN for a
+# word outside u32's [0, 2^32) (ADR 0002 row 22).
+#must_use
+#pure
+fn bdh_likert_midpoint(lo, hi): f64 {
+    if (lo < 0 || lo > 4294967295 || hi < 0 || hi > 4294967295) {
+        var nan: f64 = _BDH_F64_NAN;
+        return nan;
+    }
+    var a: f64 = f64_from(lo);
+    var b: f64 = f64_from(hi);
+    var s: f64 = a + b;
+    var r: f64 = s / 2.0;
+    return r;
+}
+
+# ── Big Five scoring and norming ──
+
+# 1 when word i is among the nr words at reverse_keyed.
+#must_use
+fn _bdh_psychometrics_keyed(reverse_keyed, nr, i): i64 {
+    for (var m = 0; m < nr; m = m + 1) {
+        if (load64(reverse_keyed + m * 8) == i) { return 1; }
+    }
+    return 0;
+}
+
+# Rust's `score_dimension`: a Big Five dimension's score, the mean of the n f32 item scores at items, each item whose
+# index is among the nr words at reverse_keyed reversed as `max_score + 1 − score` in f32, as 1.1.0 computes it. Reverse
+# keying assumes the scale starts at 1 (1–5, 1–7, …); for a 0-based scale (0–4) pass max_score − 1. An index may repeat
+# (it reverses once). Err(InvalidParameter) for a null items with n > 0, a null reverse_keyed with nr > 0, or a
+# negative n or nr (ADR 0002 row 18); then Err(MeasurementError) for no items, a max_score that is not finite, a
+# reverse-keyed index at or past n (a word read as a usize, so a negative one too), or an item score that is not
+# finite, in that order. A reversed score can overflow f32 to ±∞, which 1.1.0 returns as is.
+#must_use
+fn bdh_score_dimension(items, n, reverse_keyed, nr, max_score: f32): Result {
+    if (n < 0 || (items == 0 && n > 0)) { return Err(BDH_ERR_INVALID_PARAMETER); }
+    if (nr < 0 || (reverse_keyed == 0 && nr > 0)) { return Err(BDH_ERR_INVALID_PARAMETER); }
+    if (n == 0) { return Err(BDH_ERR_MEASUREMENT_ERROR); }
+    var mw: f64 = f32_to(max_score);
+    if (_bdh_is_finite(mw) == 0) { return Err(BDH_ERR_MEASUREMENT_ERROR); }
+    for (var m = 0; m < nr; m = m + 1) {
+        var idx = load64(reverse_keyed + m * 8);
+        if (idx < 0 || idx >= n) { return Err(BDH_ERR_MEASUREMENT_ERROR); }
+    }
+    for (var j = 0; j < n; j = j + 1) {
+        var x: f64 = f32_to(load32(items + j * 4));
+        if (_bdh_is_finite(x) == 0) { return Err(BDH_ERR_MEASUREMENT_ERROR); }
+    }
+    var one: f32 = f32_from(1.0);
+    var top: f32 = max_score + one;
+    var total: f64 = 0.0;
+    for (var i = 0; i < n; i = i + 1) {
+        var w: f64 = f32_to(load32(items + i * 4));
+        if (_bdh_psychometrics_keyed(reverse_keyed, nr, i) == 1) {
+            var score: f32 = w;
+            var adj: f32 = top - score;
+            w = f32_to(adj);
+        }
+        total = total + w;
+    }
+    var nf: f64 = _bdh_u64_to_f64(n);
+    var r: f64 = total / nf;
+    return Ok(r);
+}
+
+# Rust's `raw_to_t_score`: a raw score as a T-score on population norms, `T = 50 + 10 · (raw − mean) / std_dev` (mean
+# 50, SD 10 in the norming population). Err(InvalidParameter) if raw, then norm_mean, is not finite, or norm_std is not
+# positive and finite. An overflow to ±∞ is returned as is, as in 1.1.0.
+#must_use
+#pure
+fn bdh_raw_to_t_score(raw: f64, norm_mean: f64, norm_std: f64): Result {
+    var e = _bdh_validate_finite(raw);
+    if (e != BDH_ERR_NONE) { return Err(e); }
+    e = _bdh_validate_finite(norm_mean);
+    if (e != BDH_ERR_NONE) { return Err(e); }
+    e = _bdh_validate_positive(norm_std);
+    if (e != BDH_ERR_NONE) { return Err(e); }
+    var d: f64 = raw - norm_mean;
+    var z: f64 = 10.0 * d;
+    z = z / norm_std;
+    var t: f64 = 50.0 + z;
+    return Ok(t);
+}
+
+# Rust's `profile_distance`: the Euclidean distance between two Big Five profiles, `√(Σ (a_i − b_i)²)` over the five
+# dimensions in field order, for personality similarity between individuals or to a prototype. NaN for a null profile
+# (ADR 0002 row 20).
+#must_use
+fn bdh_profile_distance(a: *BdhBigFiveProfile, b: *BdhBigFiveProfile): f64 {
+    if (a == 0 || b == 0) {
+        var nan: f64 = _BDH_F64_NAN;
+        return nan;
+    }
+    var d_o: f64 = a.openness - b.openness;
+    var d_c: f64 = a.conscientiousness - b.conscientiousness;
+    var d_e: f64 = a.extraversion - b.extraversion;
+    var d_a: f64 = a.agreeableness - b.agreeableness;
+    var d_n: f64 = a.neuroticism - b.neuroticism;
+    var acc: f64 = d_o * d_o + d_c * d_c + d_e * d_e + d_a * d_a + d_n * d_n;
+    var r: f64 = f64_sqrt(acc);
+    return r;
+}
+
+# Rust's `profile_similarity`: the cosine similarity of two Big Five profiles' raw score vectors, in [−1, 1], 1 when
+# they are proportional. Not a profile-shape correlation: it is sensitive to elevation, and for all-positive scores
+# never negative ((1,2,3,4,5) against (5,4,3,2,1) is 35/55 = 0.636). 0.0 when either vector's length is below 1e-15
+# (all zeros); each sum folds from −0.0, as Rust's `sum`. NaN for a null profile (ADR 0002 row 20).
+#must_use
+fn bdh_profile_similarity(a: *BdhBigFiveProfile, b: *BdhBigFiveProfile): f64 {
+    if (a == 0 || b == 0) {
+        var nan: f64 = _BDH_F64_NAN;
+        return nan;
+    }
+    var a0: f64 = a.openness;
+    var a1: f64 = a.conscientiousness;
+    var a2: f64 = a.extraversion;
+    var a3: f64 = a.agreeableness;
+    var a4: f64 = a.neuroticism;
+    var b0: f64 = b.openness;
+    var b1: f64 = b.conscientiousness;
+    var b2: f64 = b.extraversion;
+    var b3: f64 = b.agreeableness;
+    var b4: f64 = b.neuroticism;
+    var dot: f64 = -0.0;
+    dot = dot + a0 * b0 + a1 * b1 + a2 * b2 + a3 * b3 + a4 * b4;
+    var sa: f64 = -0.0;
+    sa = sa + a0 * a0 + a1 * a1 + a2 * a2 + a3 * a3 + a4 * a4;
+    var sb: f64 = -0.0;
+    sb = sb + b0 * b0 + b1 * b1 + b2 * b2 + b3 * b3 + b4 * b4;
+    var mag_a: f64 = f64_sqrt(sa);
+    var mag_b: f64 = f64_sqrt(sb);
+    if (mag_a < 0.000000000000001 || mag_b < 0.000000000000001) { return 0.0; }
+    var den: f64 = mag_a * mag_b;
+    var r: f64 = dot / den;
+    return r;
+}
+
+# ── JSON (ADR 0004) ──
+
+impl BdhItemResponse {
+    # Appends the response's serde_json text, `{"score":4.0,"confidence":0.8}`: its two f32 fields in order, each with
+    # f32's shortest digits, `null` for NaN and ±∞. BDH_ERR_NONE, BDH_ERR_OUT_OF_MEMORY when sb can't grow, or
+    # BDH_ERR_INVALID_PARAMETER for a null response or builder.
+    #must_use
+    fn to_json(self, sb): i64 {
+        if (self == 0 || sb == 0) { return BDH_ERR_INVALID_PARAMETER; }
+        var s: f32 = self.score;
+        var c: f32 = self.confidence;
+        var e = _bdh_json_w_key(sb, "score", 1);
+        if (e == BDH_ERR_NONE) { e = _bdh_json_w_f32(sb, s); }
+        if (e == BDH_ERR_NONE) { e = _bdh_json_w_key(sb, "confidence", 0); }
+        if (e == BDH_ERR_NONE) { e = _bdh_json_w_f32(sb, c); }
+        if (e == BDH_ERR_NONE) { e = _bdh_json_w_lit(sb, "}"); }
+        return e;
+    }
+}
+
+# An ItemResponse document's two f32 fields, by serde derive's struct rules, into out (8 bytes), written only when
+# both read.
+#must_use
+fn _bdh_item_response_from_doc(doc, out): i64 {
+    var names[16];
+    store64(&names, "score");
+    store64(&names + 8, "confidence");
+    var slots[16];
+    var e = _bdh_json_struct(_bdh_json_root(doc), &names, 2, &slots);
+    if (e != BDH_ERR_NONE) { return e; }
+    var vals[16];
+    e = _bdh_json_f32(doc, load64(&slots), &vals);
+    if (e == BDH_ERR_NONE) { e = _bdh_json_f32(doc, load64(&slots + 8), &vals + 8); }
+    if (e != BDH_ERR_NONE) { return e; }
+    store32(out, load32(&vals));
+    store32(out + 4, load32(&vals + 8));
+    return BDH_ERR_NONE;
+}
+
+# Reads an ItemResponse document, buf[0, len), into out: the map form `{"score":…,"confidence":…}` (unknown members
+# skipped) or the sequence form `[s, c]`, each field any JSON number rounded once to f32 (refused past f32's range), as
+# serde_json does. BDH_ERR_NONE, BDH_ERR_DESERIALIZE for any document serde_json refuses (ADR 0002 row 16 for bayan's
+# whole-document refusals), BDH_ERR_OUT_OF_MEMORY, or BDH_ERR_INVALID_PARAMETER for a null out, a null buffer with
+# len > 0 or a negative len. out is written only on success.
+#must_use
+fn BdhItemResponse_from_json(out: *BdhItemResponse, buf, len): i64 {
+    if (out == 0) { return BDH_ERR_INVALID_PARAMETER; }
+    return _bdh_json_decode(buf, len, &_bdh_item_response_from_doc, out);
+}
+
+impl BdhBigFiveProfile {
+    # Appends the profile's serde_json text, `{"openness":3.5,"conscientiousness":4.0,…}`: its five f64 fields in
+    # order, each f64's shortest text, `null` for NaN and ±∞. BDH_ERR_NONE, BDH_ERR_OUT_OF_MEMORY when sb can't grow, or
+    # BDH_ERR_INVALID_PARAMETER for a null profile or builder.
+    #must_use
+    fn to_json(self, sb): i64 {
+        if (self == 0 || sb == 0) { return BDH_ERR_INVALID_PARAMETER; }
+        var o: f64 = self.openness;
+        var c: f64 = self.conscientiousness;
+        var x: f64 = self.extraversion;
+        var a: f64 = self.agreeableness;
+        var n: f64 = self.neuroticism;
+        var e = _bdh_json_w_key(sb, "openness", 1);
+        if (e == BDH_ERR_NONE) { e = _bdh_json_w_f64(sb, o); }
+        if (e == BDH_ERR_NONE) { e = _bdh_json_w_key(sb, "conscientiousness", 0); }
+        if (e == BDH_ERR_NONE) { e = _bdh_json_w_f64(sb, c); }
+        if (e == BDH_ERR_NONE) { e = _bdh_json_w_key(sb, "extraversion", 0); }
+        if (e == BDH_ERR_NONE) { e = _bdh_json_w_f64(sb, x); }
+        if (e == BDH_ERR_NONE) { e = _bdh_json_w_key(sb, "agreeableness", 0); }
+        if (e == BDH_ERR_NONE) { e = _bdh_json_w_f64(sb, a); }
+        if (e == BDH_ERR_NONE) { e = _bdh_json_w_key(sb, "neuroticism", 0); }
+        if (e == BDH_ERR_NONE) { e = _bdh_json_w_f64(sb, n); }
+        if (e == BDH_ERR_NONE) { e = _bdh_json_w_lit(sb, "}"); }
+        return e;
+    }
+}
+
+# A BigFiveProfile document's five f64 fields, by serde derive's struct rules, into out, written only when all read.
+#must_use
+fn _bdh_big_five_profile_from_doc(doc, out): i64 {
+    var names[40];
+    store64(&names, "openness");
+    store64(&names + 8, "conscientiousness");
+    store64(&names + 16, "extraversion");
+    store64(&names + 24, "agreeableness");
+    store64(&names + 32, "neuroticism");
+    var slots[40];
+    var e = _bdh_json_struct(_bdh_json_root(doc), &names, 5, &slots);
+    if (e != BDH_ERR_NONE) { return e; }
+    var vals[40];
+    for (var k = 0; k < 5; k = k + 1) {
+        if (e == BDH_ERR_NONE) { e = _bdh_json_f64(load64(&slots + k * 8), &vals + k * 8); }
+    }
+    if (e != BDH_ERR_NONE) { return e; }
+    _bdh_copy_words(out, &vals, 5);
+    return BDH_ERR_NONE;
+}
+
+# Reads a BigFiveProfile document, buf[0, len), into out: the map form (unknown members skipped) or the sequence form
+# of five numbers, each any JSON number (null refused), as serde_json does. BDH_ERR_NONE, BDH_ERR_DESERIALIZE for any
+# document serde_json refuses (ADR 0002 row 16 for bayan's whole-document refusals), BDH_ERR_OUT_OF_MEMORY, or
+# BDH_ERR_INVALID_PARAMETER for a null out, a null buffer with len > 0 or a negative len. out is written only on
+# success.
+#must_use
+fn BdhBigFiveProfile_from_json(out: *BdhBigFiveProfile, buf, len): i64 {
+    if (out == 0) { return BDH_ERR_INVALID_PARAMETER; }
+    return _bdh_json_decode(buf, len, &_bdh_big_five_profile_from_doc, out);
+}
+
+# Appends a BigFiveDimension's serde_json text, its unit variant `"Openness"`. BDH_ERR_NONE, BDH_ERR_OUT_OF_MEMORY, or
+# BDH_ERR_INVALID_PARAMETER for a value that is no member or a null builder (ADR 0002 row 17).
+#must_use
+fn bdh_big_five_dimension_to_json(v, sb): i64 {
+    return _bdh_json_w_enum(sb, bdh_big_five_dimension_name(v));
+}
+
+# Reads a BigFiveDimension document, buf[0, len): Ok(the member) for `"Name"` or `{"Name":null}`,
+# Err(BDH_ERR_DESERIALIZE) for any document serde_json refuses, Err(BDH_ERR_OUT_OF_MEMORY), or
+# Err(BDH_ERR_INVALID_PARAMETER) for a null buffer with len > 0 or a negative len.
+#must_use
+fn bdh_big_five_dimension_from_json(buf, len): Result {
+    var t, v = _bdh_json_read_enum(buf, len, &bdh_big_five_dimension_name, _BDH_BIG_FIVE_DIMENSION_COUNT);
+    if (is_ok(t) == 0) { return Err(v); }
+    return Ok(v);
+}

@@ -1,0 +1,92 @@
+# psychometrics.bcyr — twins of 1.1.0's three psychometrics criterion benches (rust-old/benches/benchmarks.rs), same
+# names and arguments: alpha over 5 items × 10 respondents, the distance between two fixed profiles, and split-half
+# over 10 items × 50 respondents (score `(i·7 + j·3) mod 5 + 1`). The matrices are flat and row-major f32 (ADR 0002 row
+# 6). Every result goes into a sink the loop's end reads, as criterion's `black_box` keeps Rust's. The Rust column is
+# in docs/benchmarks-rust-v-cyrius.md.
+
+include "tests/lib.cyr"
+
+var BM_N = 1000000;
+
+# Writes x, rounded to f32, as the k-th f32 at p.
+fn _b_put32(p, k, x: f64) {
+    var y: f32 = x;
+    store32(p + k * 4, y);
+    return 0;
+}
+
+# Writes 1.1.0's bench item `base + [0, 1, 2, 3, 4, 2, 1, 3, 0, 4]` as item i (ten respondents).
+fn _b_item(p, i, base: f64) {
+    var steps[80];
+    store64(&steps, 0);
+    store64(&steps + 8, 1);
+    store64(&steps + 16, 2);
+    store64(&steps + 24, 3);
+    store64(&steps + 32, 4);
+    store64(&steps + 40, 2);
+    store64(&steps + 48, 1);
+    store64(&steps + 56, 3);
+    store64(&steps + 64, 0);
+    store64(&steps + 72, 4);
+    for (var j = 0; j < 10; j = j + 1) {
+        var s: f64 = f64_from(load64(&steps + j * 8));
+        var x: f64 = base + s;
+        _b_put32(p, i * 10 + j, x);
+    }
+    return 0;
+}
+
+# Runs 1.1.0's psychometrics benches.
+fn main(): i64 {
+    alloc_init();
+    var sink = 0;
+    var fsink: f64 = 0.0;
+
+    var alpha[200];
+    _b_item(&alpha, 0, 1.0);
+    _b_item(&alpha, 1, 1.1);
+    _b_item(&alpha, 2, 0.9);
+    _b_item(&alpha, 3, 1.0);
+    _b_item(&alpha, 4, 1.2);
+    var b1 = bench_new("psychometrics/cronbachs_alpha");
+    bench_batch_start(b1);
+    for (var i = 0; i < BM_N; i = i + 1) {
+        var t1, v1 = bdh_cronbachs_alpha(&alpha, 5, 10);
+        sink = sink + t1 + v1;
+    }
+    bench_batch_stop(b1, BM_N);
+    bench_report(b1);
+
+    var pa: BdhBigFiveProfile = BdhBigFiveProfile { 3.5, 4.0, 2.5, 3.8, 2.0 };
+    var pb: BdhBigFiveProfile = BdhBigFiveProfile { 4.0, 3.0, 3.5, 2.8, 3.0 };
+    var b2 = bench_new("psychometrics/profile_distance");
+    bench_batch_start(b2);
+    for (var j = 0; j < BM_N; j = j + 1) {
+        var d: f64 = bdh_profile_distance(&pa, &pb);
+        fsink = fsink + d;
+    }
+    bench_batch_stop(b2, BM_N);
+    bench_report(b2);
+
+    var split = alloc(10 * 50 * 4);
+    for (var si = 0; si < 10; si = si + 1) {
+        for (var sj = 0; sj < 50; sj = sj + 1) {
+            var sv: f64 = f64_from((si * 7 + sj * 3) % 5 + 1);
+            _b_put32(split, si * 50 + sj, sv);
+        }
+    }
+    var b3 = bench_new("psychometrics/split_half_reliability_10x50");
+    bench_batch_start(b3);
+    for (var k = 0; k < BM_N; k = k + 1) {
+        var t3, v3 = bdh_split_half_reliability(split, 10, 50);
+        sink = sink + t3 + v3;
+    }
+    bench_batch_stop(b3, BM_N);
+    bench_report(b3);
+
+    if (sink == 7 || fsink == 7.0) { println("sink"); }
+    return 0;
+}
+
+var rc = main();
+sys_exit_group(rc);

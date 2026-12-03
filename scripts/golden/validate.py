@@ -43,7 +43,13 @@ Written apart from gen.py on purpose, with other methods wherever there is a cho
   its exact decimal; probit's Horner folds round each product and each sum (no fused multiply-add), its ln is MPFR's,
   its sqrt irt's, and the rows must reach the closest arguments either side of `|q| <= 0.425` and of `r <= 5.0`, below
   ½ and above ½; SignalDetection's text and documents are checked as irt's struct's, GestaltPrinciple's rows by
-  UnitEnumRows.
+  UnitEnumRows. psychometrics' fns, its private helpers too, are matched likewise, is_zero_variance's `4.0`, the
+  T-score's `50.0` and `10.0`, likert's and Spearman-Brown's `2.0`, score_dimension's f32 `1.0` and profile_similarity's
+  `1e-15` read there; score_dimension's `max_score + 1.0 - score` is binary32 arithmetic, each operation rounded once by
+  round_rational's F32 (overflow to ±∞ included); the zero-variance tests are 1.1.0's own (the totals' sample variance,
+  each half's bare Σd², against (4ε · max|x|)²) and the rows must reach both sides of each within a factor of 2; an
+  `&[Vec<f32>]` row is a k × n matrix (a ragged one is a corpus defect, ADR 0002 row 6); ItemResponse's f32 and
+  BigFiveProfile's f64 texts and documents are checked as cognition's structs', BigFiveDimension's rows by UnitEnumRows.
 
 Every module's rows are also checked for format: header, row count, classes, and the class each fn must have."""
 import math
@@ -57,7 +63,7 @@ sys.path.insert(0, str(HERE))
 import mpfr_ref  # noqa: E402
 
 MODULES = ["constants", "math", "error", "json", "psychophysics", "learning", "decision", "irt", "bridge",
-           "cognition", "memory", "attention", "bayesian", "perception"]
+           "cognition", "memory", "attention", "bayesian", "perception", "psychometrics"]
 U64 = (1 << 64) - 1
 
 # ── tokens ──
@@ -5366,6 +5372,844 @@ def check_perception(root, rows, notes):
     return fails, read
 
 
+# psychometrics.rs, one fn each, its private helpers too: comparisons by f_cmp on the bit patterns, `.abs()` by f_abs,
+# f64::max by rust_maxmin_safe, every f64 `+ − × ÷` exact and rounded once, `math::powi(x, 2)` the correctly rounded x²
+# (ieee_square, which is `x * x`), math::sqrt irt_sqrt with IEEE's specials, Iterator::sum rust_sum (from −0.0), the
+# `vec![0.0_f64; n]` and `let mut … = 0.0` accumulators from +0.0, `usize as f64` and `u32 as f64` usize_as_f64, an
+# f32's `as f64` exact. score_dimension's `max_score + 1.0 - score` is f32 arithmetic: each of its two operations exact,
+# then rounded once to binary32 (round_rational's F32, overflowing to ±∞), and only then widened. psychometrics_from_
+# source matches each fn's whole text, signature to closing brace, token for token against rust-old/src (strings blank)
+# and reads there, as PM_LIT placeholders, is_zero_variance's `4.0`, raw_to_t_score's `50.0` and `10.0`, likert's and
+# Spearman-Brown's `2.0`, score_dimension's f32 `1.0` and profile_similarity's two `1e-15`; ItemResponse's and
+# BigFiveProfile's fields (struct_fields) and BigFiveDimension's variants (unit_enum_from_source, no table) likewise.
+# Facts of 1.1.0's text the model keeps: cronbachs_alpha's zero-variance test takes the sample variance of the totals
+# (ss ÷ (n − 1)), pearson_correlation_f64's takes the bare sums of squares Σdx², each against (4ε · max|x|)²; the
+# accumulators that start at +0.0 (the totals, the halves, sum_item_var, cov, score_dimension's total) can never end
+# at −0.0, while the −0.0-seeded sums (the means, ss, profile_similarity's dot) can; validate_sums, not a scan of the
+# scores, refuses a non-finite score (an f32 cannot overflow the f64 sums, so a NaN or ±∞ always reaches one); the
+# reverse-keyed path has no finiteness check after the f32 arithmetic (f32::MAX + 1 − (−f32::MAX) is Ok(+∞)), nor has
+# raw_to_t_score after its quotient; ragged items are not in the corpus (ADR 0002 row 6: the port takes a k × n matrix).
+
+PM = "psychometrics::"
+PM_SRC = {}             # filled by check_psychometrics: the PM_LITS values read from the source
+PM_LIT = ("id", "LITERAL")      # in a PM_SOURCE text, a placeholder for one float literal, read from the source
+ME = "E:MeasurementError"
+PM_SOURCE = {  # fn: its whole text as 1.1.0 writes it (strings blank)
+    "cronbachs_alpha": """pub fn cronbachs_alpha(items: &[Vec<f32>]) -> Result<f64> {
+        let k = items.len();
+        if k < 2 { return Err(BodhError::MeasurementError("".into(),)); }
+        let n = items[0].len();
+        if n < 2 { return Err(BodhError::MeasurementError("".into(),)); }
+        validate_item_lengths(items, n)?;
+        let mut sum_item_var = 0.0_f64;
+        for item in items { sum_item_var += variance_f32(item); }
+        let mut totals = vec![0.0_f64; n];
+        for item in items { for (j, &score) in item.iter().enumerate() { totals[j] += score as f64; } }
+        validate_sums(&totals)?;
+        let var_total = variance_f64(&totals);
+        if is_zero_variance(var_total, &totals) { return Err(BodhError::MeasurementError("".into(),)); }
+        let k_f = k as f64;
+        Ok((k_f / (k_f - 1.0)) * (1.0 - sum_item_var / var_total)) }""",
+    "split_half_reliability": """pub fn split_half_reliability(items: &[Vec<f32>]) -> Result<f64> {
+        if items.len() < 4 { return Err(BodhError::MeasurementError("".into(),)); }
+        let n = items[0].len();
+        if n < 2 { return Err(BodhError::MeasurementError("".into(),)); }
+        validate_item_lengths(items, n)?;
+        let mut half1 = vec![0.0_f64; n];
+        let mut half2 = vec![0.0_f64; n];
+        for (i, item) in items.iter().enumerate() {
+            let target = if i % 2 == 0 { &mut half1 } else { &mut half2 };
+            for (j, &score) in item.iter().enumerate() { target[j] += score as f64; } }
+        validate_sums(&half1)?;
+        validate_sums(&half2)?;
+        let r_half = pearson_correlation_f64(&half1, &half2)
+            .ok_or_else(|| BodhError::MeasurementError("".into()))?;
+        if 1.0 + r_half <= 0.0 { return Err(BodhError::MeasurementError("".into(),)); }
+        Ok(LITERAL * r_half / (1.0 + r_half)) }""",
+    "likert_midpoint": """pub fn likert_midpoint(min: u32, max: u32) -> f64 { (min as f64 + max as f64) / LITERAL }""",
+    "score_dimension": """pub fn score_dimension(items: &[f32], reverse_keyed: &[usize], max_score: f32)
+            -> Result<f64> {
+        if items.is_empty() { return Err(BodhError::MeasurementError("".into(),)); }
+        if !max_score.is_finite() { return Err(BodhError::MeasurementError(format!(""))); }
+        if let Some(&bad) = reverse_keyed.iter().find(|&&i| i >= items.len()) {
+            return Err(BodhError::MeasurementError(format!("", items.len()))); }
+        validate_scores(items, "")?;
+        let mut total = 0.0_f64;
+        for (i, &score) in items.iter().enumerate() {
+            let adjusted = if reverse_keyed.contains(&i) { (max_score + LITERAL - score) as f64 }
+                else { score as f64 };
+            total += adjusted; }
+        Ok(total / items.len() as f64) }""",
+    "raw_to_t_score": """pub fn raw_to_t_score(raw: f64, norm_mean: f64, norm_std: f64) -> Result<f64> {
+        crate::error::validate_finite(raw, "")?;
+        crate::error::validate_finite(norm_mean, "")?;
+        crate::error::validate_positive(norm_std, "")?;
+        Ok(LITERAL + LITERAL * (raw - norm_mean) / norm_std) }""",
+    "profile_distance": """pub fn profile_distance(a: &BigFiveProfile, b: &BigFiveProfile) -> f64 {
+        let d_o = a.openness - b.openness;
+        let d_c = a.conscientiousness - b.conscientiousness;
+        let d_e = a.extraversion - b.extraversion;
+        let d_a = a.agreeableness - b.agreeableness;
+        let d_n = a.neuroticism - b.neuroticism;
+        math::sqrt(d_o * d_o + d_c * d_c + d_e * d_e + d_a * d_a + d_n * d_n) }""",
+    "profile_similarity": """pub fn profile_similarity(a: &BigFiveProfile, b: &BigFiveProfile) -> f64 {
+        let a_vec = [a.openness, a.conscientiousness, a.extraversion, a.agreeableness, a.neuroticism,];
+        let b_vec = [b.openness, b.conscientiousness, b.extraversion, b.agreeableness, b.neuroticism,];
+        let dot: f64 = a_vec.iter().zip(&b_vec).map(|(x, y)| x * y).sum();
+        let mag_a: f64 = math::sqrt(a_vec.iter().map(|x| x * x).sum::<f64>());
+        let mag_b: f64 = math::sqrt(b_vec.iter().map(|x| x * x).sum::<f64>());
+        if mag_a < LITERAL || mag_b < LITERAL { return 0.0; }
+        dot / (mag_a * mag_b) }""",
+    "validate_scores": """fn validate_scores(scores: &[f32], name: &str) -> Result<()> {
+        match scores.iter().position(|s| !s.is_finite()) {
+            Some(i) => Err(BodhError::MeasurementError(format!("", scores[i]))),
+            None => Ok(()), } }""",
+    "validate_item_lengths": """fn validate_item_lengths(items: &[Vec<f32>], n: usize) -> Result<()> {
+        if items.iter().any(|item| item.len() != n) { return Err(BodhError::MeasurementError("".into(),)); }
+        Ok(()) }""",
+    "validate_sums": """fn validate_sums(sums: &[f64]) -> Result<()> {
+        match sums.iter().position(|s| !s.is_finite()) {
+            Some(j) => Err(BodhError::MeasurementError(format!(""))),
+            None => Ok(()), } }""",
+    "is_zero_variance": """fn is_zero_variance(var: f64, data: &[f64]) -> bool {
+        let scale = data.iter().fold(0.0_f64, |m, x| m.max(x.abs()));
+        let tol = LITERAL * f64::EPSILON * scale;
+        var <= tol * tol }""",
+    "variance_f32": """fn variance_f32(data: &[f32]) -> f64 {
+        let n = data.len() as f64;
+        if n < 2.0 { return 0.0; }
+        let mean = data.iter().map(|&x| x as f64).sum::<f64>() / n;
+        let ss: f64 = data.iter().map(|&x| math::powi(x as f64 - mean, 2)).sum();
+        ss / (n - 1.0) }""",
+    "variance_f64": """fn variance_f64(data: &[f64]) -> f64 {
+        let n = data.len() as f64;
+        if n < 2.0 { return 0.0; }
+        let mean = data.iter().sum::<f64>() / n;
+        let ss: f64 = data.iter().map(|x| math::powi(x - mean, 2)).sum();
+        ss / (n - 1.0) }""",
+    "pearson_correlation_f64": """fn pearson_correlation_f64(x: &[f64], y: &[f64]) -> Option<f64> {
+        let n = x.len() as f64;
+        if n < 2.0 { return None; }
+        let mean_x = x.iter().sum::<f64>() / n;
+        let mean_y = y.iter().sum::<f64>() / n;
+        let mut cov = 0.0;
+        let mut var_x = 0.0;
+        let mut var_y = 0.0;
+        for (&xi, &yi) in x.iter().zip(y) {
+            let dx = xi - mean_x;
+            let dy = yi - mean_y;
+            cov += dx * dy;
+            var_x += dx * dx;
+            var_y += dy * dy; }
+        if is_zero_variance(var_x, x) || is_zero_variance(var_y, y) { return None; }
+        Some(cov / math::sqrt(var_x * var_y)) }""",
+}
+PM_LITS = {  # fn: the names of its PM_LIT placeholders, in text order
+    "split_half_reliability": ("sb_two",), "likert_midpoint": ("half_divisor",), "score_dimension": ("reverse_one",),
+    "raw_to_t_score": ("t_mean", "t_scale"), "profile_similarity": ("cut_a", "cut_b"),
+    "is_zero_variance": ("tol_factor",),
+}
+PM_USE = ("use crate::math; use alloc::{format, vec, vec::Vec}; use serde::{Deserialize, Serialize}; "
+          "use crate::error::{BodhError, Result};")
+PM_STRUCTS = ("ItemResponse", "BigFiveProfile")
+PM_PROFILE = ("openness", "conscientiousness", "extraversion", "agreeableness", "neuroticism")   # the texts' order
+
+
+def psychometrics_from_source(root):
+    """From rust-old/src/psychometrics.rs's library code, with lex: the `use` lines that open it (PM_USE); its items,
+    which must be the structs ItemResponse and BigFiveProfile, the enum BigFiveDimension, no impl or const, and the fns
+    of PM_SOURCE, each found once and equal token for token to its text, PM_LIT matching one float literal, read there;
+    the structs' fields (struct_fields) and the enum's variants (unit_enum_from_source, no table). Returns (the pub fns,
+    {PM_LITS name: the literal's text}, {struct: fields}, the variants)."""
+    toks = library_tokens(root, "psychometrics")
+    want = lex(PM_USE)
+    assert toks[:len(want)] == want, f"the use lines: {' '.join(v for _k, v in toks[:len(want)])}"
+    for item in ("impl", "const", "static", "trait", "macro_rules", "mod", "unsafe"):
+        assert ("id", item) not in toks, f"a `{item}` in psychometrics.rs"
+    after = lambda kw: [toks[i + 1][1] for i in range(len(toks) - 1) if toks[i] == ("id", kw)]     # noqa: E731
+    assert after("struct") == list(PM_STRUCTS), f"the structs {after('struct')}"
+    assert after("enum") == ["BigFiveDimension"], f"the enums {after('enum')}"
+    assert sorted(after("fn")) == sorted(PM_SOURCE), f"the fns {after('fn')}"
+    pub, lits = pub_fns(toks), {}
+    for name, text in PM_SOURCE.items():
+        _b, e = fn_body(toks, name)
+        k = next(i for i in range(len(toks) - 1) if toks[i] == ("id", "fn") and toks[i + 1] == ("id", name))
+        k -= toks[k - 1] == ("id", "pub")
+        want = lex(text)
+        got = toks[k:e + 1]
+        assert len(got) == len(want) and all(w == g or w == PM_LIT and g[0] == "num" for w, g in zip(want, got)), \
+            f"{name}: rust-old/src reads `{' '.join(v for _k, v in got)}`"
+        texts = [g[1] for w, g in zip(want, got) if w == PM_LIT]
+        assert len(texts) == len(PM_LITS.get(name, ())), f"{name}: {len(texts)} literals"
+        lits.update(zip(PM_LITS.get(name, ()), texts))
+    fields = {s: struct_fields(toks, s) for s in PM_STRUCTS}
+    variants, _none = unit_enum_from_source(root, "psychometrics", "BigFiveDimension", None)
+    return pub, lits, fields, variants
+
+
+def pm_sqrt(x):
+    """math::sqrt (libm's: IEEE 754): NaN and every x < 0 give NaN, ±0 and +∞ themselves, else irt_sqrt."""
+    w = bits(x)
+    if is_nan_b(w) or w >> 63 and w & ~SIGN:
+        return NAN_Q
+    if w & ~SIGN == 0 or not is_finite_b(w):
+        return x
+    return irt_sqrt(x)
+
+
+def pm_variance(data):
+    """variance_f32 and variance_f64 (the same steps; an f32's `x as f64` is exact): `n < 2.0` gives 0.0; the mean is
+    the −0.0-seeded sum ÷ n; ss sums `math::powi(x - mean, 2)` from −0.0; then ss ÷ (n − 1.0)."""
+    n = usize_as_f64(len(data))
+    if f_cmp(n, "<", 2.0):
+        return 0.0
+    mean = ieee_div(rust_sum(data), n)
+    ss = rust_sum([ieee_square(ieee_sub(x, mean)) for x in data])
+    return ieee_div(ss, ieee_sub(n, 1.0))
+
+
+def pm_zero_variance(var, data, trace):
+    """is_zero_variance: scale `.fold(0.0_f64, |m, x| m.max(x.abs()))`, tol `(4.0 * f64::EPSILON) * scale`, then
+    `var <= tol * tol`. Appends (var, tol², len) to `trace`."""
+    scale = 0.0
+    for x in data:
+        scale = rust_maxmin_safe(True, scale, f_abs(x))
+    tol = ieee_mul(ieee_mul(PM_SRC["tol_factor"], STD[("f64", "EPSILON")]), scale)
+    tol2 = ieee_mul(tol, tol)
+    trace.append((var, tol2, len(data)))
+    return f_cmp(var, "<=", tol2)
+
+
+def pm_item_checks(items, least, row):
+    """The checks that open cronbachs_alpha (`k < 2`) and split_half_reliability (`items.len() < 4`): the item count,
+    `n = items[0].len()` and `n < 2`, then validate_item_lengths. Returns n."""
+    row.step = "count"
+    if len(items) < least:
+        raise Refusal(ME)
+    n = len(items[0])
+    row.step = "respondents"
+    if n < 2:
+        raise Refusal(ME)
+    row.step = "lengths"
+    if any(len(item) != n for item in items):
+        raise Refusal(ME)
+    return n
+
+
+def pm_validate_sums(sums):
+    if any(not is_finite_b(bits(s)) for s in sums):
+        raise Refusal(ME)
+
+
+def pm_cronbachs_alpha(items, row):
+    n = pm_item_checks(items, 2, row)
+    sum_item_var = 0.0                                          # `0.0_f64`, then `+=` each item's variance in order
+    for item in items:
+        sum_item_var = ieee_add(sum_item_var, pm_variance(item), F64)
+    totals = [0.0] * n                                          # `vec![0.0_f64; n]`: +0.0
+    for item in items:
+        for j, score in enumerate(item):
+            totals[j] = ieee_add(totals[j], score, F64)
+    row.step = "sums"
+    pm_validate_sums(totals)
+    var_total = pm_variance(totals)
+    row.step = "zero variance"
+    if pm_zero_variance(var_total, totals, row.info.setdefault("zv", [])):
+        raise Refusal(ME)
+    row.step = "ok"
+    k_f = usize_as_f64(len(items))
+    # `(k_f / (k_f - 1.0)) * (1.0 - sum_item_var / var_total)`
+    return ieee_mul(ieee_div(k_f, ieee_sub(k_f, 1.0)), ieee_sub(1.0, ieee_div(sum_item_var, var_total)))
+
+
+def pm_pearson(x, y, row):
+    """pearson_correlation_f64; None for its `return None`s. `row.step` names the half whose test refuses."""
+    n = usize_as_f64(len(x))
+    if f_cmp(n, "<", 2.0):
+        return None
+    mean_x = ieee_div(rust_sum(x), n)
+    mean_y = ieee_div(rust_sum(y), n)
+    cov = var_x = var_y = 0.0                                   # `let mut cov = 0.0;` …: +0.0
+    for xi, yi in zip(x, y):
+        dx = ieee_sub(xi, mean_x)
+        dy = ieee_sub(yi, mean_y)
+        cov = ieee_add(cov, ieee_mul(dx, dy), F64)
+        var_x = ieee_add(var_x, ieee_mul(dx, dx), F64)
+        var_y = ieee_add(var_y, ieee_mul(dy, dy), F64)
+    zv = row.info.setdefault("zv", [])
+    row.step = "half1 zero variance"
+    if pm_zero_variance(var_x, x, zv):                          # `||`: half2's test runs only when half1's passes
+        return None
+    row.step = "half2 zero variance"
+    if pm_zero_variance(var_y, y, zv):
+        return None
+    return ieee_div(cov, pm_sqrt(ieee_mul(var_x, var_y)))
+
+
+def pm_split_half(items, row):
+    n = pm_item_checks(items, 4, row)
+    half1, half2 = [0.0] * n, [0.0] * n
+    for i, item in enumerate(items):
+        target = half1 if i % 2 == 0 else half2
+        for j, score in enumerate(item):
+            target[j] = ieee_add(target[j], score, F64)
+    row.step = "half1 sums"
+    pm_validate_sums(half1)
+    row.step = "half2 sums"
+    pm_validate_sums(half2)
+    r_half = pm_pearson(half1, half2, row)
+    if r_half is None:
+        raise Refusal(ME)
+    row.info["r_half"] = r_half
+    row.step = "spearman-brown"
+    if f_cmp(ieee_add(1.0, r_half, F64), "<=", 0.0):
+        raise Refusal(ME)
+    row.step = "ok"
+    return ieee_div(ieee_mul(PM_SRC["sb_two"], r_half), ieee_add(1.0, r_half, F64))   # `2.0 * r_half / (1.0 + r_half)`
+
+
+def pm_likert_midpoint(lo, hi, row):
+    return ieee_div(ieee_add(usize_as_f64(lo), usize_as_f64(hi), F64), PM_SRC["half_divisor"])
+
+
+def pm_score_dimension(items, reverse_keyed, max_score, row):
+    row.step = "empty"
+    if not items:
+        raise Refusal(ME)
+    row.step = "max_score finite"
+    if not is_finite_b(bits(max_score)):
+        raise Refusal(ME)
+    row.step = "index"
+    n = len(items)
+    if any(i & U64 >= n for i in reverse_keyed):                # a usize: the token's i64 bits read as the u64
+        raise Refusal(ME)
+    row.step = "scores"
+    if any(not is_finite_b(bits(s)) for s in items):
+        raise Refusal(ME)
+    row.step = "ok"
+    keyed = {i & U64 for i in reverse_keyed}                    # `reverse_keyed.contains(&i)`: a repeat reverses once
+    total, rev, adj = 0.0, [], []
+    for i, score in enumerate(items):
+        if i in keyed:
+            up = ieee_add(max_score, PM_SRC["reverse_one"], F32)            # f32 `max_score + 1.0`
+            adjusted = ieee_add(up, neg(score), F32)                        # f32 `… - score`, then `as f64`
+            rev.append((max_score, score, up, adjusted))
+        else:
+            adjusted = score
+        adj.append(adjusted)
+        total = ieee_add(total, adjusted, F64)                  # from `0.0_f64`: +0.0
+    row.info.update(rev=rev, adj=adj)
+    return ieee_div(total, usize_as_f64(n))
+
+
+def pm_raw_to_t_score(raw, norm_mean, norm_std, row):
+    row.check("raw finite", v_finite, raw)
+    row.check("norm_mean finite", v_finite, norm_mean)
+    row.check("norm_std finite", v_finite, norm_std)            # validate_positive: finiteness first, then `> 0.0`
+    row.step = "norm_std positive"
+    if not f_cmp(norm_std, ">", 0.0):
+        raise Refusal(IP)
+    row.step = "ok"
+    diff = ieee_sub(raw, norm_mean)
+    scaled = ieee_mul(PM_SRC["t_scale"], diff)                  # `50.0 + 10.0 * (raw - norm_mean) / norm_std`:
+    quot = ieee_div(scaled, norm_std)                           # 50.0 + ((10.0 * (raw - norm_mean)) / norm_std)
+    row.info.update(diff=diff, scaled=scaled, quot=quot)
+    return ieee_add(PM_SRC["t_mean"], quot, F64)
+
+
+def pm_profile_distance(a, b, row):
+    d = [ieee_sub(x, y) for x, y in zip(a, b)]
+    sq = [ieee_mul(x, x) for x in d]
+    s = sq[0]                                                   # `d_o * d_o + d_c * d_c + …`, left to right, unseeded
+    for t in sq[1:]:
+        s = ieee_add(s, t, F64)
+    row.info.update(d=d, sq=sq, s=s)
+    return pm_sqrt(s)
+
+
+def pm_profile_similarity(a, b, row):
+    dot = rust_sum([ieee_mul(x, y) for x, y in zip(a, b)])     # `.map(|(x, y)| x * y).sum()`: from −0.0
+    mag_a = pm_sqrt(rust_sum([ieee_mul(x, x) for x in a]))
+    mag_b = pm_sqrt(rust_sum([ieee_mul(x, x) for x in b]))
+    row.info.update(dot=dot, mag_a=mag_a, mag_b=mag_b)
+    if f_cmp(mag_a, "<", PM_SRC["cut_a"]) or f_cmp(mag_b, "<", PM_SRC["cut_b"]):
+        row.step = "cut-off"
+        return 0.0
+    row.step = "cosine"
+    return ieee_div(dot, ieee_mul(mag_a, mag_b))
+
+
+PM_FNS = {  # fn: (class, input shape, model, the error variants it can return)
+    PM + "cronbachs_alpha": ("B", "items", pm_cronbachs_alpha, {ME}),
+    PM + "split_half_reliability": ("B", "items", pm_split_half, {ME}),
+    PM + "likert_midpoint": ("B", "uu", pm_likert_midpoint, set()),
+    PM + "score_dimension": ("B", "scored", pm_score_dimension, {ME}),
+    PM + "raw_to_t_score": ("B", "fff", pm_raw_to_t_score, {IP}),
+    PM + "profile_distance": ("B", "profiles", pm_profile_distance, set()),
+    PM + "profile_similarity": ("B", "profiles", pm_profile_similarity, set()),
+}
+PM_JSON = {PM + f"{s}::{m}": "A" for s in PM_STRUCTS for m in ("to_json", "from_json")}
+PM_COUNT_EDGES = {"cronbachs_alpha": ("0 items refused", "1 item refused"),
+                  "split_half_reliability": ("0 items refused", "1 item refused", "3 items refused")}
+PM_ITEMS_EDGES = ["0 respondents refused", "1 respondent refused", "a NaN score refused", "a +inf score refused",
+                  "a -inf score refused", "+inf and -inf in one respondent (a NaN sum) refused"]
+PM_EDGES = {  # fn: the branch points and check-order cases the rows must reach (pm_edges' names)
+    "cronbachs_alpha": list(PM_COUNT_EDGES["cronbachs_alpha"]) + PM_ITEMS_EDGES + [
+        "a count refusal with a non-finite score", "a respondent refusal with a non-finite score",
+        "var_total exactly 0 refused", "0 < var_total <= tol^2 refused",
+        "0 < var_total <= tol^2 refused with var_total > f64::EPSILON (an absolute test would accept)",
+        "0 < var_total <= tol^2 refused where (n - 1)·var_total > tol^2 (a sum-of-squares test would accept)",
+        "var_total > tol^2 accepted with var_total < f64::EPSILON (small units: an absolute test would refuse)",
+        "tol^2/2 < var_total <= tol^2 refused (just inside)", "tol^2 < var_total <= 2 tol^2 accepted (just outside)",
+        "alpha < 0", "alpha +0.0", "0 < alpha < 1", "alpha 1"],
+    "split_half_reliability": list(PM_COUNT_EDGES["split_half_reliability"]) + PM_ITEMS_EDGES + [
+        "a respondent refusal with a non-finite score", "r_half > 1 (rounding)",
+        "a count refusal with a non-finite score", "half1 (an even item) non-finite refused",
+        "half2 (odd items only) non-finite refused", "half1 Σdx² exactly 0 refused", "0 < half1 Σdx² <= tol^2 refused",
+        "half2 Σdy² exactly 0 refused", "0 < half2 Σdy² <= tol^2 refused",
+        "tol^2/2 < half1 Σdx² <= tol^2 refused (just inside)", "tol^2 < half1 Σdx² <= 2 tol^2 accepted (just outside)",
+        "tol^2/2 < half2 Σdy² <= tol^2 refused (just inside)", "tol^2 < half2 Σdy² <= 2 tol^2 accepted (just outside)",
+        "a half accepted with tol^2 < Σd² <= (n - 1)·tol^2 (a variance-based test would refuse)",
+        "r_half -1 refused (1 + r_half = +0.0)", "r_half < -1 refused (rounding past -1)",
+        "-1 < r_half within 2^-40 of -1 accepted", "-1 < r_half < -1/3 (Ok below -1)", "-1/3 <= r_half < 0",
+        "r_half +0.0 (Ok +0.0)", "0 < r_half < 1", "r_half 1 (Ok 1)", "an odd item count (unequal halves) accepted"],
+    "likert_midpoint": ["0, 0 gives +0.0", "u32::MAX, u32::MAX", "min > max (not refused)", "an odd sum (a .5)"],
+    "score_dimension": [
+        "empty refused", "empty with a later refusal (check order)", "max_score NaN refused",
+        "max_score +inf refused", "max_score -inf refused", "index = n refused", "n < index < 2^63 refused",
+        "index >= 2^63 refused", "an out-of-range index with a non-finite score", "a NaN score refused",
+        "a +inf score refused", "a -inf score refused", "no reverse keys", "a reversed item",
+        "a repeated reverse index (reversed once)", "the last item (index n - 1) reversed",
+        "f32 max_score + 1.0 inexact", "f32 (max_score + 1.0) - score inexact",
+        "f32 (max_score + 1.0) - score exact to +0.0", "f32 overflow to +inf (Ok +inf)",
+        "f32 overflow to -inf (Ok -inf)", "-0.0 scores sum from +0.0 to +0.0",
+        "a non-finite max_score with an out-of-range index"],
+    "raw_to_t_score": [
+        "raw NaN refused", "raw +inf refused", "raw -inf refused", "norm_mean NaN refused", "norm_mean +inf refused",
+        "norm_mean -inf refused", "norm_std NaN refused", "norm_std +inf refused", "norm_std -inf refused",
+        "norm_std +0.0 refused", "norm_std -0.0 refused", "norm_std < 0 refused",
+        "a raw refusal with norm_std <= 0", "a norm_mean refusal with norm_std <= 0",
+        "norm_std the least subnormal accepted", "raw - norm_mean overflows (Ok ±inf)",
+        "10 × (raw - norm_mean) overflows (Ok ±inf)", "÷ norm_std overflows (Ok ±inf)", "Ok +inf", "Ok -inf",
+        "Ok 50 at raw == norm_mean", "Ok +0.0 (50 + -50)"],
+    "profile_distance": ["identical profiles: +0.0", "a NaN field: NaN", "an infinite difference: +inf",
+                         "a finite difference whose square overflows: +inf",
+                         "a nonzero difference whose square underflows", "inf - inf: NaN",
+                         "a -0.0 difference (squared +0.0)"],
+    "profile_similarity": [
+        "mag_a < 1e-15: 0.0", "mag_b < 1e-15 (mag_a not): 0.0", "an all-zero profile: 0.0",
+        "a magnitude exactly 1e-15 (computed)", "a magnitude one ulp below 1e-15: 0.0",
+        "a NaN magnitude passes the cut-off: NaN", "an infinite magnitude", "cosine 1", "cosine < 0",
+        "dot -0.0 (the -0.0-seeded sum): -0.0", "orthogonal (dot +0.0): +0.0",
+        "a NaN mag_a with mag_b below the cut-off: 0.0", "cosine > 1 (rounding)", "cosine < -1 (rounding)"],
+}
+PM_GAPS = {}  # fn: branch points worth a row that the corpus does not reach yet (reported, not failed); none now
+
+
+def pm_f32(x):
+    """x is an f32 widened: a binary32 value, or a NaN whose payload fits binary32's (its low 29 bits zero)."""
+    return isinstance(x, float) and f32_value_ok(x) and (x == x or bits(x) & ((1 << 29) - 1) == 0)
+
+
+def pm_args(fn, ins, fields):
+    """(the row's inputs as the model's arguments, None) or (None, why they are not the fn's shape): `items` is `v:k`,
+    then each item as `v:n` and its n f32s, every n alike (ADR 0002 row 6); `scored` `v:n` and n f32s, `v:m` and m
+    usizes (i64 tokens), then the f32 max_score; `uu` two u32s; `fff` three f64s; `profiles` ten f64s, each profile's
+    fields in BigFiveProfile's declaration order (read from the source), handed on in PM_PROFILE's order."""
+    shape = PM_FNS[fn][1]
+    is_v = lambda x: isinstance(x, tuple) and x[0] == "v" and x[1] >= 0          # noqa: E731
+    if shape == "items":
+        if not ins or not is_v(ins[0]):
+            return None, "no v:k"
+        c, items = 1, []
+        for _ in range(ins[0][1]):
+            if c >= len(ins) or not is_v(ins[c]):
+                return None, f"item {len(items)} has no v:n"
+            m = ins[c][1]
+            elems = ins[c + 1:c + 1 + m]
+            if len(elems) != m or not all(pm_f32(x) for x in elems):
+                return None, f"item {len(items)} is not {m} f32s"
+            items.append(list(elems))
+            c += 1 + m
+        if c != len(ins):
+            return None, "tokens past the last item"
+        if len({len(item) for item in items}) > 1:
+            return None, f"ragged items {[len(item) for item in items]} (ADR 0002 row 6: the port takes k × n)"
+        return [items], None
+    if shape == "scored":
+        if not ins or not is_v(ins[0]):
+            return None, "no v:n"
+        n = ins[0][1]
+        scores, c = ins[1:1 + n], 1 + n
+        if len(scores) != n or not all(pm_f32(x) for x in scores) or c >= len(ins) or not is_v(ins[c]):
+            return None, "not n f32s then v:m"
+        m = ins[c][1]
+        keys = ins[c + 1:c + 1 + m]
+        if len(keys) != m or not all(type(x) is int and -(1 << 63) <= x < 1 << 63 for x in keys):
+            return None, "not m usizes"
+        rest = ins[c + 1 + m:]
+        if len(rest) != 1 or not pm_f32(rest[0]):
+            return None, "no f32 max_score last"
+        return [list(scores), list(keys), rest[0]], None
+    if shape == "uu":
+        ok = len(ins) == 2 and all(type(x) is int and 0 <= x < 1 << 32 for x in ins)
+        return (list(ins), None) if ok else (None, "not two u32s")
+    if shape == "fff":
+        ok = len(ins) == 3 and all(isinstance(x, float) for x in ins)
+        return (list(ins), None) if ok else (None, "not three f64s")
+    decl = [name for name, _t in fields["BigFiveProfile"]]
+    if len(ins) != 2 * len(decl) or not all(isinstance(x, float) for x in ins):
+        return None, "not two profiles of f64s"
+    a, b = dict(zip(decl, ins[:len(decl)])), dict(zip(decl, ins[len(decl):]))
+    return [[a[f] for f in PM_PROFILE], [b[f] for f in PM_PROFILE]], None
+
+
+def pm_zv_edges(var, tol2, m, what, refused):
+    """The zero-variance names one test reaches: refused at exactly 0, or positive within the tolerance (and how that
+    compares with an absolute ε test and with the other normalisation); accepted near the threshold."""
+    e, eps = set(), STD[("f64", "EPSILON")]
+    if refused:
+        if bits(var) == 0:
+            e.add(f"{what} exactly 0 refused")
+        else:
+            e.add(f"0 < {what} <= tol^2 refused")
+            if 2 * Fraction(var) > Fraction(tol2):
+                e.add(f"tol^2/2 < {what} <= tol^2 refused (just inside)")
+            if f_cmp(var, ">", eps):
+                e.add(f"0 < {what} <= tol^2 refused with {what} > f64::EPSILON (an absolute test would accept)")
+            if what == "var_total" and Fraction(var) * (m - 1) > Fraction(tol2):
+                e.add(f"0 < {what} <= tol^2 refused where (n - 1)·{what} > tol^2 (a sum-of-squares test would accept)")
+        return e
+    if f_cmp(var, "<", eps):
+        e.add(f"{what} > tol^2 accepted with {what} < f64::EPSILON (small units: an absolute test would refuse)")
+    if Fraction(var) <= 2 * Fraction(tol2):
+        e.add(f"tol^2 < {what} <= 2 tol^2 accepted (just outside)")
+    if what != "var_total" and Fraction(var) <= Fraction(tol2) * (m - 1):
+        e.add("a half accepted with tol^2 < Σd² <= (n - 1)·tol^2 (a variance-based test would refuse)")
+    return e
+
+
+def pm_edges(name, args, outcome, want, row):
+    """The PM_EDGES (and PM_GAPS) names one row reaches, from the model's trace (`row.step`, `row.info`)."""
+    e, ok, step, info = set(), outcome == "ok", row.step, row.info
+    kind = lambda x: "NaN" if x != x else "+inf" if x == math.inf else "-inf" if x == -math.inf else None  # noqa: E731
+    if name in ("cronbachs_alpha", "split_half_reliability"):
+        (items,) = args
+        scores = [x for item in items for x in item]
+        bad = {kind(x) for x in scores} - {None}
+        if step == "count":
+            e.add(f"{len(items)} item{'s' if len(items) != 1 else ''} refused")
+            if bad:
+                e.add("a count refusal with a non-finite score")
+        elif step == "respondents":
+            e.add(f"{len(items[0])} respondent{'s' if len(items[0]) != 1 else ''} refused")
+            if bad:
+                e.add("a respondent refusal with a non-finite score")
+        elif step in ("sums", "half1 sums", "half2 sums"):
+            e.update(f"a {b} score refused" for b in bad)
+            for j in range(len(items[0])):
+                col = {kind(item[j]) for item in items}
+                if {"+inf", "-inf"} <= col and "NaN" not in col:
+                    e.add("+inf and -inf in one respondent (a NaN sum) refused")
+            if step == "half1 sums":
+                e.add("half1 (an even item) non-finite refused")
+            elif step == "half2 sums":
+                e.add("half2 (odd items only) non-finite refused")
+        for t, (var, tol2, m) in enumerate(info.get("zv", [])):
+            what = "var_total" if name == "cronbachs_alpha" else ("half1 Σdx²", "half2 Σdy²")[t]
+            refused = step.endswith("zero variance") and t == len(info["zv"]) - 1
+            e.update(pm_zv_edges(var, tol2, m, what, refused))
+        if name == "cronbachs_alpha" and ok:
+            e.add("alpha < 0" if f_cmp(want, "<", 0.0) else "alpha +0.0" if bits(want) == 0
+                  else "0 < alpha < 1" if f_cmp(want, "<", 1.0) else "alpha 1" if want == 1.0 else "alpha > 1")
+        if name == "split_half_reliability" and "r_half" in info:
+            r = info["r_half"]
+            if outcome == ME:
+                e.add("r_half -1 refused (1 + r_half = +0.0)" if r == -1.0
+                      else "r_half < -1 refused (rounding past -1)")
+            else:
+                q = Fraction(r)
+                e.add("-1 < r_half < -1/3 (Ok below -1)" if q < Fraction(-1, 3) else "-1/3 <= r_half < 0" if q < 0
+                      else "r_half +0.0 (Ok +0.0)" if q == 0 else "0 < r_half < 1" if q < 1
+                      else "r_half 1 (Ok 1)" if q == 1 else "r_half > 1 (rounding)")
+                if q + 1 <= Fraction(1, 1 << 40):
+                    e.add("-1 < r_half within 2^-40 of -1 accepted")
+                if len(items) % 2 == 1:
+                    e.add("an odd item count (unequal halves) accepted")
+    elif name == "likert_midpoint":
+        lo, hi = args
+        e.add({(0, 0): "0, 0 gives +0.0", (U32 - 1, U32 - 1): "u32::MAX, u32::MAX"}.get((lo, hi), ""))
+        if lo > hi:
+            e.add("min > max (not refused)")
+        if (lo + hi) % 2 == 1:
+            e.add("an odd sum (a .5)")
+    elif name == "score_dimension":
+        items, keys, max_score = args
+        n = len(items)
+        out = [k & U64 for k in keys if k & U64 >= n]
+        bad = {kind(x) for x in items} - {None}
+        if step == "empty":
+            e.add("empty refused")
+            if keys or not is_finite_b(bits(max_score)):
+                e.add("empty with a later refusal (check order)")
+        elif step == "max_score finite":
+            e.add(f"max_score {kind(max_score)} refused")
+            if out:
+                e.add("a non-finite max_score with an out-of-range index")
+        elif step == "index":
+            for k in out:
+                e.add("index = n refused" if k == n else "n < index < 2^63 refused" if k < 1 << 63
+                      else "index >= 2^63 refused")
+            if bad:
+                e.add("an out-of-range index with a non-finite score")
+        elif step == "scores":
+            e.update(f"a {b} score refused" for b in bad)
+        else:
+            e.add("a reversed item" if info["rev"] else "no reverse keys")
+            if len(keys) != len(set(k & U64 for k in keys)):
+                e.add("a repeated reverse index (reversed once)")
+            if n - 1 in {k & U64 for k in keys}:
+                e.add("the last item (index n - 1) reversed")
+            for m, s, up, adj in info["rev"]:
+                if Fraction(up) != Fraction(m) + Fraction(PM_SRC["reverse_one"]):
+                    e.add("f32 max_score + 1.0 inexact")
+                if math.isinf(adj):
+                    e.add(f"f32 overflow to {'+' if adj > 0 else '-'}inf (Ok {'+' if adj > 0 else '-'}inf)")
+                elif Fraction(adj) != Fraction(up) - Fraction(s):
+                    e.add("f32 (max_score + 1.0) - score inexact")
+                elif adj == 0.0:
+                    e.add("f32 (max_score + 1.0) - score exact to +0.0")
+            if info["adj"] and all(bits(x) == SIGN for x in info["adj"]) and bits(want) == 0:
+                e.add("-0.0 scores sum from +0.0 to +0.0")
+    elif name == "raw_to_t_score":
+        raw, mean, std = args
+        bad_std = not is_finite_b(bits(std)) or not f_cmp(std, ">", 0.0)
+        if step == "raw finite":
+            e.add(f"raw {kind(raw)} refused")
+            if bad_std:
+                e.add("a raw refusal with norm_std <= 0")
+        elif step == "norm_mean finite":
+            e.add(f"norm_mean {kind(mean)} refused")
+            if bad_std:
+                e.add("a norm_mean refusal with norm_std <= 0")
+        elif step == "norm_std finite":
+            e.add(f"norm_std {kind(std)} refused")
+        elif step == "norm_std positive":
+            e.add({0: "norm_std +0.0 refused", SIGN: "norm_std -0.0 refused"}.get(bits(std), "norm_std < 0 refused"))
+        else:
+            if bits(std) == 1:
+                e.add("norm_std the least subnormal accepted")
+            for key, what in (("diff", "raw - norm_mean"), ("scaled", "10 × (raw - norm_mean)"),
+                              ("quot", "÷ norm_std")):
+                if math.isinf(info[key]):
+                    e.add(f"{what} overflows (Ok ±inf)")
+                    break
+            e.add({bits(math.inf): "Ok +inf", bits(-math.inf): "Ok -inf", 0: "Ok +0.0 (50 + -50)"}.get(bits(want), ""))
+            if bits(info["diff"]) == 0 and f_cmp(raw, "==", mean):
+                e.add("Ok 50 at raw == norm_mean")
+    elif name == "profile_distance":
+        a, b = args
+        d, sq = info["d"], info["sq"]
+        if all(bits(x) == bits(y) for x, y in zip(a, b)) and all(x == x for x in a):
+            e.add("identical profiles: +0.0" if bits(want) == 0 else "")
+        if any(x != x for x in a + b):
+            e.add("a NaN field: NaN")
+        if any(math.isinf(x) and math.isinf(y) and (x > 0) == (y > 0) for x, y in zip(a, b)):
+            e.add("inf - inf: NaN")
+        if any(math.isinf(x) for x in d) and want == math.inf:
+            e.add("an infinite difference: +inf")
+        if any(math.isfinite(x) and math.isinf(s) for x, s in zip(d, sq)):
+            e.add("a finite difference whose square overflows: +inf")
+        if any(x == x and x != 0.0 and math.isfinite(x) and math.isfinite(s) and Fraction(s) < MIN_POSITIVE_Q
+               for x, s in zip(d, sq)):
+            e.add("a nonzero difference whose square underflows")
+        if any(bits(x) == SIGN for x in d):
+            e.add("a -0.0 difference (squared +0.0)")
+    elif name == "profile_similarity":
+        a, b = args
+        ma, mb, dot = info["mag_a"], info["mag_b"], info["dot"]
+        ca, cb = PM_SRC["cut_a"], PM_SRC["cut_b"]
+        if step == "cut-off":
+            if f_cmp(ma, "<", ca):
+                e.add("mag_a < 1e-15: 0.0")
+            elif ma != ma:
+                e.add("a NaN mag_a with mag_b below the cut-off: 0.0")
+            else:
+                e.add("mag_b < 1e-15 (mag_a not): 0.0")
+            if all(x == 0.0 for x in a) or all(x == 0.0 for x in b):
+                e.add("an all-zero profile: 0.0")
+            if bits(ma) == bits(ca) - 1 or bits(mb) == bits(cb) - 1:
+                e.add("a magnitude one ulp below 1e-15: 0.0")
+        else:
+            if bits(ma) == bits(ca) or bits(mb) == bits(cb):
+                e.add("a magnitude exactly 1e-15 (computed)")
+            if ma != ma or mb != mb:
+                e.add("a NaN magnitude passes the cut-off: NaN")
+            if bits(dot) == SIGN and bits(want) == SIGN:
+                e.add("dot -0.0 (the -0.0-seeded sum): -0.0")
+            if bits(dot) == 0 and bits(want) == 0:
+                e.add("orthogonal (dot +0.0): +0.0")
+            if math.isinf(ma) or math.isinf(mb):
+                e.add("an infinite magnitude")
+            if want == want:
+                e.add("cosine 1" if want == 1.0 else "cosine > 1 (rounding)" if want > 1.0
+                      else "cosine < -1 (rounding)" if want < -1.0 else "cosine < 0" if want < 0.0 else "")
+    e.discard("")
+    return e
+
+
+def check_psychometrics(root, rows, notes):
+    """Every psychometrics row re-derived bit for bit (zeros' signs included), the ADR 0002 row 16 notes placed exactly
+    (no row 8: 1.1.0 itself refuses every reverse-keyed index at or past 2^63, as out of range, in its own check order),
+    every other note a description of its call, and the grid's coverage. Returns (fails, the source read and the edges
+    reached: a description)."""
+    from urllib.parse import unquote_to_bytes
+    fails = []
+    try:
+        pub, lits, fields, variants = psychometrics_from_source(root)
+    except AssertionError as exc:
+        return [f"psychometrics.rs differs from the transcription: {exc}"], "-"
+    PM_SRC.clear()
+    PM_SRC.update({name: lit_f64(text) for name, text in lits.items() if name != "reverse_one"})
+    PM_SRC["reverse_one"] = lit_typed(lits["reverse_one"], "f32", False)
+    if set(pub) != {fn[len(PM):] for fn in PM_FNS}:
+        fails.append(f"psychometrics.rs's pub fns {sorted(pub)} differ from the modelled {sorted(PM_FNS)}")
+    if sorted(n for n, _t in fields["BigFiveProfile"]) != sorted(PM_PROFILE):
+        return fails + [f"BigFiveProfile's fields {fields['BigFiveProfile']}: the model takes {PM_PROFILE}"], "-"
+    for s, want_ty in (("BigFiveProfile", "f64"), ("ItemResponse", "f32")):
+        if any(t != want_ty for _n, t in fields[s]):
+            return fails + [f"{s}'s fields {fields[s]}: the model takes {want_ty} fields"], "-"
+        STRUCTS[s] = fields[s]
+    vnames = [n for n, _ in error_variants(root)]
+    for code in (IP, ME):
+        if code[2:] not in vnames:
+            fails.append(f"{code[2:]} is no BodhError variant in rust-old/src/error.rs")
+    dim = UnitEnumRows(PM, "BigFiveDimension", variants, {}, None)
+    seen = {}                         # fn → its outcomes ("ok", an E: token; "row", "accepted", "refused" for JSON)
+    edges = {}                        # fn's short name → the PM_EDGES names reached
+    nonfinite_json, sequence_json, f32_range = set(), set(), set()
+    reads = mapped = 0
+    for k, fn, cls, ins, outs in rows:
+        note = notes[k]
+        if "ADR 0002 row 8" in note:
+            fails.append(f"line {k}: an ADR 0002 row 8 note: {note[:50]!r}")
+        if fn in PM_FNS:
+            want_cls = PM_FNS[fn][0]
+        elif fn in PM_JSON or fn in dim.kind:
+            want_cls = "A"
+        else:
+            fails.append(f"line {k}: {fn} is not a psychometrics fn")
+            continue
+        if cls != want_cls:
+            fails.append(f"line {k}: {fn} is class {cls}, must be {want_cls}")
+        if not (note.startswith(fn + "(") or note.startswith("ADR 0002 row 16: ")):
+            fails.append(f"line {k}: the note {note[:50]!r} is not a description of the {fn} call")
+        seen.setdefault(fn, set())
+        if fn in dim.kind:
+            if len(outs) != 1:
+                fails.append(f"line {k}: {fn} has {len(outs)} outputs")
+                continue
+            seen[fn].add("row")
+            fails += dim.check(k, fn, ins, outs, note)
+            continue
+        struct, _, method = fn[len(PM):].rpartition("::")
+        if method == "from_json":
+            if len(ins) != 1 or not isinstance(ins[0], str) or not ins[0].startswith("s:"):
+                fails.append(f"line {k}: from_json takes one s: document, the row gives {ins}")
+                continue
+            doc = unquote_to_bytes(ins[0][2:])
+            want = serde_read(struct, doc)
+            reads += 1
+            if len(want) != len(outs) or not all(dc_same(a, b) for a, b in zip(want, outs)):
+                fails.append(f"line {k}: {fn}({doc[:60]!r}) recorded {outs}, model 2 reads {want}")
+            if want == ["E:Deserialize"]:
+                seen[fn].add("refused")
+                bayan = None
+                m = SerdeModel(doc)
+                try:
+                    m.value(struct)
+                    m.end()
+                except SerdeRefusal as r:
+                    if str(r) == "number out of range":
+                        f32_range.add(struct)
+            else:
+                seen[fn].add("accepted")
+                if doc.lstrip(JSON_WS)[:1] == b"[":
+                    sequence_json.add(struct)
+                bayan = bayan_refusal(doc)
+            if (bayan is not None) != note.startswith("ADR 0002 row 16"):
+                fails.append(f"line {k}: {fn}({doc[:60]!r}): bayan's refusal {bayan!r}, the note {note[:40]!r}")
+            mapped += bayan is not None
+            continue
+        if note.startswith("ADR"):
+            fails.append(f"line {k}: an ADR 0002 note on {fn}: {note[:40]!r}")
+        if method == "to_json":
+            seen[fn].add("ok")
+            fails += struct_json_fails(k, fields[struct], ins, outs)
+            if any(isinstance(x, float) and not is_finite_b(bits(x)) for x in ins):
+                nonfinite_json.add(struct)
+            continue
+        args, why = pm_args(fn, ins, fields)
+        if args is None:
+            fails.append(f"line {k}: {fn}: the inputs {ins[:8]} are not its shape: {why}")
+            continue
+        if len(outs) != 1:
+            fails.append(f"line {k}: {fn} has {len(outs)} outputs")
+            continue
+        row = ByRow()
+        try:
+            want = PM_FNS[fn][2](*args, row)
+            outcome = "ok"
+        except Refusal as r:
+            want = outcome = str(r)
+        except AssertionError as exc:
+            fails.append(f"line {k}: {fn}{tuple(ins[:8])}: {exc}")
+            continue
+        if not dc_same(want, outs[0]):                          # bit for bit, a zero's sign too; any NaN for any NaN
+            shown = ins if len(ins) <= 12 else ins[:12] + ["…"]
+            tok = lambda x: f"f:{bits(x):016x} ({x!r})" if isinstance(x, float) else repr(x)    # noqa: E731
+            fails.append(f"line {k}: {fn}{tuple(shown)} = {tok(outs[0])}, the model gives {tok(want)}")
+        seen[fn].add(outcome)
+        name = fn[len(PM):]
+        edges.setdefault(name, set()).update(pm_edges(name, args, outcome, want, row))
+    # Coverage: every fn, each outcome it can have, the edges of PM_EDGES, the structs' JSON and the enum's rows.
+    for fn in list(PM_FNS) + list(PM_JSON) + list(dim.kind):
+        if fn not in seen:
+            fails.append(f"coverage: no {fn} row")
+    for fn, (_c, _s, _m, errs) in PM_FNS.items():
+        missing = ({"ok"} | errs) - seen.get(fn, set())
+        extra = seen.get(fn, set()) - ({"ok"} | errs)
+        if missing:
+            fails.append(f"coverage: {fn} has no row for {sorted(missing)}")
+        if extra:
+            fails.append(f"coverage: {fn} returns {sorted(extra)}, which rust-old/src's code cannot")
+    for name, whats in PM_EDGES.items():
+        for what in whats:
+            if what not in edges.get(name, set()):
+                fails.append(f"coverage: no {name} row with {what}")
+    for s in PM_STRUCTS:
+        if s not in nonfinite_json:
+            fails.append(f"coverage: no {s}::to_json row with a non-finite field (written null)")
+        for what in ("accepted", "refused"):
+            if what not in seen.get(PM + f"{s}::from_json", set()):
+                fails.append(f"coverage: {s}::from_json has no {what} row")
+        if s not in sequence_json:
+            fails.append(f"coverage: {s}::from_json accepts no sequence form")
+    if "ItemResponse" not in f32_range:
+        fails.append("coverage: ItemResponse::from_json refuses no number past f32's range")
+    fails += dim.coverage()
+    reached = sum(len(set(w) & edges.get(n, set())) for n, w in PM_EDGES.items())
+    gaps = [f"{n}: {w}" for n, ws in PM_GAPS.items() for w in ws if w not in edges.get(n, set())]
+    shown = "; ".join(f"{s} {', '.join(f'{n}: {t}' for n, t in fields[s])}" for s in PM_STRUCTS)
+    read = (f"every fn's text, {shown}, BigFiveDimension's {len(variants)} variants, and the literals "
+            f"{', '.join(f'`{lits[n]}`' for ns in PM_LITS.values() for n in ns)} read independently; {reached} of "
+            f"{sum(len(w) for w in PM_EDGES.values())} branch points and check-order cases reached"
+            + (f", {len(gaps)} known gaps not yet ({'; '.join(gaps)})" if gaps else "")
+            + f"; {reads + dim.reads} documents re-read by model 2, {mapped + dim.mapped} of them bayan's "
+              f"whole-document refusals")
+    return fails, read
+
+
 STD_F64_NAMES = {name for head, name in STD if head == "f64"}
 
 
@@ -5453,6 +6297,11 @@ def main(argv):
             notes = {}
             rows = read_corpus(gold / f"{module}.tsv", module, notes)
             fails, read = check_perception(root, rows, notes)
+            detail = f"{len(rows)} rows re-derived ({read})"
+        elif module == "psychometrics":
+            notes = {}
+            rows = read_corpus(gold / f"{module}.tsv", module, notes)
+            fails, read = check_psychometrics(root, rows, notes)
             detail = f"{len(rows)} rows re-derived ({read})"
         elif module == "error":
             fails = check_error(root, rows)

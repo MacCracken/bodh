@@ -11,8 +11,8 @@ Milestones (plan §7):
 - **M0** — freeze, scaffold, oracle, probes ✅
 - **M1** — foundation: error codes, validators, correctly rounded primitives, JSON core, work tables ✅
 - **M2** — closed forms: psychophysics, learning, decision, IRT, bridge ✅
-- **M3** — cognition, memory, attention
-- **M4** — Bayesian inference, perception (AS241), psychometrics
+- **M3** — cognition, memory, attention ✅
+- **M4** — Bayesian inference, perception (AS241), psychometrics ✅
 - **M5** — emotion, stress, motivation, social, development
 - **M6** — release 2.0.0: ledger, surface parity, benchmark record, example, migration guide
 

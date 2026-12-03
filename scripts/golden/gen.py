@@ -24,7 +24,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
 MODULES = ["constants", "math", "error", "json", "psychophysics", "learning", "decision", "irt", "bridge", "cognition",
-           "memory", "attention", "bayesian", "perception"]
+           "memory", "attention", "bayesian", "perception", "psychometrics"]
 
 
 def emitter(name):

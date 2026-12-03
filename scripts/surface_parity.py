@@ -27,7 +27,7 @@ SRC = ROOT / "src"
 # The modules ported so far, in the plan's order. A milestone adds its modules here with their SURFACE entries.
 # math.rs has no public item (its shims are crate-private); it is listed so the table shows it.
 PORTED = ["error", "math", "psychophysics", "learning", "decision", "irt", "bridge", "cognition", "memory", "attention",
-          "bayesian", "perception"]
+          "bayesian", "perception", "psychometrics"]
 # Modules in progress, part by part: an item without a SURFACE entry is listed as pending, not failed, until the
 # module moves to PORTED at its milestone's gate.
 PARTIAL = {}
@@ -205,6 +205,33 @@ SURFACE = {
     "perception::GestaltPrinciple#PartialEq": "members compare as integers (`==`; Eq likewise)",
     "perception::GestaltPrinciple#Serialize": ["fn bdh_gestalt_principle_to_json"],
     "perception::GestaltPrinciple#Deserialize": ["fn bdh_gestalt_principle_from_json"],
+    # psychometrics.rs (M4 part 3; the f32 item matrix flat and row-major, ADR 0002 row 6; the slices (ptr, n), row 18;
+    # BigFiveDimension generated into src/psychometrics_data.cyr)
+    "psychometrics::ItemResponse": ["struct BdhItemResponse"],
+    "psychometrics::ItemResponse#Debug": "plan D11: not carried",
+    "psychometrics::ItemResponse#Clone": "a struct copy (8 bytes) clones it",
+    "psychometrics::ItemResponse#PartialEq": "the tests compare fields; `memeq` on the 8 bytes where no score is NaN or ±0",
+    "psychometrics::ItemResponse#Serialize": ["method BdhItemResponse.to_json"],
+    "psychometrics::ItemResponse#Deserialize": ["fn BdhItemResponse_from_json"],
+    "psychometrics::BigFiveDimension": ["enum BdhBigFiveDimension", "fn bdh_big_five_dimension_name"],
+    "psychometrics::BigFiveDimension#Debug": "plan D11: not carried; bdh_big_five_dimension_name gives the name",
+    "psychometrics::BigFiveDimension#Clone": "a member is a word: copying it clones it (Copy likewise)",
+    "psychometrics::BigFiveDimension#PartialEq": "members compare as integers (`==`; Eq likewise)",
+    "psychometrics::BigFiveDimension#Serialize": ["fn bdh_big_five_dimension_to_json"],
+    "psychometrics::BigFiveDimension#Deserialize": ["fn bdh_big_five_dimension_from_json"],
+    "psychometrics::cronbachs_alpha": ["fn bdh_cronbachs_alpha"],
+    "psychometrics::split_half_reliability": ["fn bdh_split_half_reliability"],
+    "psychometrics::likert_midpoint": ["fn bdh_likert_midpoint"],
+    "psychometrics::BigFiveProfile": ["struct BdhBigFiveProfile"],
+    "psychometrics::BigFiveProfile#Debug": "plan D11: not carried",
+    "psychometrics::BigFiveProfile#Clone": "a struct copy (40 bytes) clones it (Copy likewise)",
+    "psychometrics::BigFiveProfile#PartialEq": "the tests compare fields; `memeq` on the 40 bytes where no score is NaN or ±0",
+    "psychometrics::BigFiveProfile#Serialize": ["method BdhBigFiveProfile.to_json"],
+    "psychometrics::BigFiveProfile#Deserialize": ["fn BdhBigFiveProfile_from_json"],
+    "psychometrics::score_dimension": ["fn bdh_score_dimension"],
+    "psychometrics::raw_to_t_score": ["fn bdh_raw_to_t_score"],
+    "psychometrics::profile_distance": ["fn bdh_profile_distance"],
+    "psychometrics::profile_similarity": ["fn bdh_profile_similarity"],
 }
 
 DERIVES = {"Debug", "Clone", "PartialEq", "Serialize", "Deserialize", "Error"}

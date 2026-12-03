@@ -1,0 +1,440 @@
+# psychometrics.tcyr — Rust 1.1.0's src/psychometrics.rs tests, carried over (port plan M4 part 3), and the port's own
+# checks of what Cyrius adds: the flat f32 item matrix and its shape checks (ADR 0002 rows 6 and 18), score_dimension's
+# slices and f32 reverse-keying, likert_midpoint's u32 words (row 22), the profiles' null pointers (row 20), the frame
+# and pool scratch, and the three JSON codecs.
+#
+# Each 1.1.0 test is a group named `psychometrics::<its Rust name>`, with its own reference values and tolerances. Its
+# item matrices (`Vec<Vec<f32>>`) are written flat and row-major. Where 1.1.0 asserts `is_err()`, the group asserts the
+# variant its doc comment names. The golden rows (tests/golden/psychometrics.tsv) pin every result's bits.
+
+include "tests/lib.cyr"
+include "tests/ulp.cyr"
+
+# 1 if |a - b| < tol.
+#must_use
+fn _t_close(a: f64, b: f64, tol: f64): i64 {
+    var d: f64 = a - b;
+    var ad: f64 = f64_abs(d);
+    if (ad < tol) { return 1; }
+    return 0;
+}
+
+# 1 when the Result is Err(code).
+#must_use
+fn _t_err(t, v, code): i64 {
+    if (is_ok(t) == 1) { return 0; }
+    if (v == code) { return 1; }
+    return 0;
+}
+
+# The Ok value of a Result known to succeed (NaN otherwise, which fails any comparison).
+#must_use
+fn _t_val(t, v): f64 {
+    if (is_ok(t) == 0) {
+        var nan: f64 = _BDH_F64_NAN;
+        return nan;
+    }
+    var x: f64 = v;
+    return x;
+}
+
+# The f64 with the given bits.
+#must_use
+fn _t_f(bits): f64 {
+    var x: f64 = 0.0;
+    store64(&x, bits);
+    return x;
+}
+
+# Writes x, rounded to f32, as the k-th f32 at p.
+fn _t_put32(p, k, x: f64) {
+    var y: f32 = x;
+    store32(p + k * 4, y);
+    return 0;
+}
+
+# Writes five f32 scores as item i of a matrix with five respondents.
+fn _t_row5(p, i, a: f64, b: f64, c: f64, d: f64, e: f64) {
+    _t_put32(p, i * 5, a);
+    _t_put32(p, i * 5 + 1, b);
+    _t_put32(p, i * 5 + 2, c);
+    _t_put32(p, i * 5 + 3, d);
+    _t_put32(p, i * 5 + 4, e);
+    return 0;
+}
+
+# 1.1.0's `reference_items()` as items 0–2 at p (five respondents).
+fn _t_reference(p) {
+    _t_row5(p, 0, 2.0, 3.0, 3.0, 4.0, 5.0);
+    _t_row5(p, 1, 1.0, 3.0, 2.0, 4.0, 4.0);
+    _t_row5(p, 2, 2.0, 2.0, 3.0, 5.0, 4.0);
+    return 0;
+}
+
+# 1.1.0's correlated items `[1, 2, 3, 4, 5]`, `[1.1, …]`, `[0.9, …]` as items 0–2 at p.
+fn _t_high(p) {
+    _t_row5(p, 0, 1.0, 2.0, 3.0, 4.0, 5.0);
+    _t_row5(p, 1, 1.1, 2.1, 3.1, 4.1, 5.1);
+    _t_row5(p, 2, 0.9, 1.9, 2.9, 3.9, 4.9);
+    return 0;
+}
+
+#must_use
+fn _t_alpha(p, k, n): f64 {
+    var t, v = bdh_cronbachs_alpha(p, k, n);
+    return _t_val(t, v);
+}
+
+#must_use
+fn _t_split(p, k, n): f64 {
+    var t, v = bdh_split_half_reliability(p, k, n);
+    return _t_val(t, v);
+}
+
+# score_dimension with max_score rounded to f32: its value, or NaN for an Err.
+#must_use
+fn _t_score(items, n, rev, nr, max_score: f64): f64 {
+    var ms: f32 = max_score;
+    var t, v = bdh_score_dimension(items, n, rev, nr, ms);
+    return _t_val(t, v);
+}
+
+# score_dimension's error code, or -1 for an Ok.
+#must_use
+fn _t_score_err(items, n, rev, nr, max_score: f64): i64 {
+    var ms: f32 = max_score;
+    var t, v = bdh_score_dimension(items, n, rev, nr, ms);
+    if (is_ok(t) == 1) { return 0 - 1; }
+    return v;
+}
+
+#must_use
+fn _t_t(raw: f64, mean: f64, sd: f64): f64 {
+    var t, v = bdh_raw_to_t_score(raw, mean, sd);
+    return _t_val(t, v);
+}
+
+# A BigFiveProfile at p from its five scores.
+fn _t_profile(p, o: f64, c: f64, e: f64, a: f64, n: f64) {
+    store64(p, o);
+    store64(p + 8, c);
+    store64(p + 16, e);
+    store64(p + 24, a);
+    store64(p + 32, n);
+    return 0;
+}
+
+# 1 when a BigFiveDimension survives its JSON text: written, read back, the same member.
+#must_use
+fn _t_dim_roundtrip(m, sb): i64 {
+    store64(sb + 8, 0);
+    if (bdh_big_five_dimension_to_json(m, sb) != BDH_ERR_NONE) { return 0; }
+    var t, v = bdh_big_five_dimension_from_json(load64(sb), load64(sb + 8));
+    if (is_ok(t) == 1 && v == m) { return 1; }
+    return 0;
+}
+
+# Runs 1.1.0's psychometrics.rs tests on the port.
+fn main(): i64 {
+    alloc_init();
+    var t6: f64 = _t_f(0x3EB0C6F7A0B5ED8D);          # 1e-6
+    var t10: f64 = _t_f(0x3DDB7CDFD9D7BDBB);         # 1e-10
+    var t12: f64 = _t_f(0x3D719799812DEA11);         # 1e-12
+    var me = BDH_ERR_MEASUREMENT_ERROR;
+    var bad = BDH_ERR_INVALID_PARAMETER;
+    var sb = str_builder_new();
+    var m[128];
+    var none[8];
+    var nan: f64 = _BDH_F64_NAN;
+    var inf: f64 = _BDH_F64_INFINITY;
+
+    test_group("psychometrics::test_cronbachs_alpha_high_reliability");
+    _t_high(&m);
+    var ah: f64 = _t_alpha(&m, 3, 5);
+    assert(ah > 0.95, "highly correlated items: alpha > 0.95");
+
+    test_group("psychometrics::test_cronbachs_alpha_low_reliability");
+    _t_row5(&m, 0, 5.0, 1.0, 3.0, 2.0, 4.0);
+    _t_row5(&m, 1, 1.0, 5.0, 2.0, 4.0, 3.0);
+    _t_row5(&m, 2, 3.0, 2.0, 5.0, 1.0, 4.0);
+    var al: f64 = _t_alpha(&m, 3, 5);
+    assert(al < 0.5, "uncorrelated items: alpha < 0.5");
+
+    test_group("psychometrics::test_cronbachs_alpha_zero_variance");
+    for (var z = 0; z < 6; z = z + 1) { _t_put32(&m, z, 3.0); }
+    var z1, z2 = bdh_cronbachs_alpha(&m, 2, 3);
+    assert(_t_err(z1, z2, me) == 1, "all scores 3: zero total variance, MeasurementError");
+
+    test_group("psychometrics::test_cronbachs_alpha_too_few_items");
+    _t_put32(&m, 0, 1.0);
+    _t_put32(&m, 1, 2.0);
+    _t_put32(&m, 2, 3.0);
+    var f1, f2 = bdh_cronbachs_alpha(&m, 1, 3);
+    assert(_t_err(f1, f2, me) == 1, "one item: MeasurementError");
+
+    test_group("psychometrics::test_split_half_reliability");
+    _t_high(&m);
+    _t_row5(&m, 3, 1.0, 2.0, 3.0, 4.0, 5.0);
+    var sh: f64 = _t_split(&m, 4, 5);
+    assert(sh > 0.9, "four correlated items: r > 0.9");
+
+    test_group("psychometrics::test_likert_midpoint");
+    var l15: f64 = bdh_likert_midpoint(1, 5);
+    var l17: f64 = bdh_likert_midpoint(1, 7);
+    assert(_t_close(l15, 3.0, t10) == 1, "1–5: 3");
+    assert(_t_close(l17, 4.0, t10) == 1, "1–7: 4");
+
+    test_group("psychometrics::test_big_five_serde_roundtrip");
+    var all = 1;
+    for (var d = 0; d < _BDH_BIG_FIVE_DIMENSION_COUNT; d = d + 1) {
+        if (_t_dim_roundtrip(d, sb) == 0) { all = 0; }
+    }
+    assert(all == 1, "every BigFiveDimension survives to_string and from_str");
+
+    test_group("psychometrics::test_score_dimension_basic");
+    var it[64];
+    _t_put32(&it, 0, 3.0);
+    _t_put32(&it, 1, 4.0);
+    _t_put32(&it, 2, 5.0);
+    _t_put32(&it, 3, 4.0);
+    var sbasic: f64 = _t_score(&it, 4, &none, 0, 5.0);
+    assert(_t_close(sbasic, 4.0, t10) == 1, "[3, 4, 5, 4]: 4");
+
+    test_group("psychometrics::test_score_dimension_reverse");
+    var rk[64];
+    _t_put32(&it, 0, 3.0);
+    _t_put32(&it, 1, 2.0);
+    _t_put32(&it, 2, 4.0);
+    store64(&rk, 1);
+    var srev: f64 = _t_score(&it, 3, &rk, 1, 5.0);
+    var third: f64 = 11.0 / 3.0;
+    assert(_t_close(srev, third, t10) == 1, "item 1 reversed on 1–5 (2 → 4): 11/3");
+
+    test_group("psychometrics::test_score_dimension_empty");
+    assert_eq(_t_score_err(&it, 0, &none, 0, 5.0), me, "no items: MeasurementError");
+
+    test_group("psychometrics::test_t_score_at_mean");
+    var tm: f64 = _t_t(3.0, 3.0, 1.0);
+    assert(_t_close(tm, 50.0, t10) == 1, "raw at the mean: 50");
+
+    test_group("psychometrics::test_t_score_one_sd_above");
+    var t1: f64 = _t_t(4.0, 3.0, 1.0);
+    assert(_t_close(t1, 60.0, t10) == 1, "one SD above: 60");
+
+    test_group("psychometrics::test_profile_distance_same");
+    var pa: BdhBigFiveProfile = BdhBigFiveProfile { 0.0, 0.0, 0.0, 0.0, 0.0 };
+    var pb: BdhBigFiveProfile = BdhBigFiveProfile { 0.0, 0.0, 0.0, 0.0, 0.0 };
+    _t_profile(&pa, 3.5, 4.0, 2.5, 3.8, 2.0);
+    var ds: f64 = bdh_profile_distance(&pa, &pa);
+    assert(ds < t10, "a profile is 0 from itself");
+
+    test_group("psychometrics::test_profile_distance_different");
+    _t_profile(&pa, 1.0, 1.0, 1.0, 1.0, 1.0);
+    _t_profile(&pb, 5.0, 5.0, 5.0, 5.0, 5.0);
+    var dd: f64 = bdh_profile_distance(&pa, &pb);
+    var s80: f64 = f64_sqrt(80.0);
+    assert(_t_close(dd, s80, t10) == 1, "all 1s against all 5s: √80");
+
+    test_group("psychometrics::test_profile_similarity_identical");
+    _t_profile(&pa, 3.0, 4.0, 2.0, 5.0, 1.0);
+    var si: f64 = bdh_profile_similarity(&pa, &pa);
+    assert(_t_close(si, 1.0, t10) == 1, "a profile against itself: 1");
+
+    test_group("psychometrics::test_big_five_profile_serde_roundtrip");
+    _t_profile(&pa, 3.5, 4.0, 2.5, 3.8, 2.0);
+    store64(sb + 8, 0);
+    assert_eq(pa.to_json(sb), BDH_ERR_NONE, "to_string writes");
+    assert_eq(BdhBigFiveProfile_from_json(&pb, load64(sb), load64(sb + 8)), BDH_ERR_NONE, "from_str reads");
+    assert(memeq(&pa, &pb, 40) == 1, "the same profile");
+
+    test_group("psychometrics::test_item_response_serde_roundtrip");
+    var ir: BdhItemResponse = BdhItemResponse { 0.0, 0.0 };
+    var ir2: BdhItemResponse = BdhItemResponse { 0.0, 0.0 };
+    _t_put32(&ir, 0, 4.0);
+    _t_put32(&ir, 1, 0.8);
+    store64(sb + 8, 0);
+    assert_eq(ir.to_json(sb), BDH_ERR_NONE, "to_string writes");
+    var irt = "{\"score\":4.0,\"confidence\":0.8}";
+    assert(load64(sb + 8) == strlen(irt) && memeq(load64(sb), irt, strlen(irt)) == 1, "f32's shortest digits: 0.8");
+    assert_eq(BdhItemResponse_from_json(&ir2, load64(sb), load64(sb + 8)), BDH_ERR_NONE, "from_str reads");
+    assert(memeq(&ir, &ir2, 8) == 1, "the same response");
+
+    test_group("psychometrics::test_cronbachs_alpha_exact_reference");
+    _t_reference(&m);
+    var ar: f64 = _t_alpha(&m, 3, 5);
+    var a3841: f64 = 38.0 / 41.0;
+    assert(_t_close(ar, a3841, t12) == 1, "reference items: 38/41");
+    assert(ar == a3841, "and to the bit (the golden rows hold it)");
+
+    test_group("psychometrics::test_split_half_exact_reference");
+    _t_row5(&m, 3, 1.0, 2.0, 4.0, 4.0, 5.0);
+    var sr: f64 = _t_split(&m, 4, 5);
+    assert(_t_close(sr, 0.9752323406695865, t12) == 1, "reference items + [1, 2, 4, 4, 5]: 0.9752323406695865");
+
+    test_group("psychometrics::test_reliability_rejects_non_finite_scores");
+    _t_reference(&m);
+    _t_put32(&m, 7, nan);                           # items[1][2]
+    var n1, n2 = bdh_cronbachs_alpha(&m, 3, 5);
+    assert(_t_err(n1, n2, me) == 1, "a NaN score: MeasurementError, not Ok(NaN)");
+    _t_row5(&m, 3, 1.0, 2.0, 4.0, 4.0, 5.0);
+    var n3, n4 = bdh_split_half_reliability(&m, 4, 5);
+    assert(_t_err(n3, n4, me) == 1, "split-half too");
+    _t_put32(&it, 0, 1.0);
+    _t_put32(&it, 1, inf);
+    assert_eq(_t_score_err(&it, 2, &none, 0, 5.0), me, "score_dimension: an infinite score");
+    _t_put32(&it, 1, 2.0);
+    assert_eq(_t_score_err(&it, 2, &none, 0, nan), me, "score_dimension: a NaN max_score");
+
+    test_group("psychometrics::test_split_half_degenerate_data_is_error");
+    var g1, g2 = bdh_split_half_reliability(&m, 4, 0);
+    assert(_t_err(g1, g2, me) == 1, "four items, no respondents");
+    for (var g = 0; g < 4; g = g + 1) { _t_put32(&m, g, 3.0); }
+    var g3, g4 = bdh_split_half_reliability(&m, 4, 1);
+    assert(_t_err(g3, g4, me) == 1, "one respondent");
+    var ch[48];
+    _t_put32(&ch, 0, 1.0);
+    _t_put32(&ch, 1, 2.0);
+    _t_put32(&ch, 2, 3.0);
+    _t_put32(&ch, 3, 2.0);
+    _t_put32(&ch, 4, 2.0);
+    _t_put32(&ch, 5, 2.0);
+    _t_put32(&ch, 6, 2.0);
+    _t_put32(&ch, 7, 3.0);
+    _t_put32(&ch, 8, 4.0);
+    _t_put32(&ch, 9, 3.0);
+    _t_put32(&ch, 10, 3.0);
+    _t_put32(&ch, 11, 3.0);
+    var g5, g6 = bdh_split_half_reliability(&ch, 4, 3);
+    assert(_t_err(g5, g6, me) == 1, "a constant half");
+
+    test_group("psychometrics::test_cronbachs_alpha_small_units");
+    _t_reference(&m);
+    var e9: f32 = _t_f(0x3E112E0BE826D695);         # 1e-9, rounded once to f32 (1.1.0's `x * 1e-9` on f32)
+    for (var u = 0; u < 15; u = u + 1) {
+        var w: f64 = f32_to(load32(&m + u * 4));
+        var x: f32 = w;
+        var y: f32 = x * e9;
+        store32(&m + u * 4, y);
+    }
+    var asu: f64 = _t_alpha(&m, 3, 5);
+    assert(_t_close(asu, a3841, t6) == 1, "scores × 1e-9: alpha still 38/41 within 1e-6");
+
+    test_group("psychometrics::test_score_dimension_reverse_index_out_of_range");
+    store64(&rk, 7);
+    assert_eq(_t_score_err(&it, 2, &rk, 1, 5.0), me, "index 7 of 2 items: MeasurementError");
+
+    test_group("psychometrics::test_score_dimension_zero_based_scale");
+    _t_put32(&it, 0, 0.0);
+    _t_put32(&it, 1, 4.0);
+    store64(&rk, 0);
+    store64(&rk + 8, 1);
+    var zb: f64 = _t_score(&it, 2, &rk, 2, 3.0);
+    assert(_t_close(zb, 2.0, t12) == 1, "0–4 with max_score − 1 = 3: 0 → 4 and 4 → 0, mean 2");
+    var zr: f64 = _t_score(&it, 1, &rk, 1, 3.0);
+    assert(_t_close(zr, 4.0, t12) == 1, "a reversed 0: 4");
+
+    test_group("psychometrics::test_profile_similarity_is_elevation_sensitive_cosine");
+    _t_profile(&pa, 1.0, 2.0, 3.0, 4.0, 5.0);
+    _t_profile(&pb, 5.0, 4.0, 3.0, 2.0, 1.0);
+    var sud: f64 = bdh_profile_similarity(&pa, &pb);
+    var r3555: f64 = 35.0 / 55.0;
+    assert(_t_close(sud, r3555, t12) == 1, "a reversed positive profile: 35/55, not −1");
+
+    # ── the port's own checks ──
+
+    test_group("psychometrics: the item matrix's shape (ADR 0002 rows 6 and 18)");
+    var s1, s2 = bdh_cronbachs_alpha(&m, 0 - 1, 5);
+    assert(_t_err(s1, s2, bad) == 1, "a negative item count");
+    var s3, s4 = bdh_split_half_reliability(&m, 4, 0 - 1);
+    assert(_t_err(s3, s4, bad) == 1, "a negative respondent count");
+    var s5, s6 = bdh_cronbachs_alpha(0, 3, 5);
+    assert(_t_err(s5, s6, bad) == 1, "a null matrix with cells");
+    var s7, s8 = bdh_split_half_reliability(0, 4, 0);
+    assert(_t_err(s7, s8, me) == 1, "a null matrix with none: 1.1.0's own refusal (n < 2)");
+    var s9, s10 = bdh_cronbachs_alpha(&m, 1 << 31, 1 << 31);
+    assert(_t_err(s9, s10, bad) == 1, "k·n·4 bytes past 2^63");
+    var s11, s12 = bdh_cronbachs_alpha(0, 0, 0);
+    assert(_t_err(s11, s12, me) == 1, "no items: MeasurementError");
+
+    test_group("psychometrics: score_dimension's slices and f32 (ADR 0002 rows 8 and 18)");
+    assert_eq(_t_score_err(0, 2, &none, 0, 5.0), bad, "a null items with n > 0");
+    assert_eq(_t_score_err(&it, 2, 0, 1, 5.0), bad, "a null reverse_keyed with nr > 0");
+    assert_eq(_t_score_err(&it, 0 - 1, &none, 0, 5.0), bad, "a negative n");
+    assert_eq(_t_score_err(&it, 2, &none, 0 - 1, 5.0), bad, "a negative nr");
+    assert_eq(_t_score_err(0, 0, 0, 0, 5.0), me, "the empty slices: 1.1.0's no-items refusal");
+    store64(&rk, 0 - 1);
+    assert_eq(_t_score_err(&it, 2, &rk, 1, 5.0), me, "index usize::MAX (the word −1): out of range, 1.1.0's refusal");
+    store64(&rk, 0);
+    store64(&rk + 8, 0);
+    _t_put32(&it, 0, 2.0);
+    _t_put32(&it, 1, 2.0);
+    var dup: f64 = _t_score(&it, 2, &rk, 2, 5.0);
+    assert(dup == 3.0, "a repeated index reverses once: (4 + 2) / 2");
+    var big: f64 = 16777216.0;                      # 2^24: max_score + 1 rounds back to 2^24 in f32
+    _t_put32(&it, 0, 1.0);
+    var r24: f64 = _t_score(&it, 1, &rk, 1, big);
+    assert(r24 == 16777215.0, "f32's 2^24 + 1 = 2^24, so 1 reverses to 2^24 − 1");
+    var fmax: f64 = _t_f(0x47EFFFFFE0000000);       # f32::MAX
+    var nfmax: f64 = 0.0 - fmax;
+    _t_put32(&it, 0, nfmax);
+    var ov: f64 = _t_score(&it, 1, &rk, 1, fmax);
+    assert(ov == inf, "f32::MAX + 1 − (−f32::MAX) overflows f32: Ok(+∞), as 1.1.0 returns it");
+
+    test_group("psychometrics: likert_midpoint's u32 words (ADR 0002 row 22)");
+    var lmax: f64 = bdh_likert_midpoint(4294967295, 4294967295);
+    assert(lmax == 4294967295.0, "u32::MAX twice: exact");
+    var lneg: f64 = bdh_likert_midpoint(0 - 1, 5);
+    assert(lneg != lneg, "a negative word: NaN");
+    var lbig: f64 = bdh_likert_midpoint(1, 4294967296);
+    assert(lbig != lbig, "2^32: NaN");
+
+    test_group("psychometrics: the profiles' pointers and edges (ADR 0002 row 20)");
+    var pn: f64 = bdh_profile_distance(0, &pb);
+    assert(pn != pn, "distance from a null profile: NaN");
+    var pn2: f64 = bdh_profile_similarity(&pa, 0);
+    assert(pn2 != pn2, "similarity to a null profile: NaN");
+    _t_profile(&pa, 0.0, 0.0, 0.0, 0.0, 0.0);
+    var s0: f64 = bdh_profile_similarity(&pa, &pb);
+    assert(s0 == 0.0, "an all-zero profile: 0");
+    var tiny: f64 = 0.000000000000001;
+    _t_profile(&pa, tiny, 0.0, 0.0, 0.0, 0.0);
+    var st: f64 = bdh_profile_similarity(&pa, &pb);
+    assert(st > 0.0, "a length of exactly 1e-15 is not below the cut-off");
+
+    test_group("psychometrics: frame and pool scratch");
+    var wide = alloc(4 * 300 * 4);
+    for (var wi = 0; wi < 4; wi = wi + 1) {
+        for (var wj = 0; wj < 300; wj = wj + 1) {
+            var wv: f64 = f64_from((wi * 7 + wj * 3) % 5 + 1);
+            _t_put32(wide, wi * 300 + wj, wv);
+        }
+    }
+    var aw: f64 = _t_alpha(wide, 4, 300);
+    assert(aw == aw, "alpha over 300 respondents (the pool's work table)");
+    var sw: f64 = _t_split(wide, 4, 300);
+    assert(sw == sw, "split-half over 300 respondents (the pool's work table)");
+    assert_eq(_bdh_scratch_claimed(), 0, "no work-table slot left claimed");
+
+    test_group("psychometrics: the documents (ADR 0002 row 17)");
+    store64(sb + 8, 0);
+    assert_eq(bdh_big_five_dimension_to_json(5, sb), bad, "to_json of a value that is no member");
+    assert_eq(load64(sb + 8), 0, "and writes nothing");
+    var d1 = "{\"Neuroticism\":null}";
+    var q1, q2 = bdh_big_five_dimension_from_json(d1, strlen(d1));
+    assert(is_ok(q1) == 1 && q2 == BDH_BIG_FIVE_DIMENSION_NEUROTICISM, "the map form");
+    var d2 = "[3.5,1e39]";
+    assert_eq(BdhItemResponse_from_json(&ir2, d2, strlen(d2)), BDH_ERR_DESERIALIZE, "an f32 past f32's range");
+    var d3 = "[1,2,3,4,5]";
+    assert_eq(BdhBigFiveProfile_from_json(&pb, d3, strlen(d3)), BDH_ERR_NONE, "the sequence form");
+    var pbn: f64 = pb.neuroticism;
+    assert(pbn == 5.0, "neuroticism last");
+    var d4 = "{\"openness\":1,\"conscientiousness\":2}";
+    assert_eq(BdhBigFiveProfile_from_json(&pb, d4, strlen(d4)), BDH_ERR_DESERIALIZE, "missing fields");
+    assert_eq(_bdh_scratch_claimed(), 0, "no work-table slot left claimed");
+
+    return assert_summary();
+}
+
+var exit_code = main();
+if (exit_code > 0) { exit_code = 1; }
+sys_exit_group(exit_code);
