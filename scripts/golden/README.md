@@ -24,9 +24,10 @@ package, no numpy, no mpmath, no Rust toolchain. The corpus takes under a second
 
 | File | Role |
 |---|---|
-| `gen.py` | Writes `tests/golden/<module>.tsv` and `modules.txt`, plus the generated Cyrius sources: `src/constants.cyr`, `tests/constants_rows.cyr`, and a science module's `src/<module>_data.cyr`. Checks freshness (`--check`) and the digests |
+| `gen.py` | Writes `tests/golden/<module>.tsv` and `modules.txt`, plus the generated Cyrius sources: `src/constants.cyr`, `tests/constants_rows.cyr`, and a science module's `src/<module>_data.cyr`; and the example's output, `docs/examples/basic.expected`. Checks freshness (`--check`) and the digests |
 | `emit/m_<module>.py` | One per module: its input grid and its outputs from the first model, and (`sources()`) the Cyrius files generated from the same reading |
 | `emit/model.py`, `emit/enumrows.py`, `emit/structrows.py` | What every science module's model shares: 1.1.0's validators, the correctly rounded primitives, IEEE division, the edge grid, the row loop (keyed on the wire text, so signed zeros survive); each enum's table and JSON rows; each struct's JSON rows |
+| `emit/example.py` | `rust-old/examples/basic.rs` transcribed on the first model's functions: `docs/examples/basic.expected`, each value printed as Rust's `{x:.p}` and refused within 10⁻⁶ of a rounding tie (validate.py re-derives it from basic.rs's text and the golden rows) |
 | `emit/datafile.py` | A module's fieldless enums (members in declaration order, serde names) and their `match self` literal tables, generated into `src/<module>_data.cyr` |
 | `emit/semantics.py` | The first model of Rust's f64 semantics (max / min / clamp, the −0.0 sum, `usize as f64`, f32 arithmetic) |
 | `emit/tsv.py`, `emit/grids.py` | The format-1 codec, and the deterministic grids (from pramana's) |
@@ -63,7 +64,7 @@ value, not a libm's bits, any host gives the same bytes; the header names no lib
 | `stress.tsv` | 17,033 | M5 part 2: 1.1.0's stress.rs: C (resource depletion and burnout risk on exp), B (stress intensity, coping effectiveness across its crossover at controllability 0.5, stress-performance), A (the average effectiveness table, and the JSON of SecondaryAppraisal, PrimaryAppraisal and CopingStrategy); seeded values with full 53-bit significands alongside `Rng.uniform`'s. The 9 documents bayan refuses whole name ADR 0002 row 16 |
 | `motivation.tsv` | 10,086 | M5 part 3: 1.1.0's motivation.rs: B (satisfaction, the relative autonomy index, expectancy-value, net value, flow, the goal gradient), A (most_deprived across every tie and NaN, predict_motivation at each band's bound, classify_flow_channel at 0.5, and the JSON of BasicNeeds, TaskValue, NeedType, MotivationType and FlowChannel); full-significand seeded values. The 18 documents bayan refuses whole name ADR 0002 row 16 |
 | `social.tsv` | 6,356 | M5 part 4: 1.1.0's social.rs: C (Asch conformity on exp, social impact and its diffusion on pow), B (the fundamental attribution error, the comparison shift), A (kelley_attribution at its 0.5 thresholds, and the JSON of CovariationInfo, AttributionType and ComparisonDirection). The 88 rows with a usize at or past 2⁶³ name ADR 0002 row 8; 184 rows noted `bhava: attribution_type` are bhava 2.0.0's call; the 9 documents bayan refuses whole name ADR 0002 row 16 |
-| `development.tsv` | 1,638 | M5 part 5: 1.1.0's development.rs: A (Piaget's and Erikson's typical_age_range tables, and from_age at each stage boundary, at and a few ulps either side, None for a negative or non-finite age as `n:`; both enums' JSON) |
+| `development.tsv` | 1,639 | M5 part 5: 1.1.0's development.rs: A (Piaget's and Erikson's typical_age_range tables, and from_age at each stage boundary, at and a few ulps either side, and at 1.1.0's example's age 5 (M6 part 2), None for a negative or non-finite age as `n:`; both enums' JSON) |
 | `modules.txt` | — | the module list the harness replays |
 
 ## Format 1

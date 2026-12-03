@@ -2483,3 +2483,42 @@ now passes `--check` and shows those lines. Tampers: a stale `surface-parity.md`
 **Harness:** `20 modules, 0 failing | rows: 282137 ok, 0 failed, 0 measured, 0 pending, 970 accepted`, one line on
 ELF, `--bounds`, PE and aarch64, and the 32 new groups pass on all four. `scripts/gates.sh`, with the surface check
 enforced: all steps exit 0 (357 s); execution coverage 187 of 187 public functions.
+
+### 9b. Part 2: the example (2026-12-03)
+
+**The program.** `docs/examples/basic.cyr` ports `rust-old/examples/basic.rs`, statement for statement, on the
+`[lib]` bundle (`include "dist/bodh.cyr"`), as a consumer builds it. Its six lines print Fitts' law, Hick's law, the
+Ebbinghaus curve, a prospect-theory gain and loss, d′ and a Piaget stage. Rust's `.unwrap()` becomes the value, or
+the error's message on stderr and exit 1 where Rust panics: with a width of 0 it prints `error: invalid parameter` and
+exits 1. Rust's `{x:.p}` is the stdlib's `fmt_float_buf`. The Option's `{:?}` is `Some(Name)` or `None`, from
+`from_age`'s −1 for None (ADR 0002 row 4).
+
+**The printer.** Rust's `{x:.p}` rounds the double's exact value half to even. `fmt_float_buf` rounds the once-rounded
+product (x − ⌊x⌋) · 10^p half away from zero, so on an exact tie (0.125 at two decimals: Rust `0.12`) or within an ulp
+of one the two can differ. They give the same digits for any value clear of a tie, and the example's seven values are
+at least 0.03 of a last-digit unit from one. The first model (`emit/example.py`) refuses a value within 10⁻⁶ of a tie,
+so a change that brought one closer would stop gen.py instead of passing on a coincidence. Rasayan's example carries
+an exact bignum printer for the same `{x:.p}`; here the stdlib's is enough, and the example stays a consumer's
+program.
+
+**The expected output** has two readings, as the corpus does:
+- **Model 1.** `gen.py` writes `docs/examples/basic.expected` from `emit/example.py`: basic.rs's calls on the first
+  model's functions, each modelled line checked against the source text.
+- **Model 2.** `validate.py`'s `check_example`, written by a separate agent barred from `emit/`, `gen.py`'s example
+  code, `basic.cyr` and `src/`. It parses basic.rs generically (`fn main` alone; each statement a `let` of one bodh
+  call on literals, with or without `.unwrap()`, or a `println!` of `{name:.P}` and `{name:?}`; anything else is a
+  failure), finds each call's golden row (exactly one, never an error), and formats it exactly with `Fraction`.
+  Tampers: a changed digit, an extra statement, an unknown format spec, a changed argument and an `.unwrap()` added
+  to `from_age` each fail. Its formatter agrees with `Decimal`'s half-even rounding on 20,000 random doubles at
+  precisions 0–24, ties included.
+
+So every value the example prints is a golden row: `development.tsv` gains `PiagetStage::from_age(5.0)` (1,638 →
+1,639 rows), the one call no grid reached. The other six were already rows.
+
+**The gate.** `scripts/gates.sh` builds the example on x86_64 ELF, PE (wine) and aarch64 (qemu), one at a time, with
+no warning line, and compares each output with `basic.expected` byte for byte. All three were identical on the first
+build.
+
+**Harness:** `20 modules, 0 failing | rows: 282138 ok, 0 failed, 0 measured, 0 pending, 970 accepted`, one line on
+ELF, `--bounds`, PE and aarch64. `scripts/gates.sh`: all steps exit 0 (360 s), the example identical on all three
+targets; execution coverage 187 of 187 public functions.

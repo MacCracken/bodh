@@ -7,9 +7,9 @@ Rows, every one class A (nothing here computes):
 - `development::PiagetStage::from_age` and `development::EriksonStage::from_age` f:age → e: or n: (ADR 0002 row 4: −1
   for None);
 - `development::PiagetStage` and `development::EriksonStage` `to_json` / `from_json` (emit/enumrows.py).
-The grid: 1.1.0's own test cases; each stage boundary (the half-open ranges' ends, port plan §2 item 2) at, and a few
-ulps either side; the edges of `age < 0.0 || !age.is_finite()` (−0, the least subnormals either side of 0, ±∞, NaN,
-f64::MAX); and seeded ages over a lifetime."""
+The grid: 1.1.0's own test cases and its example's age, 5; each stage boundary (the half-open ranges' ends, port plan
+§2 item 2) at, and a few ulps either side; the edges of `age < 0.0 || !age.is_finite()` (−0, the least subnormals
+either side of 0, ±∞, NaN, f64::MAX); and seeded ages over a lifetime."""
 from pathlib import Path
 
 import rustsrc
@@ -77,6 +77,7 @@ def steps(x, k):
 
 def age_grid(r, ranges):
     g = [0.5, 4.0, 9.0, 15.0, 2.0, 8.0, 25.0, 50.0, 70.0, 40.0, 120.0, -1.0, NAN]
+    g.append(5.0)                   # rust-old/examples/basic.rs's age (docs/examples/basic.cyr)
     bounds = sorted({x for lo_hi in ranges.values() for x in lo_hi})
     for b in bounds:
         g += steps(b, 4)

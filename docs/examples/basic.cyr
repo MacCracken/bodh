@@ -1,0 +1,97 @@
+# Basic examples of bodh psychology formulas (rust-old/examples/basic.rs, as Cyrius).
+#
+#   cyrius build docs/examples/basic.cyr build/examples/basic && ./build/examples/basic
+#
+# The program includes the [lib] bundle, dist/bodh.cyr, as a consumer does. Its output is docs/examples/basic.expected,
+# which scripts/golden/gen.py writes from the oracle's own transcription of the same calls, and which scripts/gates.sh
+# compares byte for byte on x86_64 ELF, PE and aarch64.
+#
+# The port's shapes (ADR 0002): a fallible function returns a value-form Result, unpacked as `var t, v = f(...)`, and
+# `from_age`'s Option is the stage, or −1 for None. Rust's `{x:.p}` is the stdlib's `fmt_float_buf`, which prints
+# Rust's digits for every value here: none is near a rounding tie, which gen.py checks.
+
+include "dist/bodh.cyr"
+
+# Rust's `.unwrap()` on an f64 Result: the value, or the error's message on stderr and exit 1 where Rust panics.
+fn need(t, v): f64 {
+    if (is_ok(t) == 0) {
+        var msg = bdh_err_message(v);
+        eprint("error: ", 7);
+        eprint(msg, strlen(msg));
+        eprint("\n", 1);
+        sys_exit_group(1);
+    }
+    var x: f64 = v;
+    return x;
+}
+
+# Prints the C string s.
+fn say(s): i64 {
+    print(s, strlen(s));
+    return 0;
+}
+
+# Prints x as Rust's `{x:.p}`: p decimals.
+fn show(x: f64, p): i64 {
+    var buf[64];
+    var n = fmt_float_buf(x, &buf, p);
+    print(&buf, n);
+    return 0;
+}
+
+# The program: basic.rs's six sections, in its order.
+fn main(): i64 {
+    # Psychophysics: Fitts' law
+    var t1, v1 = bdh_fitts_law(256.0, 4.0);
+    var id: f64 = need(t1, v1);
+    say("Fitts' law ID (D=256, W=4): ");
+    show(id, 1);
+    println(" bits");
+
+    # Psychophysics: Hick's law
+    var t2, v2 = bdh_hicks_law_full(8, 0.2, 0.1);
+    var rt: f64 = need(t2, v2);
+    say("Hick's law RT (8 choices): ");
+    show(rt, 3);
+    println(" s");
+
+    # Learning: Ebbinghaus forgetting curve
+    var t3, v3 = bdh_ebbinghaus_forgetting(1.0, 2.0);
+    var r: f64 = need(t3, v3);
+    say("Ebbinghaus retention at t=1, S=2: ");
+    show(r, 3);
+    println("");
+
+    # Decision: Prospect theory
+    var t4, v4 = bdh_prospect_theory_value(200.0, 100.0, 0.88, 0.88, 2.25);
+    var gain: f64 = need(t4, v4);
+    var t5, v5 = bdh_prospect_theory_value(0.0, 100.0, 0.88, 0.88, 2.25);
+    var loss: f64 = need(t5, v5);
+    say("Prospect theory: gain of 100 = ");
+    show(gain, 2);
+    say(", loss of 100 = ");
+    show(loss, 2);
+    println("");
+
+    # Perception: d-prime
+    var t6, v6 = bdh_d_prime(0.9, 0.1);
+    var d: f64 = need(t6, v6);
+    say("d' (hit=0.9, FA=0.1): ");
+    show(d, 2);
+    println("");
+
+    # Development: Piaget stage (Rust's `{:?}` of an Option: `Some(Name)` or `None`)
+    var stage = bdh_piaget_stage_from_age(5.0);
+    say("Piaget stage at age 5: ");
+    if (stage < 0) {
+        println("None");
+    } else {
+        say("Some(");
+        say(bdh_piaget_stage_name(stage));
+        println(")");
+    }
+    return 0;
+}
+
+var rc = main();
+sys_exit_group(rc);

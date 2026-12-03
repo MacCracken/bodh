@@ -292,6 +292,19 @@ functional spec, frozen in `rust-old/`; the oracle is Python with MPFR, and no R
     `docs/development/surface-parity.md`: 1.1.0's 323 public items in 18 modules, each with the Cyrius symbols that
     port it or the decision that ports it without one, so the map outlives `rust-old/`. `--check` also fails when
     that file is stale.
+- M6 part 2: the example.
+  - **Example:** `docs/examples/basic.cyr` ports `rust-old/examples/basic.rs` on the `[lib]` bundle, as a consumer
+    builds it: Fitts' and Hick's laws, the Ebbinghaus curve, prospect theory, d′ and a Piaget stage. Rust's
+    `.unwrap()` becomes the value or the error's message and exit 1, `{x:.p}` the stdlib's `fmt_float_buf`, and the
+    Option's `{:?}` `Some(Name)` or `None`.
+  - **Expected output:** `docs/examples/basic.expected`, written by `scripts/golden/gen.py` from the first model's
+    transcription of the same calls (`emit/example.py`), which refuses any value within 10⁻⁶ of a rounding tie, where
+    the stdlib's printer and Rust's could differ. `validate.py` re-derives the file from basic.rs's text and the
+    golden rows.
+  - **Gate:** `scripts/gates.sh` builds the example on x86_64 ELF, PE and aarch64, one at a time, with no warning
+    line, and compares its output with `basic.expected` byte for byte.
+  - **Golden rows:** `development.tsv` gains the example's `PiagetStage::from_age(5.0)` (1,639 rows), so every value
+    it prints is a golden row.
 
 ### Fixed
 

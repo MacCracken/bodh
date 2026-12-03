@@ -103,6 +103,14 @@ Written apart from gen.py on purpose, with other methods wherever there is a cho
   −f64::MAX, ±inf and NaN with the test that refuses each, f64::MAX and an age past 2^53 in the open last stage,
   1.1.0's own test calls, and each variant's range row once; PiagetStage's and EriksonStage's JSON rows by
   UnitEnumRows.
+- the example: docs/examples/basic.expected, the stdout of rust-old/examples/basic.rs, re-derived from the example's
+  text by a scanner of its own (lex drops a string's text) and compared byte for byte. The file must be `fn main()`
+  alone and each statement a `let` of one bodh call on literal arguments, with or without `.unwrap()`, or a
+  `println!` of one format string with inline captures; anything else fails. A call's value is the one golden row of
+  its fn whose inputs are its literals (a float literal's exact decimal rounded once, an integer an `i:`), never an
+  Err; without `.unwrap()` the fn's rows must show an Option (some None, no Err). `{x:.P}` is the double's exact
+  binary value rounded half to even in rationals (never Python's float formatting), `-` on the sign bit; `{x:?}` an
+  Option's or a unit variant's derived Debug.
 
 Every module's rows are also checked for format: header, row count, classes, and the class each fn must have."""
 import itertools
@@ -10869,6 +10877,374 @@ def check_development(root, rows, notes):
 
 STD_F64_NAMES = {name for head, name in STD if head == "f64"}
 
+# ── the example ──
+
+EX_SOURCE = "rust-old/examples/basic.rs"
+EX_EXPECTED = "docs/examples/basic.expected"
+EX_ESCAPES = {"n": "\n", "r": "\r", "t": "\t", "\\": "\\", "0": "\0", "'": "'", '"': '"'}
+EX_INT_SUFFIXES = ("usize", "isize", "u64", "i64", "u32", "i32", "u16", "i16", "u8", "i8")
+
+
+def ex_digits(text, j):
+    while j < len(text) and (text[j].isdigit() or text[j] == "_"):
+        j += 1
+    return j
+
+
+def ex_string(text, k):
+    """The Rust string literal opening at text[k]: (its value, escapes applied; the offset past it)."""
+    out, k, n = [], k + 1, len(text)
+    while True:
+        if k >= n:
+            raise ValueError("an unterminated string literal")
+        c = text[k]
+        if c == '"':
+            return "".join(out), k + 1
+        if c != "\\":
+            out.append(c)
+            k += 1
+            continue
+        e = text[k + 1:k + 2]
+        if e in EX_ESCAPES:
+            out.append(EX_ESCAPES[e])
+            k += 2
+        elif e == "\n":                     # a line continuation: the next line's leading whitespace goes too
+            k += 2
+            while k < n and text[k] in " \t\n\r":
+                k += 1
+        elif e == "x" and all(ch in "0123456789abcdefABCDEF" for ch in text[k + 2:k + 4]) \
+                and len(text[k + 2:k + 4]) == 2 and int(text[k + 2:k + 4], 16) < 0x80:
+            out.append(chr(int(text[k + 2:k + 4], 16)))
+            k += 4
+        elif e == "u" and text[k + 2:k + 3] == "{" and "}" in text[k + 3:k + 10]:
+            j = text.index("}", k + 3)
+            out.append(chr(int(text[k + 3:j].replace("_", ""), 16)))
+            k = j + 1
+        else:
+            raise ValueError(f"the escape {text[k:k + 2]!r} in a string literal")
+
+
+def ex_tokens(text):
+    """basic.rs's tokens, by a scanner of its own (lex drops a string's text): ("id", name), ("num", (the literal
+    without its suffix, the suffix, whether it has a `.` or an exponent)), ("str", the value), ("p", punctuation, `::`
+    one token). `//` comments, `//!` too, are skipped; a block comment, a char literal or a lifetime is refused."""
+    toks, k, n = [], 0, len(text)
+    while k < n:
+        c = text[k]
+        if c.isspace():
+            k += 1
+        elif text.startswith("//", k):
+            j = text.find("\n", k)
+            k = n if j < 0 else j
+        elif text.startswith("/*", k) or c == "'":
+            raise ValueError(f"{text[k:k + 16]!r}: the example reader takes no block comment or char literal")
+        elif c == '"':
+            s, k = ex_string(text, k)
+            toks.append(("str", s))
+        elif c.isalpha() or c == "_":
+            j = k
+            while j < n and (text[j].isalnum() or text[j] == "_"):
+                j += 1
+            toks.append(("id", text[k:j]))
+            k = j
+        elif c.isdigit():
+            j = ex_digits(text, k)
+            dot = j < n and text[j] == "." and not (j + 1 < n and (text[j + 1] in "._" or text[j + 1].isalpha()))
+            if dot:
+                j = ex_digits(text, j + 1)
+            expo = False
+            if j < n and text[j] in "eE":
+                m = j + 1 + (j + 1 < n and text[j + 1] in "+-")
+                end = ex_digits(text, m)
+                if any(ch.isdigit() for ch in text[m:end]):
+                    j, expo = end, True
+            s = j
+            while j < n and (text[j].isalnum() or text[j] == "_"):
+                j += 1
+            toks.append(("num", (text[k:s], text[s:j], dot or expo)))
+            k = j
+        elif text.startswith("::", k):
+            toks.append(("p", "::"))
+            k += 2
+        else:
+            toks.append(("p", c))
+            k += 1
+    return toks
+
+
+def ex_show(toks):
+    """A statement's tokens as text, for a message."""
+    out = []
+    for kind, v in toks:
+        out.append(repr(v) if kind == "str" else v[0] + v[1] if kind == "num" else v)
+    text = " ".join(out)
+    return text if len(text) <= 90 else text[:87] + "..."
+
+
+def ex_literal(tok, negated):
+    """A call argument: ("f", the f64's bits) for a float literal, its exact decimal rounded once (then the sign
+    flipped by a unary `-`, so `-0.0` is −0.0); ("i", the value as the corpus writes it, an i64) for an integer
+    literal. Raises ValueError for anything else."""
+    body, suffix, floaty = tok
+    if suffix == "f64" or (suffix == "" and floaty):
+        x = lit_f64(body)
+        w = bits(x) ^ ((1 << 63) if negated else 0)
+        if (w >> 52) & 0x7ff == 0x7ff:
+            raise ValueError(f"the float literal {body}{suffix} is out of range")
+        return ("f", w)
+    if not floaty and (suffix == "" or suffix in EX_INT_SUFFIXES):
+        v = int(body.replace("_", ""))
+        v = -v if negated else v
+        if not -(1 << 63) <= v <= U64:
+            raise ValueError(f"the integer literal {body}{suffix} is outside 64 bits")
+        return ("i", v - (1 << 64) if v >= 1 << 63 else v)
+    raise ValueError(f"the literal {body}{suffix} is neither an f64 nor an integer")
+
+
+def ex_let(toks):
+    """`let NAME = bodh::<path>(<literals>)` with an optional `.unwrap()`: (name, the path without `bodh`, the args,
+    unwrap). Raises ValueError if the statement has any other shape."""
+    bad = ValueError("not a `let` of one bodh call on literal arguments")
+    if len(toks) < 9 or toks[0] != ("id", "let") or toks[1][0] != "id" or toks[2] != ("p", "=") \
+            or toks[3] != ("id", "bodh"):
+        raise bad
+    j, path = 4, []
+    while j + 1 < len(toks) and toks[j] == ("p", "::") and toks[j + 1][0] == "id":
+        path.append(toks[j + 1][1])
+        j += 2
+    if len(path) < 2 or j >= len(toks) or toks[j] != ("p", "("):
+        raise bad
+    j += 1
+    args = []
+    while toks[j:j + 1] != [("p", ")")]:
+        neg = toks[j:j + 1] == [("p", "-")]
+        j += neg
+        if j >= len(toks) or toks[j][0] != "num":
+            raise bad
+        args.append(ex_literal(toks[j][1], neg))
+        j += 1
+        if toks[j:j + 1] == [("p", ",")]:
+            j += 1
+        elif toks[j:j + 1] != [("p", ")")]:
+            raise bad
+    rest = toks[j + 1:]
+    if rest not in ([], [("p", "."), ("id", "unwrap"), ("p", "("), ("p", ")")]):
+        raise bad
+    return toks[1][1], path, args, bool(rest)
+
+
+def ex_format(fmt):
+    """A format string: [("lit", text) | ("arg", name, spec)], spec ("prec", P) for `{name:.P}` or ("debug",) for
+    `{name:?}`; `{{` and `}}` are braces. Raises ValueError on anything else (a positional `{}`, a width, a flag)."""
+    out, k, n = [], 0, len(fmt)
+    lit = []
+    while k < n:
+        c = fmt[k]
+        if fmt.startswith("{{", k) or fmt.startswith("}}", k):
+            lit.append(c)
+            k += 2
+        elif c == "}":
+            raise ValueError(f"an unmatched `}}` in {fmt!r}")
+        elif c == "{":
+            j = fmt.find("}", k)
+            if j < 0:
+                raise ValueError(f"an unclosed `{{` in {fmt!r}")
+            name, colon, spec = fmt[k + 1:j].partition(":")
+            if not (name[:1].isalpha() or name[:1] == "_") or not all(ch.isalnum() or ch == "_" for ch in name):
+                raise ValueError(f"{fmt[k:j + 1]!r} is not an inline capture")
+            if colon and spec == "?":
+                sp = ("debug",)
+            elif colon and spec[:1] == "." and spec[1:].isdigit() and spec[1:].isascii():
+                sp = ("prec", int(spec[1:]))
+            else:
+                raise ValueError(f"{fmt[k:j + 1]!r}: the example reader takes only {{name:.P}} and {{name:?}}")
+            if lit:
+                out.append(("lit", "".join(lit)))
+                lit = []
+            out.append(("arg", name, sp))
+            k = j + 1
+        else:
+            lit.append(c)
+            k += 1
+    if lit:
+        out.append(("lit", "".join(lit)))
+    return out
+
+
+def ex_parse(text):
+    """basic.rs read as `fn main() { <statements> }` and nothing else: (statements, fails). A statement is
+    ("let", name, path, args, unwrap) or ("println", the parsed format); any other is a failure."""
+    try:
+        toks = ex_tokens(text)
+    except ValueError as exc:
+        return [], [f"{EX_SOURCE}: {exc}"]
+    head = [("id", "fn"), ("id", "main"), ("p", "("), ("p", ")"), ("p", "{")]
+    if toks[:5] != head or toks[-1:] != [("p", "}")]:
+        return [], [f"{EX_SOURCE}: not `fn main() {{ ... }}` alone (comments aside)"]
+    stmts, fails, cur, depth = [], [], [], 0
+    for t in toks[5:-1] + [None]:
+        if t is not None and not (t == ("p", ";") and depth == 0):
+            depth += (t in (("p", "("), ("p", "["), ("p", "{"))) - (t in (("p", ")"), ("p", "]"), ("p", "}")))
+            cur.append(t)
+            continue
+        if t is None and not cur:
+            break
+        k = len(stmts) + len(fails) + 1
+        if t is None:
+            fails.append(f"{EX_SOURCE}: statement {k} has no `;`: {ex_show(cur)}")
+            break
+        try:
+            if cur[:1] == [("id", "let")]:
+                stmts.append(("let",) + ex_let(cur))
+            elif cur[:3] == [("id", "println"), ("p", "!"), ("p", "(")] and len(cur) >= 5 \
+                    and cur[3][0] == "str" and cur[4:] in ([("p", ")")], [("p", ","), ("p", ")")]):
+                stmts.append(("println", ex_format(cur[3][1])))
+            else:
+                raise ValueError("neither a `let` of a bodh call nor a `println!` of one format string")
+        except ValueError as exc:
+            fails.append(f"{EX_SOURCE}: statement {k} not understood ({exc}): {ex_show(cur)}")
+        cur = []
+    return stmts, fails
+
+
+def ex_value(tok):
+    """A corpus output token as a value of the example."""
+    if isinstance(tok, float):
+        return ("f64", bits(tok))
+    if isinstance(tok, int):
+        return ("int", tok)
+    if isinstance(tok, str) and tok.startswith("e:") and tok.count(".") == 1:
+        return ("enum",) + tuple(tok[2:].split("."))
+    raise ValueError(f"no example value for the token {tok!r}")
+
+
+def ex_fixed(w, p):
+    """Rust's `{:.p}` of the f64 whose bits are w: its exact binary value rounded half to even at p decimals, `-` when
+    the sign bit is set (−0.0 prints `-0.0`, as Rust does since 1.53). Not NaN or infinite."""
+    e = (w >> 52) & 0x7ff
+    if e == 0x7ff:
+        raise ValueError(f"f:{w:016x} is NaN or infinite")
+    m = (w & ((1 << 52) - 1)) | ((1 << 52) if e else 0)
+    q = Fraction(m) * Fraction(2) ** (max(e, 1) - 1075) * 10 ** p
+    n = q.numerator // q.denominator
+    rem = q - n
+    if rem > Fraction(1, 2) or (rem == Fraction(1, 2) and n % 2 == 1):
+        n += 1
+    digits = str(n).rjust(p + 1, "0")
+    return ("-" if w >> 63 else "") + (digits if p == 0 else digits[:-p] + "." + digits[-p:])
+
+
+def ex_debug(v):
+    """Rust's derived Debug: an Option's `Some(..)` / `None`, a unit variant's name."""
+    if v[0] == "option":
+        return "None" if v[1] is None else f"Some({ex_debug(v[1])})"
+    if v[0] == "enum":
+        return v[2]
+    raise ValueError(f"no Debug model for a {v[0]}")
+
+
+def example_fails(root, source, expected):
+    """basic.rs's text `source` re-derived against `expected` (bytes): (fails, the number of println! lines, the number
+    of values). Each `let`'s value is the one golden row of its fn on its literals; each line is rendered by Rust's
+    rules and the whole compared byte for byte."""
+    stmts, fails = ex_parse(source)
+    corpora, env, lines, nvalues = {}, {}, [], 0
+    for st in stmts:
+        if st[0] == "let":
+            _, name, path, args, unwrap = st
+            fn, module = "::".join(path), path[0]
+            call = f"bodh::{fn}({', '.join(f'f:{v:016x}' if t == 'f' else f'i:{v}' for t, v in args)})"
+            env.pop(name, None)
+            if module not in MODULES:
+                fails.append(f"{call}: {module} is no corpus module")
+                continue
+            if module not in corpora:
+                try:
+                    corpora[module] = read_corpus(root / "tests" / "golden" / f"{module}.tsv", module)
+                except (OSError, ValueError) as exc:
+                    fails.append(f"{call}: {module}.tsv unreadable: {exc}")
+                    corpora[module] = []
+            of_fn = [(k, ins, outs) for k, f, _c, ins, outs in corpora[module] if f == fn]
+            hits = [(k, outs) for k, ins, outs in of_fn
+                    if len(ins) == len(args) and all(
+                        (isinstance(x, float) and t == "f" and bits(x) == v)
+                        or (type(x) is int and t == "i" and x == v) for x, (t, v) in zip(ins, args))]
+            if len(hits) != 1:
+                fails.append(f"{call}: {len(hits)} rows of {module}.tsv match (lines "
+                             f"{[k for k, _ in hits][:5]}), not exactly one")
+                continue
+            k, outs = hits[0]
+            errs = any(any(isinstance(t, str) and t.startswith("E:") for t in o) for _k, _i, o in of_fn)
+            nones = any(o == ["n:"] for _k, _i, o in of_fn)
+            try:
+                if len(outs) != 1:
+                    raise ValueError(f"{len(outs)} output tokens, not one value")
+                tok = outs[0]
+                if unwrap:
+                    if not (errs or nones):
+                        raise ValueError("`.unwrap()` on a fn none of whose rows is an Err or a None")
+                    if isinstance(tok, str) and tok[:2] in ("E:", "n:"):
+                        raise ValueError(f"the example unwraps {tok}, which panics")
+                    env[name] = ex_value(tok)
+                else:
+                    if errs or not nones:
+                        raise ValueError("no `.unwrap()`, and the fn's rows do not show it returns an Option "
+                                         "(some None, no Err)")
+                    env[name] = ("option", None if tok == "n:" else ex_value(tok))
+                nvalues += 1
+            except ValueError as exc:
+                fails.append(f"{call}: line {k} of {module}.tsv: {exc}")
+            continue
+        out = []
+        for piece in st[1]:
+            if piece[0] == "lit":
+                out.append(piece[1])
+                continue
+            _, name, spec = piece
+            try:
+                if name not in env:
+                    raise ValueError("no earlier `let` binds it to a value")
+                v = env[name]
+                if spec[0] == "debug":
+                    out.append(ex_debug(v))
+                elif v[0] == "f64":
+                    out.append(ex_fixed(v[1], spec[1]))
+                else:
+                    raise ValueError(f"{{{name}:.{spec[1]}}} takes an f64, {name} is a {v[0]}")
+            except ValueError as exc:
+                fails.append(f"println! {len(lines) + 1}: {{{name}}}: {exc}")
+                out.append("?")
+        lines.append("".join(out) + "\n")
+    if not fails:                       # the text is compared once every statement is understood and rendered
+        want = "".join(lines).encode("utf-8")
+        if want != expected:
+            wl, gl = "".join(lines).split("\n"), expected.decode("utf-8", errors="replace").split("\n")
+            wl = [ln + "\n" for ln in wl[:-1]] + wl[-1:] * (wl[-1] != "")         # each line with its newline
+            gl = [ln + "\n" for ln in gl[:-1]] + gl[-1:] * (gl[-1] != "")
+            i = next((i for i in range(max(len(wl), len(gl))) if wl[i:i + 1] != gl[i:i + 1]), None)
+            if i is None:
+                fails.append(f"{EX_EXPECTED}: its bytes differ from the re-derived text's")
+            else:
+                fails.append(f"{EX_EXPECTED} line {i + 1} differs: re-derived "
+                             f"{wl[i] if i < len(wl) else '(no line)'!r}, the file has "
+                             f"{gl[i] if i < len(gl) else '(no line)'!r}")
+            if len(wl) != len(gl):
+                fails.append(f"{EX_EXPECTED}: {len(gl)} lines, re-derived {len(wl)}")
+    return fails, len(lines), nvalues
+
+
+def check_example(root):
+    """docs/examples/basic.expected, the stdout of rust-old/examples/basic.rs, re-derived from the example's text and
+    the golden rows (each already proven by its module's check) and compared byte for byte. Returns (fails, a
+    description)."""
+    try:
+        source = (root / EX_SOURCE).read_text(encoding="utf-8")
+        expected = (root / EX_EXPECTED).read_bytes()
+    except OSError as exc:
+        return [f"unreadable: {exc}"], "not read"
+    fails, nlines, nvalues = example_fails(root, source, expected)
+    return fails, f"{nlines} lines, {nvalues} values, each a golden row"
+
 
 def main(argv):
     root = Path(argv[1] if len(argv) > 1 else ".").resolve()
@@ -10995,6 +11371,12 @@ def main(argv):
         for line in fails[:20]:
             print("  " + line)
         total_fail += len(fails)
+    fails, detail = check_example(root)
+    print(f"example: {EX_EXPECTED} re-derived from {EX_SOURCE} ({detail}); "
+          + ("all match" if not fails else f"{len(fails)} FAIL"))
+    for line in fails[:20]:
+        print("  " + line)
+    total_fail += len(fails)
     print(f"MPFR {mpfr_ref.VERSION}; " + ("validate: every row matches" if total_fail == 0 else f"validate: {total_fail} failures"))
     return 1 if total_fail else 0
 

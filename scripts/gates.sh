@@ -54,7 +54,7 @@ skip() { echo "=== SKIP: $*"; }
 # ── 1. The oracle: the corpus, its digests, the second model, the vendored primitives (Python + MPFR, no Rust) ──────
 PAT='wrote|current|differs|error|Traceback' TAILN=6 run python3 -I -B scripts/golden/gen.py .
 PAT='digest|differs|missing' run python3 -I -B scripts/golden/gen.py . --digests
-PAT='constants|math|validate:|FAIL|error|Traceback' TAILN=6 run python3 -I -B scripts/golden/validate.py .
+PAT='constants|math|example:|validate:|FAIL|error|Traceback' TAILN=6 run python3 -I -B scripts/golden/validate.py .
 PAT='self-checks|FAIL' run python3 -I -B scripts/golden/mpfr_ref.py
 PAT='vendor_crmath' run python3 -I -B scripts/vendor_crmath.py . --check
 PAT='vendor_fmtf' run python3 -I -B scripts/vendor_fmtf.py . --check
@@ -74,14 +74,27 @@ if diff <(lib_list) <(grep -oE '^include "src/[^"]+"' tests/lib.cyr | grep -oE '
 else
     echo "=== tests/lib.cyr differs from [lib]:"; cat "$OUT/lib.diff"; FAILED+=("tests/lib.cyr out of step with [lib]")
 fi
+# The example (M6 part 2): docs/examples/basic.cyr (rust-old/examples/basic.rs) on dist/bodh.cyr, as a consumer
+# builds it, on each target one at a time: built with no warning line, its output byte-identical to
+# docs/examples/basic.expected (written by gen.py from the oracle's transcription of the same calls, and re-derived by
+# validate.py).
 if [ -f docs/examples/basic.cyr ]; then
     mkdir -p build/examples
-    example() {
-        cyrius build docs/examples/basic.cyr build/examples/basic || return 1
-        ./build/examples/basic > build/examples/basic.out || return 1
-        cmp build/examples/basic.out docs/examples/basic.expected && echo "basic.expected: identical"
+    example() { # example <target>: elf, win or aarch64
+        local flag="" bin="build/examples/basic" runner=""
+        case "$1" in
+            win) flag="--win"; bin="build/examples/basic.exe"; runner="wine" ;;
+            aarch64) flag="--aarch64"; bin="build/examples/basic.arm"; runner="qemu-aarch64" ;;
+        esac
+        cyrius build $flag docs/examples/basic.cyr "$bin" || return 1
+        timeout 300 $runner "$bin" > "build/examples/basic.$1.out" || return 1
+        cmp "build/examples/basic.$1.out" docs/examples/basic.expected && echo "basic.expected ($1): identical"
     }
-    PAT='OK|warn|error|identical|differ' run example
+    for t in elf win aarch64; do
+        PAT='OK|warn|error|identical|differ' run example "$t"
+        ew=$(grep -i warning "$OUT/step.out" | grep -viE "$KNOWN" | wc -l)
+        [ "$ew" -eq 0 ] || FAILED+=("docs/examples/basic.cyr on $t ($ew warning lines)")
+    done
 else
     skip "docs/examples/basic.cyr (M6)"
 fi

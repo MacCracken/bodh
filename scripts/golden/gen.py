@@ -13,7 +13,8 @@ value, never a libm's bits, so any host with Python 3 and MPFR 4.x writes the sa
 
 An emitter with a `sources()` function also generates Cyrius files from rust-old/src's text: `constants` writes
 src/constants.cyr and tests/constants_rows.cyr, and a science module with fieldless enums writes src/<module>_data.cyr
-(emit/datafile.py)."""
+(emit/datafile.py). An extra (EXTRAS) has only `sources()`: `example` writes docs/examples/basic.expected, the output of
+rust-old/examples/basic.rs. Extras run when every module does."""
 import hashlib
 import importlib
 import sys
@@ -25,6 +26,7 @@ sys.path.insert(0, str(HERE))
 
 MODULES = ["constants", "math", "error", "json", "psychophysics", "learning", "decision", "irt", "bridge", "cognition",
            "memory", "attention", "bayesian", "perception", "psychometrics", "emotion", "stress", "motivation", "social", "development"]
+EXTRAS = ["example"]
 
 
 def emitter(name):
@@ -96,8 +98,10 @@ def main(argv):
         else:
             target.write_text(text, encoding="utf-8")
             print(f"wrote tests/golden/{fname} ({len(m.rows)} rows, {time.time() - t0:.1f} s)")
-    for name in only:
-        mod = emitter(name)
+    mods = [emitter(name) for name in only]
+    if only == MODULES:
+        mods += [importlib.import_module(f"emit.{name}") for name in EXTRAS]
+    for mod in mods:
         if not hasattr(mod, "sources"):
             continue
         for rel, text in mod.sources():
