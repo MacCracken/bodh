@@ -1,0 +1,241 @@
+# learning.tcyr — Rust 1.1.0's src/learning.rs tests, carried over (port plan M2 part 2), and the port's own checks of
+# what Cyrius adds: the u32 refusal (ADR 0002 row 8) and a value that is no ReinforcementSchedule member (row 17).
+#
+# Each 1.1.0 test is a group named `learning::<its Rust name>`, with its own reference values and tolerances. Where
+# 1.1.0 asserts `is_err()`, the group asserts the variant its doc comment names. The golden rows
+# (tests/golden/learning.tsv) pin every result's bits.
+
+include "tests/lib.cyr"
+include "tests/ulp.cyr"
+
+# 1 if |a - b| < tol.
+#must_use
+fn _t_close(a: f64, b: f64, tol: f64): i64 {
+    var d: f64 = a - b;
+    var ad: f64 = f64_abs(d);
+    if (ad < tol) { return 1; }
+    return 0;
+}
+
+# 1 when the Result (tag t, payload v) is Ok with a value within tol of want.
+#must_use
+fn _t_ok_near(t, v, want: f64, tol: f64): i64 {
+    if (is_ok(t) == 0) { return 0; }
+    var x: f64 = v;
+    return _t_close(x, want, tol);
+}
+
+# 1 when the Result is Ok with exactly want's bits.
+#must_use
+fn _t_ok_is(t, v, want: f64): i64 {
+    if (is_ok(t) == 0) { return 0; }
+    if (v == load64(&want)) { return 1; }
+    return 0;
+}
+
+# 1 when the Result is Err(code).
+#must_use
+fn _t_err(t, v, code): i64 {
+    if (is_ok(t) == 1) { return 0; }
+    if (v == code) { return 1; }
+    return 0;
+}
+
+# The Ok value of a Result known to succeed (NaN otherwise, which fails any comparison).
+#must_use
+fn _t_val(t, v): f64 {
+    if (is_ok(t) == 0) {
+        var nan: f64 = _BDH_F64_NAN;
+        return nan;
+    }
+    var x: f64 = v;
+    return x;
+}
+
+# 1 when a ReinforcementSchedule survives its JSON text: written, read back, the same member.
+#must_use
+fn _t_sched_roundtrip(m, sb): i64 {
+    store64(sb + 8, 0);
+    if (bdh_reinforcement_schedule_to_json(m, sb) != BDH_ERR_NONE) { return 0; }
+    var t, v = bdh_reinforcement_schedule_from_json(load64(sb), load64(sb + 8));
+    if (is_ok(t) == 1 && v == m) { return 1; }
+    return 0;
+}
+
+# 1.1.0's reinforced trials from V = 0: n times V += ΔV(0.5, 0.5, 1, V).
+#must_use
+fn _t_rw_trials(n): f64 {
+    var v: f64 = 0.0;
+    for (var k = 0; k < n; k = k + 1) {
+        var t, d = bdh_rescorla_wagner(0.5, 0.5, 1.0, v);
+        var dv: f64 = _t_val(t, d);
+        v = v + dv;
+    }
+    return v;
+}
+
+# Runs 1.1.0's learning.rs tests on the port.
+fn main(): i64 {
+    alloc_init();
+    var t10: f64 = 0.0000000001;
+    var t12: f64 = 0.000000000001;
+    var bad = BDH_ERR_INVALID_PARAMETER;
+    var overflow = BDH_ERR_COMPUTATION_ERROR;
+    var u32max = 4294967295;
+
+    test_group("learning::test_ebbinghaus_at_t0");
+    var a1, b1 = bdh_ebbinghaus_forgetting(0.0, 1.0);
+    assert(_t_ok_near(a1, b1, 1.0, t10) == 1, "t = 0: retention 1");
+
+    test_group("learning::test_ebbinghaus_decay");
+    var a2, b2 = bdh_ebbinghaus_forgetting(1.0, 1.0);
+    var em1: f64 = _bdh_cr_exp(-1.0);
+    assert(_t_ok_near(a2, b2, em1, t10) == 1, "t = S: e^-1");
+
+    test_group("learning::test_ebbinghaus_full_with_strength");
+    var a3, b3 = bdh_ebbinghaus_forgetting_full(0.8, 0.0, 1.0);
+    assert(_t_ok_near(a3, b3, 0.8, t10) == 1, "strength 0.8 at t = 0");
+
+    test_group("learning::test_ebbinghaus_monotonic_decay");
+    var a4, b4 = bdh_ebbinghaus_forgetting(1.0, 2.0);
+    var a5, b5 = bdh_ebbinghaus_forgetting(2.0, 2.0);
+    var a6, b6 = bdh_ebbinghaus_forgetting(5.0, 2.0);
+    var r1: f64 = _t_val(a4, b4);
+    var r2: f64 = _t_val(a5, b5);
+    var r3: f64 = _t_val(a6, b6);
+    assert(r1 > r2, "retention falls from t = 1 to 2");
+    assert(r2 > r3, "and from 2 to 5");
+
+    test_group("learning::test_spaced_repetition_first");
+    var a7, b7 = bdh_spaced_repetition_interval(1, 2.5);
+    assert(_t_ok_near(a7, b7, 1.0, t10) == 1, "the first interval is the 1-day base");
+
+    test_group("learning::test_spaced_repetition_grows");
+    var a8, b8 = bdh_spaced_repetition_interval(1, 2.5);
+    var a9, b9 = bdh_spaced_repetition_interval(2, 2.5);
+    var a10, b10 = bdh_spaced_repetition_interval(3, 2.5);
+    var i1: f64 = _t_val(a8, b8);
+    var i2: f64 = _t_val(a9, b9);
+    var i3: f64 = _t_val(a10, b10);
+    assert(i2 > i1, "the second interval is longer");
+    assert(i3 > i2, "and the third longer still");
+
+    test_group("learning::test_power_law_of_practice");
+    var a11, b11 = bdh_power_law_of_practice(1, 10.0, 0.3);
+    assert(_t_ok_near(a11, b11, 10.0, t10) == 1, "trial 1 takes the initial time");
+
+    test_group("learning::test_power_law_improvement");
+    var a12, b12 = bdh_power_law_of_practice(1, 10.0, 0.3);
+    var a13, b13 = bdh_power_law_of_practice(10, 10.0, 0.3);
+    var p1: f64 = _t_val(a12, b12);
+    var p10: f64 = _t_val(a13, b13);
+    assert(p10 < p1, "faster with practice");
+
+    test_group("learning::test_reinforcement_schedule_extinction");
+    var vr: f64 = bdh_reinforcement_schedule_extinction_resistance(BDH_REINFORCEMENT_SCHEDULE_VARIABLE_RATIO);
+    var cont: f64 = bdh_reinforcement_schedule_extinction_resistance(BDH_REINFORCEMENT_SCHEDULE_CONTINUOUS);
+    assert(vr > cont, "variable ratio resists extinction more than continuous");
+
+    test_group("learning::test_rescorla_wagner_acquisition");
+    var a14, b14 = bdh_rescorla_wagner(0.5, 0.5, 1.0, 0.0);
+    assert(_t_ok_near(a14, b14, 0.25, t10) == 1, "from V = 0: ΔV = 0.25");
+
+    test_group("learning::test_rescorla_wagner_asymptote");
+    var a15, b15 = bdh_rescorla_wagner(0.5, 0.5, 1.0, 1.0);
+    assert(_t_ok_near(a15, b15, 0.0, t10) == 1, "at V = λ: no further learning");
+
+    test_group("learning::test_reinforcement_schedule_serde_roundtrip");
+    var sb = str_builder_new();
+    var all = 1;
+    for (var m = 0; m < _BDH_REINFORCEMENT_SCHEDULE_COUNT; m = m + 1) {
+        if (_t_sched_roundtrip(m, sb) == 0) { all = 0; }
+    }
+    assert(all == 1, "every ReinforcementSchedule survives to_string and from_str");
+
+    test_group("learning::test_rescorla_wagner_closed_form");
+    var v5: f64 = _t_rw_trials(5);
+    assert(_t_close(v5, 0.7626953125, t12) == 1, "five trials: λ(1 − (1 − αβ)^5) = 0.7626953125");
+
+    test_group("learning::test_rescorla_wagner_blocking");
+    var va: f64 = _t_rw_trials(60);
+    var vab: f64 = va + 0.0;
+    var a16, b16 = bdh_rescorla_wagner(0.5, 0.5, 1.0, vab);
+    assert(_t_ok_near(a16, b16, 0.0, 0.000001) == 1, "A trained to asymptote blocks B on AB trials");
+
+    test_group("learning::test_rescorla_wagner_extinction");
+    var a17, b17 = bdh_rescorla_wagner(0.3, 1.0, 0.0, 0.8);
+    assert(_t_ok_near(a17, b17, -0.24, t12) == 1, "λ = 0 drives V down: −0.24");
+
+    test_group("learning::test_rescorla_wagner_rejects_out_of_range_rates");
+    var a18, b18 = bdh_rescorla_wagner(1.5, 1.5, 1.0, 0.0);
+    assert(_t_err(a18, b18, bad) == 1, "α = β = 1.5: InvalidParameter");
+    var a19, b19 = bdh_rescorla_wagner(-0.1, 0.5, 1.0, 0.0);
+    assert(_t_err(a19, b19, bad) == 1, "α = −0.1: InvalidParameter");
+
+    test_group("learning::test_power_law_of_practice_reference");
+    var a20, b20 = bdh_power_law_of_practice(10, 10.0, 0.3);
+    assert(_t_ok_near(a20, b20, 5.011872336, 0.00000001) == 1, "T(10; a = 10, b = 0.3) = 10 · 10^−0.3");
+
+    test_group("learning::test_spaced_repetition_huge_repetition_no_panic");
+    var a21, b21 = bdh_spaced_repetition_interval(2147483648, 2.5);
+    assert(_t_err(a21, b21, overflow) == 1, "2^31 at ease 2.5 overflows");
+    var a22, b22 = bdh_spaced_repetition_interval(3000000000, 2.5);
+    assert(_t_err(a22, b22, overflow) == 1, "3·10^9 overflows");
+    var a23, b23 = bdh_spaced_repetition_interval(u32max, 2.5);
+    assert(_t_err(a23, b23, overflow) == 1, "u32::MAX overflows");
+    var a24, b24 = bdh_spaced_repetition_interval(776, 2.5);
+    assert(_t_err(a24, b24, overflow) == 1, "776 overflows (2.5^775)");
+    var a25, b25 = bdh_spaced_repetition_interval(u32max, 1.0);
+    assert(_t_ok_is(a25, b25, 1.0) == 1, "ease 1 stays 1 for any repetition");
+    var a26, b26 = bdh_spaced_repetition_interval(u32max, 0.5);
+    assert(_t_ok_is(a26, b26, 0.0) == 1, "ease 0.5 decays to 0");
+
+    # ── the port's own checks ──
+
+    test_group("learning: a u32 outside [0, 2^32) (ADR 0002 row 8)");
+    var a27, b27 = bdh_spaced_repetition_interval(0 - 1, 2.5);
+    assert(_t_err(a27, b27, bad) == 1, "spaced_repetition_interval(-1) refuses");
+    var a28, b28 = bdh_spaced_repetition_interval(4294967296, 2.5);
+    assert(_t_err(a28, b28, bad) == 1, "spaced_repetition_interval(2^32) refuses");
+    var a29, b29 = bdh_power_law_of_practice(4294967296, 10.0, 0.3);
+    assert(_t_err(a29, b29, bad) == 1, "power_law_of_practice(2^32) refuses");
+    var a30, b30 = bdh_power_law_of_practice(0 - 5, 10.0, 0.3);
+    assert(_t_err(a30, b30, bad) == 1, "power_law_of_practice(-5) refuses");
+    var a31, b31 = bdh_power_law_of_practice(u32max, 10.0, 0.3);
+    assert(is_ok(a31) == 1, "u32::MAX trials is a u32");
+
+    test_group("learning: the exponent's cap at 2^31 − 1 (i32 max)");
+    var up: f64 = 1.0000000000000002;
+    var a32, b32 = bdh_spaced_repetition_interval(2147483648, up);
+    var a33, b33 = bdh_spaced_repetition_interval(u32max, up);
+    var c1: f64 = _t_val(a32, b32);
+    var c2: f64 = _t_val(a33, b33);
+    assert(c1 == c2, "past 2^31 the exponent stays i32::MAX: the same interval");
+    var a34, b34 = bdh_spaced_repetition_interval(2147483647, up);
+    var c0: f64 = _t_val(a34, b34);
+    assert(c0 < c1, "one repetition below the cap is shorter");
+
+    test_group("learning: a value that is no ReinforcementSchedule (ADR 0002 row 17)");
+    assert(bdh_reinforcement_schedule_name(5) == 0, "name(5) is 0");
+    var nv: f64 = bdh_reinforcement_schedule_extinction_resistance(5);
+    assert(nv != nv, "extinction_resistance(5) is NaN");
+    store64(sb + 8, 0);
+    assert_eq(bdh_reinforcement_schedule_to_json(5, sb), bad, "to_json(5) refuses");
+
+    test_group("learning: ReinforcementSchedule documents");
+    var r1, r2 = bdh_reinforcement_schedule_from_json("{\"VariableInterval\":null}", 25);
+    assert(is_ok(r1) == 1 && r2 == BDH_REINFORCEMENT_SCHEDULE_VARIABLE_INTERVAL, "{\"VariableInterval\":null}");
+    var r3, r4 = bdh_reinforcement_schedule_from_json("\"Continuous\" ", 13);
+    assert(is_ok(r3) == 1 && r4 == BDH_REINFORCEMENT_SCHEDULE_CONTINUOUS, "\"Continuous\" with trailing space");
+    var r5, r6 = bdh_reinforcement_schedule_from_json("4", 1);
+    assert(_t_err(r5, r6, BDH_ERR_DESERIALIZE) == 1, "a variant index refuses");
+    var r7, r8 = bdh_reinforcement_schedule_from_json(0, 3);
+    assert(_t_err(r7, r8, bad) == 1, "a null buffer");
+    assert_eq(_bdh_scratch_claimed(), 0, "no work-table slot left claimed");
+
+    return assert_summary();
+}
+
+var exit_code = main();
+if (exit_code > 0) { exit_code = 1; }
+sys_exit_group(exit_code);

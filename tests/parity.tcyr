@@ -6,8 +6,8 @@
 # by MPFR). The replay machinery is tests/parity_core.cyr and tests/ulp.cyr; this file holds the dispatchers.
 #
 # Every row of every module is one of:
-# - ok: every output matched within its class (A bit-identical, NaN matching any NaN; B <= 2 ulp, expected 0; C 0 ulp
-#   against the accurate value once a bound is set; a zero carries the reference's sign in every class);
+# - ok: every output matched within its class (A bit-identical, NaN matching any NaN; B at 0 ulp, `_par_b_bound`; C
+#   0 ulp against the accurate value once a bound is set; a zero carries the reference's sign in every class);
 # - FAILED: an output differs; the first 10 per module are printed with the row's note and both bit patterns;
 # - measured: class C, with no bound set yet for its function. The ulp distance is recorded but not gated;
 # - accepted: a divergence an ADR accepts (_par_accepted);
@@ -36,7 +36,9 @@
 # - `psychophysics` rows (M2 part 1): src/psychophysics.cyr's functions, each Result's Ok value or its error's variant,
 #   class C at 0 ulp (weber_fraction's B), StevensExponent's generated table (src/psychophysics_data.cyr) and its JSON
 #   codec, class A. A usize at or past 2^63 is accepted under ADR 0002 row 8 when the port refused it with
-#   InvalidParameter (the golden row keeps 1.1.0's result).
+#   InvalidParameter (the golden row keeps 1.1.0's result);
+# - `learning` rows (M2 part 2): src/learning.cyr, class C at 0 ulp (rescorla_wagner's B), ReinforcementSchedule's
+#   generated table (src/learning_data.cyr) and its JSON codec, class A.
 
 include "tests/ulp.cyr"
 include "src/constants.cyr"
@@ -51,6 +53,8 @@ include "src/fmtf32.cyr"
 include "src/json.cyr"
 include "src/psychophysics_data.cyr"
 include "src/psychophysics.cyr"
+include "src/learning_data.cyr"
+include "src/learning.cyr"
 
 alloc_init();
 
@@ -524,6 +528,95 @@ fn _par_psychophysics(fp, fl): i64 {
     return 0;
 }
 
+# ── enum documents (every science module's) ─────────────────────────────────────────
+
+# An enum's `<module>::<Enum>::<method>` table row, `::to_json` or `::from_json` row, through its generated name
+# function, member count and f64 table function (0 when it has none); `prefix` is the enum's name. 1 handled, 0 not a
+# row of this enum, -1 unusable.
+fn _par_enum_rows(fp, fl, base, prefix, nf, count, table_fn, table): i64 {
+    var bl = strlen(base);
+    if (fl <= bl || memeq(fp, base, bl) == 0) { return 0; }
+    var rest = fp + bl;
+    var rl = fl - bl;
+    if (table_fn != 0 && _par_eq(rest, rl, table) == 1) {
+        var m = _par_in_enum(0, prefix, nf, count);
+        if (m < 0) { return 0 - 1; }
+        var r: f64 = fncall1(table_fn, m);
+        _par_got_f(r);
+        return 1;
+    }
+    if (_par_eq(rest, rl, "to_json") == 1) {
+        var mj = _par_in_enum(0, prefix, nf, count);
+        if (mj < 0) { return 0 - 1; }
+        if (_par_json_sb == 0) { _par_json_sb = str_builder_new(); }
+        store64(_par_json_sb + 8, 0);
+        var ej = _bdh_json_w_enum(_par_json_sb, fncall1(nf, mj));
+        if (ej != BDH_ERR_NONE) {
+            _par_got_err(ej);
+        } else {
+            _par_got_text(load64(_par_json_sb), load64(_par_json_sb + 8));
+        }
+        return 1;
+    }
+    if (_par_eq(rest, rl, "from_json") == 1) {
+        var n = _par_in_doc(0);
+        if (n < 0) { return 0 - 1; }
+        var rt, rv = _bdh_json_read_enum(_par_doc_buf, n, nf, count);
+        if (is_ok(rt) == 1) {
+            _par_got_enum(prefix, fncall1(nf, rv));
+        } else {
+            _par_got_err(rv);
+        }
+        return 1;
+    }
+    return 0;
+}
+
+# ── learning ────────────────────────────────────────────────────────────────────────
+# `learning` rows (M2 part 2): src/learning.cyr against 1.1.0's learning.rs.
+
+fn _par_learning(fp, fl): i64 {
+    var er = _par_enum_rows(fp, fl, "learning::ReinforcementSchedule::", "ReinforcementSchedule",
+      &bdh_reinforcement_schedule_name, _BDH_REINFORCEMENT_SCHEDULE_COUNT,
+      &bdh_reinforcement_schedule_extinction_resistance, "extinction_resistance");
+    if (er != 0) { return er; }
+    if (_par_in_n < 2) { return 0; }
+    var y: f64 = _par_in(1);
+    if (_par_eq(fp, fl, "learning::ebbinghaus_forgetting") == 1) {
+        var x0: f64 = _par_in(0);
+        var t1, v1 = bdh_ebbinghaus_forgetting(x0, y);
+        _par_got_result(t1, v1);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "learning::spaced_repetition_interval") == 1) {
+        var t2, v2 = bdh_spaced_repetition_interval(_par_in(0), y);
+        _par_got_result(t2, v2);
+        return 1;
+    }
+    if (_par_in_n < 3) { return 0; }
+    var z: f64 = _par_in(2);
+    if (_par_eq(fp, fl, "learning::ebbinghaus_forgetting_full") == 1) {
+        var x1: f64 = _par_in(0);
+        var t3, v3 = bdh_ebbinghaus_forgetting_full(x1, y, z);
+        _par_got_result(t3, v3);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "learning::power_law_of_practice") == 1) {
+        var t4, v4 = bdh_power_law_of_practice(_par_in(0), y, z);
+        _par_got_result(t4, v4);
+        return 1;
+    }
+    if (_par_in_n < 4) { return 0; }
+    var x: f64 = _par_in(0);
+    var w: f64 = _par_in(3);
+    if (_par_eq(fp, fl, "learning::rescorla_wagner") == 1) {
+        var t5, v5 = bdh_rescorla_wagner(x, y, z, w);
+        _par_got_result(t5, v5);
+        return 1;
+    }
+    return 0;
+}
+
 # ── routing and hooks ───────────────────────────────────────────────────────────────
 
 # Routes a row to its module's dispatcher. 0 (pending) for a module or function with no Cyrius code yet: the science
@@ -535,6 +628,7 @@ fn _par_dispatch(mp, ml, fp, fl): i64 {
     if (_par_eq(mp, ml, "error") == 1) { return _par_error(fp, fl); }
     if (_par_eq(mp, ml, "json") == 1) { return _par_json(fp, fl); }
     if (_par_eq(mp, ml, "psychophysics") == 1) { return _par_psychophysics(fp, fl); }
+    if (_par_eq(mp, ml, "learning") == 1) { return _par_learning(fp, fl); }
     return 0;
 }
 
@@ -650,6 +744,15 @@ fn _par_shadows(mp, ml, fp, fl, cls) {
     return 0;
 }
 
+# The class-B bound for a function, in ulps: 0 for every one. The plan's class B allows 2 ulp and expects 0 (§6), a rule
+# the siblings inherited from comparing against Rust's own bits. bodh's oracle evaluates every class-B row in 1.1.0's
+# operation order with IEEE operations, so any distance is a port defect: a rescorla_wagner regrouped as α · (β · gap)
+# moved 156 rows by 1 or 2 ulp and passed under the old bound (M2 part 2). This narrows the class; it never widens it.
+#must_use
+fn _par_b_bound(fp, fl): i64 {
+    return 0;
+}
+
 # The class-C bound for a function, in ulps; -1 when none is set (the rows are measured). Under ADR 0003 every
 # class-C math row runs on its correctly rounded primitive (src/crmath.cyr) and is compared at 0 ulp against the
 # accurate value. A class-C function with no bound here would only be measured, so each one is listed, and a science
@@ -665,6 +768,7 @@ fn _par_c_bound(fp, fl): i64 {
     if (_par_eq(fp, fl, "f64::tanh") == 1) { return 0; }
     if (_par_eq(fp, fl, "f64::atan2") == 1) { return 0; }
     if (fl > 15 && memeq(fp, "psychophysics::", 15) == 1) { return 0; }
+    if (fl > 10 && memeq(fp, "learning::", 10) == 1) { return 0; }
     return 0 - 1;
 }
 

@@ -12,9 +12,11 @@ Written apart from gen.py on purpose, with other methods wherever there is a cho
 - sqrt: a result is checked by bracketing, (r − ½ulp)² < x < (r + ½ulp)², in exact arithmetic, never recomputed;
 - Rust's max / min / clamp from their documented definitions, on the bit patterns;
 - class C: MPFR through mpfr_ref.py's binding, the one shared piece (a mechanical call);
-- science modules (psychophysics, …): each fn transcribed by hand from rust-old/src in its operation order, every
-  `+ − × ÷` in exact rational arithmetic rounded once, with IEEE's special values written out on the bit patterns;
-  enum variants and match tables read with the token scanner; serde_json's verdicts from SerdeModel.
+- science modules (psychophysics, learning, …): each fn transcribed by hand from rust-old/src in its operation order,
+  every `+ − × ÷` in exact rational arithmetic rounded once, with IEEE's special values written out on the bit
+  patterns; a fieldless enum's variants and `match self` table read with the token scanner (unit_enum_from_source),
+  its rows checked by UnitEnumRows, serde_json's verdicts from SerdeModel. learning's `math::powi(x, n)` is the
+  correctly rounded pow(x, n) (port plan D5), its exponent `repetition − 1` saturated to i32::MAX as 1.1.0 converts it.
 
 Every module's rows are also checked for format: header, row count, classes, and the class each fn must have."""
 import math
@@ -27,7 +29,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import mpfr_ref  # noqa: E402
 
-MODULES = ["constants", "math", "error", "json", "psychophysics"]
+MODULES = ["constants", "math", "error", "json", "psychophysics", "learning"]
 U64 = (1 << 64) - 1
 
 # ── tokens ──
@@ -954,14 +956,14 @@ class SerdeModel:
             return self.enum("Level", names, None, lambda k: ["e:Level." + names[k]])
         if ty == "BodhError":
             return self.enum("BodhError", ERROR_NAMES, "String", lambda k: [k + 1])
-        if ty == "StevensExponent":
-            names = STEVENS_NAMES
-            return self.enum("StevensExponent", names, None, lambda k: ["e:StevensExponent." + names[k]])
+        if ty in UNIT_ENUMS:
+            names = UNIT_ENUMS[ty]
+            return self.enum(ty, names, None, lambda k: [f"e:{ty}." + names[k]])
         raise ValueError(f"no model for {ty}")
 
 
 ERROR_NAMES = []
-STEVENS_NAMES = []      # filled by check_psychophysics from its own reading of psychophysics.rs
+UNIT_ENUMS = {}         # a fieldless enum → its variants, filled by each module's check from its own reading of the .rs
 
 
 def model2_float(kind, v, ty):
@@ -1368,17 +1370,29 @@ def skip_attribute(toks, j):
         j += 1
 
 
-def stevens_from_source(root):
-    """StevensExponent's variants in declaration order, and value()'s table, read from psychophysics.rs's library code
-    with the token scanner `lex`: the enum's body (unit variants only, no serde attribute that would rename them), then
-    the arms `Self::V => <literal>` of the `match self` in `impl StevensExponent`'s `fn value`. A literal is parsed by
-    num_value (Python's float() of its text: correctly rounded). Returns (variants, {variant: value})."""
-    text = (root / "rust-old" / "src" / "psychophysics.rs").read_text(encoding="utf-8")
+def closing_brace(toks, j):
+    """toks[j] is `{`: the index of the `}` that closes it."""
+    assert toks[j] == ("p", "{"), toks[j]
+    depth = 0
+    while True:
+        depth += {("p", "{"): 1, ("p", "}"): -1}.get(toks[j], 0)
+        if depth == 0:
+            return j
+        j += 1
+
+
+def unit_enum_from_source(root, module, enum, table_fn):
+    """A fieldless enum's variants in declaration order, and its f64 table, read from rust-old/src/<module>.rs's library
+    code with the token scanner `lex`: the enum's body (unit variants only, no serde attribute that would rename them),
+    then the arms `Self::V => <literal>` of the `match self` that is the whole body of `fn <table_fn>(self) -> f64` in
+    an `impl <enum>` block (braces tracked, so the fn is the impl's own). A literal is parsed by num_value (Python's
+    float() of its text: correctly rounded). Returns (variants, {variant: value})."""
+    text = (root / "rust-old" / "src" / f"{module}.rs").read_text(encoding="utf-8")
     if "\n#[cfg(test)]\nmod tests" in text:
         text = text[: text.index("\n#[cfg(test)]\nmod tests")]
     toks = lex(text)
-    at = [k for k in range(len(toks) - 1) if toks[k] == ("id", "enum") and toks[k + 1] == ("id", "StevensExponent")]
-    assert len(at) == 1, "one `enum StevensExponent`"
+    at = [k for k in range(len(toks) - 1) if toks[k] == ("id", "enum") and toks[k + 1] == ("id", enum)]
+    assert len(at) == 1, f"one `enum {enum}`"
     k = at[0]
     # The attributes before `pub enum`: serde's derives present, no #[serde(...)].
     start = k - 1 if toks[k - 1] == ("id", "pub") else k
@@ -1409,13 +1423,20 @@ def stevens_from_source(root):
         assert toks[j][0] == "id" and toks[j + 1] in (("p", ","), ("p", "}")), f"not a unit variant: {toks[j:j + 2]}"
         variants.append(toks[j][1])
         j += 2 if toks[j + 1] == ("p", ",") else 1
-    # impl StevensExponent { … fn value(self) -> f64 { match self { … } } }
-    k = next(i for i in range(len(toks) - 2)
-             if toks[i] == ("id", "impl") and toks[i + 1] == ("id", "StevensExponent") and toks[i + 2] == ("p", "{"))
-    k = next(i for i in range(k, len(toks) - 1) if toks[i] == ("id", "fn") and toks[i + 1] == ("id", "value"))
-    k = next(i for i in range(k, len(toks) - 2)
-             if toks[i] == ("id", "match") and toks[i + 1] == ("id", "self") and toks[i + 2] == ("p", "{"))
-    j, table = k + 3, {}
+    # impl <enum> { … fn <table_fn>(self) -> f64 { match self { … } } … }, in exactly one of the enum's impl blocks.
+    hits = []
+    for i in range(len(toks) - 2):
+        if toks[i] == ("id", "impl") and toks[i + 1] == ("id", enum) and toks[i + 2] == ("p", "{"):
+            end = closing_brace(toks, i + 2)
+            hits += [f for f in range(i + 3, end) if toks[f] == ("id", "fn") and toks[f + 1] == ("id", table_fn)]
+    assert len(hits) == 1, f"one `fn {table_fn}` in `impl {enum}`, found {len(hits)}"
+    f = hits[0]
+    sig = [("p", "("), ("id", "self"), ("p", ")"), ("p", "-"), ("p", ">"), ("id", "f64"), ("p", "{")]
+    assert toks[f + 2:f + 9] == sig, f"`fn {table_fn}(self) -> f64 {{`: {toks[f + 2:f + 9]}"
+    body = f + 8
+    assert toks[body + 1:body + 4] == [("id", "match"), ("id", "self"), ("p", "{")], "the body is one `match self`"
+    assert closing_brace(toks, body + 3) + 1 == closing_brace(toks, body), "nothing after the `match self`"
+    j, table = body + 4, {}
     while toks[j] != ("p", "}"):
         assert toks[j:j + 2] == [("id", "Self"), ("p", "::")] and toks[j + 2][0] == "id", toks[j:j + 3]
         assert toks[j + 3:j + 5] == [("p", "="), ("p", ">")], toks[j + 3:j + 5]
@@ -1438,22 +1459,86 @@ def same_tokens(want, got):
         same(a, b) if isinstance(a, float) and isinstance(b, float) else a == b for a, b in zip(want, got))
 
 
+class UnitEnumRows:
+    """The rows of one fieldless enum's three fns, `<prefix><enum>::<table fn>`, `::to_json` and `::from_json`: the
+    table against the arms read from rust-old/src, the text serde_json's serialize_unit_variant writes (the name as a
+    JSON string), and each document's verdict from SerdeModel, with the ADR 0002 row 16 note exactly where bayan refuses
+    a document serde_json reads. Registers the variants for SerdeModel."""
+
+    def __init__(self, prefix, enum, variants, table, table_fn):
+        self.enum, self.variants, self.table = enum, list(variants), table
+        base = f"{prefix}{enum}::"
+        self.kind = {base + table_fn: "table", base + "to_json": "to_json", base + "from_json": "from_json"}
+        self.per_variant = {"table": [], "to_json": []}
+        self.accepted, self.refused, self.reads, self.mapped = set(), 0, 0, 0
+        UNIT_ENUMS[enum] = self.variants
+
+    def check(self, k, fn, ins, outs, note):
+        """The failures of one row (its class and output count are checked by the caller)."""
+        from urllib.parse import unquote_to_bytes
+        kind, fails = self.kind[fn], []
+        if kind == "from_json":
+            if len(ins) != 1 or not isinstance(ins[0], str) or not ins[0].startswith("s:"):
+                return [f"line {k}: from_json takes one s: document, the row gives {ins}"]
+            doc = unquote_to_bytes(ins[0][2:])
+            want = serde_read(self.enum, doc)
+            self.reads += 1
+            if want != outs:
+                fails.append(f"line {k}: from_json({doc[:60]!r}) recorded {outs}, model 2 reads {want}")
+            if want == ["E:Deserialize"]:
+                self.refused += 1
+                bayan = None
+            else:
+                self.accepted.add(want[0])
+                bayan = bayan_refusal(doc)
+            if (bayan is not None) != note.startswith("ADR 0002 row 16"):
+                fails.append(f"line {k}: from_json({doc[:60]!r}): bayan's refusal {bayan!r}, the note {note[:40]!r}")
+            self.mapped += bayan is not None
+            return fails
+        if note.startswith("ADR 0002 row 16"):
+            fails.append(f"line {k}: an ADR 0002 row 16 note on {fn}")
+        pre = f"e:{self.enum}."
+        if len(ins) != 1 or not isinstance(ins[0], str) or not ins[0].startswith(pre) or ins[0][len(pre):] not in self.table:
+            return fails + [f"line {k}: {fn} takes a {self.enum} variant of rust-old/src, the row gives {ins}"]
+        name = ins[0][len(pre):]
+        self.per_variant[kind].append(name)
+        if kind == "table":
+            if not same_tokens([self.table[name]], outs):
+                fails.append(f"line {k}: {name}: {outs[0]!r}, rust-old/src's arm gives {self.table[name]!r}")
+        else:
+            text = outs[0][2:] if isinstance(outs[0], str) and outs[0].startswith("s:") else None
+            want = b'"' + name.encode("utf-8") + b'"'          # serialize_unit_variant: the name as a JSON string
+            if text is None or unquote_to_bytes(text) != want:
+                fails.append(f"line {k}: {name}'s JSON is {outs[0]!r}, serde_json writes {want!r}")
+        return fails
+
+    def coverage(self):
+        """The table and to_json: one row per variant; from_json: every variant accepted, and a refusal."""
+        fails = []
+        for kind, names in self.per_variant.items():
+            if sorted(names) != sorted(self.variants) or len(names) != len(set(names)):
+                fails.append(f"coverage: {self.enum}'s {kind} rows cover {names}, not each of {self.variants} once")
+        want_accepted = {f"e:{self.enum}." + v for v in self.variants}
+        if self.accepted != want_accepted:
+            fails.append(f"coverage: {self.enum}::from_json accepts no row for {sorted(want_accepted - self.accepted)}")
+        if self.refused == 0:
+            fails.append(f"coverage: no {self.enum}::from_json refusal")
+        return fails
+
+
 def check_psychophysics(root, rows, notes):
     """Every psychophysics row re-derived, the ADR 0002 notes placed exactly, and the grid's coverage. Returns (fails,
     variant count, documents read, bayan's refusals among them, rows under ADR 0002 row 8)."""
-    from urllib.parse import unquote_to_bytes
     fails = []
-    variants, table = stevens_from_source(root)
-    STEVENS_NAMES[:] = variants
+    variants, table = unit_enum_from_source(root, "psychophysics", "StevensExponent", "value")
+    se = UnitEnumRows(PP, "StevensExponent", variants, table, "value")
     vnames = [n for n, _ in error_variants(root)]
     for code in (IP, CE):
         if code[2:] not in vnames:
             fails.append(f"{code[2:]} is no BodhError variant in rust-old/src/error.rs")
     seen = {}                         # fn → the set of its outcomes ("ok" or an E: token)
     wf_branches, wf_ratios = set(), set()
-    per_variant = {SE + "value": [], SE + "to_json": []}
-    accepted, refused = set(), 0
-    reads = mapped = adr8 = 0
+    adr8 = 0
     for k, fn, cls, ins, outs in rows:
         note = notes[k]
         if fn in PSY_FNS:
@@ -1496,41 +1581,7 @@ def check_psychophysics(root, rows, notes):
             continue
         # StevensExponent's rows.
         seen.setdefault(fn, set()).add("row")
-        if fn == SE + "from_json":
-            if len(ins) != 1 or not isinstance(ins[0], str) or not ins[0].startswith("s:"):
-                fails.append(f"line {k}: from_json takes one s: document, the row gives {ins}")
-                continue
-            doc = unquote_to_bytes(ins[0][2:])
-            want = serde_read("StevensExponent", doc)
-            reads += 1
-            if want != outs:
-                fails.append(f"line {k}: from_json({doc[:60]!r}) recorded {outs}, model 2 reads {want}")
-            if want == ["E:Deserialize"]:
-                refused += 1
-                bayan = None
-            else:
-                accepted.add(want[0])
-                bayan = bayan_refusal(doc)
-            if (bayan is not None) != note.startswith("ADR 0002 row 16"):
-                fails.append(f"line {k}: from_json({doc[:60]!r}): bayan's refusal {bayan!r}, the note {note[:40]!r}")
-            mapped += bayan is not None
-            continue
-        if note.startswith("ADR 0002 row 16"):
-            fails.append(f"line {k}: an ADR 0002 row 16 note on {fn}")
-        pre = "e:StevensExponent."
-        if len(ins) != 1 or not isinstance(ins[0], str) or not ins[0].startswith(pre) or ins[0][len(pre):] not in table:
-            fails.append(f"line {k}: {fn} takes a StevensExponent variant of rust-old/src, the row gives {ins}")
-            continue
-        name = ins[0][len(pre):]
-        per_variant[fn].append(name)
-        if fn == SE + "value":
-            if not same_tokens([table[name]], outs):
-                fails.append(f"line {k}: {name}.value() = {outs[0]!r}, rust-old/src's arm gives {table[name]!r}")
-        else:
-            text = outs[0][2:] if isinstance(outs[0], str) and outs[0].startswith("s:") else None
-            want = b'"' + name.encode("utf-8") + b'"'          # serialize_unit_variant: the name as a JSON string
-            if text is None or unquote_to_bytes(text) != want:
-                fails.append(f"line {k}: {name}'s JSON is {outs[0]!r}, serde_json writes {want!r}")
+        fails += se.check(k, fn, ins, outs, note)
     # Coverage: every fn, each outcome it can have, weber_fechner's two branches and its boundary ratios.
     for fn in list(PSY_FNS) + list(SE_FNS):
         if fn not in seen:
@@ -1547,15 +1598,183 @@ def check_psychophysics(root, rows, notes):
     for w, what in ((1 << 52, "f64::MIN_POSITIVE"), ((1 << 52) - 1, "the largest subnormal")):
         if w not in wf_ratios:
             fails.append(f"coverage: no weber_fechner Ok row whose ratio is {what}")
-    for fn, names in per_variant.items():
-        if sorted(names) != sorted(variants) or len(names) != len(set(names)):
-            fails.append(f"coverage: {fn} rows cover {names}, not each of {variants} once")
-    want_accepted = {"e:StevensExponent." + v for v in variants}
-    if accepted != want_accepted:
-        fails.append(f"coverage: from_json accepts no row for {sorted(want_accepted - accepted)}")
-    if refused == 0:
-        fails.append("coverage: no from_json refusal")
-    return fails, len(variants), reads, mapped, adr8
+    fails += se.coverage()
+    return fails, len(variants), se.reads, se.mapped, adr8
+
+
+# learning.rs, one fn each, in the same manner. `trial as f64` from a u32 is exact (round_rational of the integer);
+# `i32::try_from(repetition - 1).unwrap_or(i32::MAX)` saturates; 1.1.0's `math::powi(x, n)` is the correctly rounded
+# pow(x, n) (port plan D5, ADR 0002 row 11), MPFR's like exp and powf.
+
+U32 = 1 << 32
+I32_MAX = (1 << 31) - 1
+
+
+def neg(x):
+    """Rust's unary `-x`: the sign bit flipped, NaN and zeros included."""
+    return from_bits(bits(x) ^ SIGN)
+
+
+def v_unit(x):
+    """validate_unit: finiteness first, then `(0.0..=1.0).contains(&x)`, i.e. `0.0 <= x && x <= 1.0` (−0.0 passes)."""
+    v_finite(x)
+    if not (Fraction(0) <= Fraction(x) and Fraction(x) <= 1):
+        raise Refusal(IP)
+
+
+def exp(x):
+    return mpfr_ref.cr("exp", x)
+
+
+def powf(x, y):
+    return mpfr_ref.cr2("powf", x, y)
+
+
+def powi(x, n):
+    """math::powi(x, n: i32), modelled as the correctly rounded pow(x, n) (D5)."""
+    assert -(1 << 31) <= n <= I32_MAX
+    return mpfr_ref.cr2("powf", x, float(n))
+
+
+def lrn_ebbinghaus_forgetting(time, stability, info):
+    v_non_negative(time)
+    v_positive(stability)
+    arg = ieee_div(neg(time), stability)                # `-time / stability` is (-time) / stability
+    info["arg"] = arg
+    return exp(arg)
+
+
+def lrn_ebbinghaus_forgetting_full(strength, time, stability, info):
+    v_finite(strength)
+    retention = lrn_ebbinghaus_forgetting(time, stability, info)
+    return ieee_mul(strength, retention)
+
+
+def lrn_spaced_repetition_interval(repetition, ease, info):
+    v_positive(ease)
+    if repetition == 0:
+        raise Refusal(IP)
+    base = 1.0
+    r1 = repetition - 1                                 # u32 subtraction; repetition >= 1 here
+    exponent = r1 if r1 <= I32_MAX else I32_MAX         # i32::try_from(..).unwrap_or(i32::MAX)
+    info["exponent"] = exponent
+    return finite_result(ieee_mul(base, powi(ease, exponent)))
+
+
+def lrn_power_law_of_practice(trial, initial_time, learning_rate, info):
+    if trial == 0:
+        raise Refusal(IP)
+    v_positive(initial_time)
+    v_positive(learning_rate)
+    trial_f = round_rational(Fraction(trial), F64)      # `trial as f64`, trial >= 1
+    return ieee_mul(initial_time, powf(trial_f, neg(learning_rate)))
+
+
+def lrn_rescorla_wagner(alpha, beta, lam, total_v, info):
+    v_unit(alpha)
+    v_unit(beta)
+    v_finite(lam)
+    v_finite(total_v)
+    # `alpha * beta * (lambda - total_v)`: `*` is left-associative, so (alpha * beta) * (lambda - total_v).
+    return finite_result(ieee_mul(ieee_mul(alpha, beta), ieee_sub(lam, total_v)))
+
+
+LR = "learning::"
+LEARN_FNS = {  # fn: (class, input kinds, model, the error variants it can return)
+    LR + "ebbinghaus_forgetting": ("C", "ff", lrn_ebbinghaus_forgetting, {IP}),
+    LR + "ebbinghaus_forgetting_full": ("C", "fff", lrn_ebbinghaus_forgetting_full, {IP}),
+    LR + "spaced_repetition_interval": ("C", "if", lrn_spaced_repetition_interval, {IP, CE}),
+    LR + "power_law_of_practice": ("C", "iff", lrn_power_law_of_practice, {IP}),
+    LR + "rescorla_wagner": ("B", "ffff", lrn_rescorla_wagner, {IP, CE}),
+}
+RS = LR + "ReinforcementSchedule::"
+RS_FNS = {RS + "extinction_resistance": "A", RS + "to_json": "A", RS + "from_json": "A"}
+
+
+def ulps_from_one(x):
+    """How many binary64 values lie between 1.0 and x (x > 0, finite), counted on the bit patterns."""
+    return abs(bits(x) - bits(1.0))
+
+
+def check_learning(root, rows, notes):
+    """Every learning row re-derived, the ADR 0002 row 16 notes placed exactly, and the grid's coverage. Returns (fails,
+    variant count, documents read, bayan's refusals among them)."""
+    fails = []
+    variants, table = unit_enum_from_source(root, "learning", "ReinforcementSchedule", "extinction_resistance")
+    rs = UnitEnumRows(LR, "ReinforcementSchedule", variants, table, "extinction_resistance")
+    vnames = [n for n, _ in error_variants(root)]
+    for code in (IP, CE):
+        if code[2:] not in vnames:
+            fails.append(f"{code[2:]} is no BodhError variant in rust-old/src/error.rs")
+    seen = {}                         # fn → the set of its outcomes ("ok" or an E: token)
+    eb_subnormal = eb_zero = False    # ebbinghaus_forgetting: a subnormal result; 0 from a finite exponent
+    spacing = {}                      # (ease's bits, repetition) → the Ok result's bits, near the i32 limit
+    for k, fn, cls, ins, outs in rows:
+        note = notes[k]
+        if fn in LEARN_FNS:
+            want_cls, sig, model, _errs = LEARN_FNS[fn]
+        elif fn in RS_FNS:
+            want_cls = RS_FNS[fn]
+        else:
+            fails.append(f"line {k}: {fn} is not a learning fn")
+            continue
+        if cls != want_cls:
+            fails.append(f"line {k}: {fn} is class {cls}, must be {want_cls}")
+        if len(outs) != 1:
+            fails.append(f"line {k}: {fn} has {len(outs)} outputs")
+            continue
+        seen.setdefault(fn, set())
+        if fn in RS_FNS:
+            seen[fn].add("row")
+            fails += rs.check(k, fn, ins, outs, note)
+            continue
+        if note.startswith("ADR 0002"):
+            fails.append(f"line {k}: an ADR 0002 note on {fn}: {note[:40]!r}")
+        kinds = "".join("f" if isinstance(x, float) else "i" if isinstance(x, int) else "?" for x in ins)
+        if kinds != sig or any(isinstance(x, int) and not 0 <= x < U32 for x in ins):
+            fails.append(f"line {k}: {fn} takes {sig} (a u32 for i), the row gives {ins}")
+            continue
+        info = {}
+        try:
+            want = model(*ins, info)
+            outcome = "ok"
+        except Refusal as r:
+            want = outcome = str(r)
+        if not same_tokens([want], outs):
+            fails.append(f"line {k}: {fn}{tuple(ins)} = {outs[0]!r}, the model gives {want!r}")
+        seen[fn].add(outcome)
+        if outcome != "ok":
+            continue
+        if fn == LR + "ebbinghaus_forgetting":
+            w = bits(want)
+            eb_subnormal |= 0 < w < 1 << 52
+            eb_zero |= w == 0 and is_finite_b(bits(info["arg"]))
+        elif fn == LR + "spaced_repetition_interval" and ins[0] in (I32_MAX, I32_MAX + 1, I32_MAX + 2):
+            spacing[(bits(ins[1]), ins[0])] = bits(want)
+    # Coverage: every fn, each outcome it can have, and the edges named in the docstring above.
+    for fn in list(LEARN_FNS) + list(RS_FNS):
+        if fn not in seen:
+            fails.append(f"coverage: no {fn} row")
+    for fn, (_c, _s, _m, errs) in LEARN_FNS.items():
+        missing = ({"ok"} | errs) - seen.get(fn, set())
+        extra = seen.get(fn, set()) - ({"ok"} | errs)
+        if missing:
+            fails.append(f"coverage: {fn} has no row for {sorted(missing)}")
+        if extra:
+            fails.append(f"coverage: {fn} returns {sorted(extra)}, which rust-old/src's code cannot")
+    if not eb_subnormal:
+        fails.append("coverage: no ebbinghaus_forgetting Ok row with a subnormal result")
+    if not eb_zero:
+        fails.append("coverage: no ebbinghaus_forgetting Ok row that rounds to 0 from a finite exponent")
+    # 2^31 − 1, 2^31 and 2^31 + 1 at one ease a few ulps from 1 (not 1 itself): the exponents 2^31 − 2 and 2^31 − 1
+    # must give different results, so the rows can tell the saturating conversion from a wrap or an off-by-one.
+    near = {e for (e, _r) in spacing if 0 < ulps_from_one(from_bits(e)) <= 8}
+    if not any(all((e, r) in spacing for r in (I32_MAX, I32_MAX + 1, I32_MAX + 2))
+               and spacing[(e, I32_MAX)] != spacing[(e, I32_MAX + 1)] for e in near):
+        fails.append("coverage: no ease within 8 ulps of 1 with Ok spaced_repetition_interval rows at repetitions "
+                     "2^31 - 1, 2^31 and 2^31 + 1 whose results differ")
+    fails += rs.coverage()
+    return fails, len(variants), rs.reads, rs.mapped
 
 
 def main(argv):
@@ -1595,6 +1814,13 @@ def main(argv):
             detail = (f"{len(rows)} rows re-derived ({nvar} StevensExponent variants and their table read "
                       f"independently; {reads} documents re-read by model 2, {mapped} of them bayan's whole-document "
                       f"refusals; {adr8} usize rows past 2^63 noted as ADR 0002 row 8)")
+        elif module == "learning":
+            notes = {}
+            rows = read_corpus(gold / f"{module}.tsv", module, notes)
+            fails, nvar, reads, mapped = check_learning(root, rows, notes)
+            detail = (f"{len(rows)} rows re-derived ({nvar} ReinforcementSchedule variants and their table read "
+                      f"independently; {reads} documents re-read by model 2, {mapped} of them bayan's whole-document "
+                      f"refusals)")
         elif module == "error":
             fails = check_error(root, rows)
             detail = f"{len(rows)} rows re-derived ({len(error_variants(root))} variants read independently)"

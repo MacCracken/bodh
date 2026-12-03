@@ -27,8 +27,8 @@ enum BdhStevensExponent {
 # The number of StevensExponent members: BDH_STEVENS_EXPONENT_* runs over [0, _BDH_STEVENS_EXPONENT_COUNT).
 const _BDH_STEVENS_EXPONENT_COUNT = 6;
 
-# The StevensExponent variant's name, the text serde writes for it ("Brightness"), or 0 for a value that is no
-# member (ADR 0002 rows 14 and 17).
+# The StevensExponent variant's name, the text serde writes for it ("Brightness"), or 0 for a value that is no member
+# (ADR 0002 rows 14 and 17).
 #must_use
 #pure
 fn bdh_stevens_exponent_name(v): i64 {
@@ -44,8 +44,7 @@ fn bdh_stevens_exponent_name(v): i64 {
     return 0;
 }
 
-# Rust's `StevensExponent::value`, its `match self` table; NaN for a value that is no member (ADR 0002
-# row 17).
+# Rust's `StevensExponent::value`, its `match self` table; NaN for a value that is no member (ADR 0002 row 17).
 #must_use
 #pure
 fn bdh_stevens_exponent_value(v): f64 {

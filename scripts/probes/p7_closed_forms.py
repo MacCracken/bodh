@@ -10,7 +10,7 @@ worse than a few ulp is a 2.1 candidate.
 
     python3 -I -B scripts/probes/p7_closed_forms.py [module ...]     # default: every module listed below
 
-Part 1 (M2): psychophysics. Each later part adds its module's truths."""
+M2 part 1: psychophysics; part 2: learning. Each later part adds its module's truths."""
 import ctypes
 import math
 import struct
@@ -21,7 +21,9 @@ sys.dont_write_bytecode = True
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts" / "golden"))
 import mpfr_ref  # noqa: E402
-from emit import m_psychophysics as PSY  # noqa: E402  (the model: 1.1.0's order, MPFR primitives)
+from emit import m_learning as LRN  # noqa: E402  (the models: 1.1.0's order, MPFR primitives)
+from emit import m_psychophysics as PSY  # noqa: E402
+from emit.model import Refusal  # noqa: E402
 
 # ── MPFR at 256 bits ──
 
@@ -31,7 +33,7 @@ _P = ctypes.c_void_p
 B = ctypes.byref
 R = 0
 PREC = 256
-for name, args in (("log", [_P, _P, ctypes.c_int]), ("log2", [_P, _P, ctypes.c_int]),
+for name, args in (("log", [_P, _P, ctypes.c_int]), ("exp", [_P, _P, ctypes.c_int]), ("neg", [_P, _P, ctypes.c_int]), ("log2", [_P, _P, ctypes.c_int]),
                    ("pow", [_P, _P, _P, ctypes.c_int]), ("mul", [_P, _P, _P, ctypes.c_int]),
                    ("div", [_P, _P, _P, ctypes.c_int]), ("add", [_P, _P, _P, ctypes.c_int]),
                    ("sub", [_P, _P, _P, ctypes.c_int]), ("mul_2si", [_P, _P, ctypes.c_long, ctypes.c_int]),
@@ -128,6 +130,29 @@ def t_hicks(n, b, a=None):                       # b · log2(n), plus a
         W.op("add", 0, 0, 3)
 
 
+def t_ebbinghaus(t, s, strength=None):          # e^(−t / S), times strength
+    W.d(1, t); W.d(2, s)
+    W.op("div", 0, 1, 2); W.op("neg", 0, 0); W.op("exp", 0, 0)
+    if strength is not None:
+        W.d(3, strength)
+        W.op("mul", 0, 0, 3)
+
+
+def t_spaced(n, ease):                           # ease^(n − 1), the exponent capped at i32::MAX as 1.1.0 caps it
+    W.d(1, ease); W.u(2, min(n - 1, (1 << 31) - 1))
+    W.op("pow", 0, 1, 2)
+
+
+def t_power_law(n, a, b):                        # a · N^(−b)
+    W.u(1, n); W.d(2, a); W.d(3, b)
+    W.op("neg", 3, 3); W.op("pow", 0, 1, 3); W.op("mul", 0, 0, 2)
+
+
+def t_rescorla(a, b, lam, v):                    # α · β · (λ − ΣV)
+    W.d(1, a); W.d(2, b); W.d(3, lam); W.d(4, v)
+    W.op("sub", 3, 3, 4); W.op("mul", 0, 1, 2); W.op("mul", 0, 0, 3)
+
+
 W = Wide()
 
 
@@ -170,7 +195,18 @@ def study_range():
         return 10.0 ** g.uniform(lo, hi)
 
     n = 20000
-    return {
+    g = random.Random(0x70C2)
+    learning = {
+        "ebbinghaus_forgetting": [((lu(-2, 3), lu(-0.3, 2)), None) for _ in range(n)],
+        "ebbinghaus_forgetting_full": [((g.uniform(0.0, 1.0), lu(-2, 3), lu(-0.3, 2)), None) for _ in range(n)],
+        "spaced_repetition_interval": [((g.randint(1, 30), g.uniform(1.3, 3.0)), None) for _ in range(n)],
+        "power_law_of_practice": [((g.randint(1, 1000), g.uniform(1.0, 60.0), g.uniform(0.1, 0.6)), None)
+                                  for _ in range(n)],
+        "rescorla_wagner": [((g.random(), g.random(), float(g.randint(0, 1)), g.uniform(-1.0, 2.0)), None)
+                            for _ in range(n)],
+    }
+    g = random.Random(0x70C1)
+    return learning, {
         "weber_fechner": [((lu(-2, 6), lu(-2, 6), g.uniform(0.1, 30.0)), None) for _ in range(n)],
         "stevens_power_law": [((lu(-3, 5), g.uniform(0.1, 10.0), g.uniform(0.3, 3.5)), None) for _ in range(n)],
         "fitts_law": [((lu(0, 3.3), lu(0, 2.3)), None) for _ in range(n)],
@@ -204,6 +240,14 @@ def sweeps_psychophysics():
     return {"weber_fechner": wf, "fitts_law": fl, "fitts_law_shannon": sh, "fitts_law_shannon_full": shf}
 
 
+MODEL_LEARNING = {
+    "ebbinghaus_forgetting": (LRN.ebbinghaus_forgetting, t_ebbinghaus),
+    "ebbinghaus_forgetting_full": (LRN.ebbinghaus_forgetting_full, lambda st, t, s: t_ebbinghaus(t, s, st)),
+    "spaced_repetition_interval": (LRN.spaced_repetition_interval, t_spaced),
+    "power_law_of_practice": (LRN.power_law_of_practice, t_power_law),
+    "rescorla_wagner": (LRN.rescorla_wagner, t_rescorla),
+}
+
 MODEL = {
     "weber_fechner": (PSY.weber_fechner, t_weber_fechner),
     "stevens_power_law": (PSY.stevens_power_law, t_stevens),
@@ -216,15 +260,15 @@ MODEL = {
 }
 
 
-def measure(name, cases):
-    model, truth = MODEL[name]
+def measure(name, cases, models=None):
+    model, truth = (models or MODEL)[name]
     errs, zero_truth = [], 0
     with W:
         for args, y in cases:
             if y is None:
                 try:
                     y = model(*args)
-                except PSY.Refusal:
+                except Refusal:
                     continue
                 if not math.isfinite(y):
                     continue
@@ -256,7 +300,7 @@ def report(name, tag, errs, zero_truth):
 
 def psychophysics():
     rows = golden("psychophysics")
-    study = study_range()
+    study = study_range()[1]
     sweeps = sweeps_psychophysics()
     for name in MODEL:
         errs, zt = measure(name, study[name])
@@ -268,7 +312,17 @@ def psychophysics():
             report(name, "result near 0 (sweep)", errs, zt)
 
 
-MODULES = {"psychophysics": psychophysics}
+def learning():
+    rows = golden("learning")
+    study = study_range()[0]
+    for name in MODEL_LEARNING:
+        errs, zt = measure(name, study[name], MODEL_LEARNING)
+        report(name, "a study's range", errs, zt)
+        errs, zt = measure(name, rows.get(name, []), MODEL_LEARNING)
+        report(name, "golden rows (full range)", errs, zt)
+
+
+MODULES = {"psychophysics": psychophysics, "learning": learning}
 
 
 def main(argv):

@@ -142,8 +142,8 @@ bug:
 - **Enums are append-only** with explicit values, never renumbered (the Cyrius form of `#[non_exhaustive]`). Variant
   names are global, so they carry the `BDH_` prefix. Property functions `match` with an `_ =>` arm.
 - **`#must_use` on all pure functions**, plus `#pure` where it applies.
-- **`#inline` on hot paths** where a benchmark shows it helps (it declines more than 2 parameters or a pointer
-  parameter).
+- **`#inline` on hot paths** where a benchmark shows it helps. It declines more than 2 parameters, a pointer
+  parameter, and a body with control flow or a `var`: write the helper as one expression, as the validators are.
 - **Every type has a JSON codec** (ADR 0004): serde_json's text byte for byte, with round-trip tests and golden rows.
 - **No aborts in library code.** `src/` never uses `+?`, `-?` or `*?` (they exit the process), `assert_fatal`,
   `panic`, `unwrap`, `result_unwrap` or `vec_push`. Errors return a value-form `Result` with a `BDH_ERR_*` code.

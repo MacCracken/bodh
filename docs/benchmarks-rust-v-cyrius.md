@@ -38,9 +38,9 @@ Rust.
 | `irt/rasch_probability` | M2 | 6.13 | — | — |
 | `irt/test_information_2pl` | M2 | 39.10 | — | — |
 | `irt/three_pl_probability` | M2 | 12.02 | — | — |
-| `learning/ebbinghaus_forgetting` | M2 | 5.76 | — | — |
-| `learning/power_law_of_practice` | M2 | 14.19 | — | — |
-| `learning/rescorla_wagner` | M2 | 2.88 | — | — |
+| `learning/ebbinghaus_forgetting` | M2 | 5.76 | 64 | 11.1× |
+| `learning/power_law_of_practice` | M2 | 14.19 | 157 | 11.1× |
+| `learning/rescorla_wagner` | M2 | 2.88 | 22 | 7.6× |
 | `memory/base_level_activation` | M3 | 76.35 | — | — |
 | `memory/encoding_strength` | M3 | 2.23 | — | — |
 | `memory/retrieval_latency` | M3 | 6.67 | — | — |
@@ -53,11 +53,11 @@ Rust.
 | `psychometrics/cronbachs_alpha` | M4 | 118.70 | — | — |
 | `psychometrics/profile_distance` | M4 | 2.17 | — | — |
 | `psychometrics/split_half_reliability_10x50` | M4 | 255.07 | — | — |
-| `psychophysics/fitts_law` | M2 | 5.59 | 35 | 6.3× |
-| `psychophysics/fitts_law_shannon` | M2 | 5.67 | 130 | 22.9× |
-| `psychophysics/hicks_law` | M2 | 5.75 | 29 | 5.0× |
-| `psychophysics/stevens_power_law` | M2 | 14.44 | 166 | 11.5× |
-| `psychophysics/weber_fechner` | M2 | 8.23 | 103 | 12.5× |
+| `psychophysics/fitts_law` | M2 | 5.59 | 29 | 5.2× |
+| `psychophysics/fitts_law_shannon` | M2 | 5.67 | 131 | 23.1× |
+| `psychophysics/hicks_law` | M2 | 5.75 | 27 | 4.7× |
+| `psychophysics/stevens_power_law` | M2 | 14.44 | 163 | 11.3× |
+| `psychophysics/weber_fechner` | M2 | 8.23 | 85 | 10.3× |
 | `social/asch_conformity` | M5 | 8.80 | — | — |
 | `social/social_impact` | M5 | 15.04 | — | — |
 | `social/social_impact_diffusion` | M5 | 14.93 | — | — |
@@ -67,8 +67,25 @@ Rust.
 
 ## Notes by part
 
-- **M2 part 1, psychophysics** (2026-12-02): 5 of 5 twins, 5.1–22.9× Rust. Each function is a few nanoseconds of
+- **M2 part 1, psychophysics** (2026-12-02): 5 of 5 twins, 5.0–22.9× Rust when first measured. Each function is a few nanoseconds of
   arithmetic around one primitive, so the ratio is the primitive's: `fitts_law(256, 4)` is log2 of an exact power of
   two (the primitive's fast path, 35 ns), while `fitts_law_shannon(256, 4)` is log2(65) through the full path (130 ns);
   `weber_fechner` is one ln (103 ns) and `stevens_power_law` one pow (166 ns). The primitives alone are in
   `tests/foundation.bcyr` (`port-parity.md` §4a).
+- **M2 part 2, learning** (2026-12-02): 3 of 3 twins. `rescorla_wagner` has no primitive, and first ran at 47 ns
+  against Rust's 2.88, which is four validator calls and their `_bdh_is_finite` calls. Written as single expressions,
+  the validators take `#inline` (pramana's form), with the same bits on every row. Every closed form gains:
+
+  | Twin | Before | After |
+  |---|---|---|
+  | `_bdh_validate_unit` (`tests/foundation.bcyr`) | 11 ns | 4 ns |
+  | `learning/rescorla_wagner` | 47 ns | 22 ns |
+  | `learning/ebbinghaus_forgetting` | 85 ns | 64 ns |
+  | `learning/power_law_of_practice` | 171 ns | 157 ns |
+  | `psychophysics/weber_fechner` | 105 ns | 85 ns |
+  | `psychophysics/fitts_law` | 36 ns | 29 ns |
+  | `psychophysics/stevens_power_law` | 170 ns | 163 ns |
+  | `psychophysics/hicks_law` | 29 ns | 27 ns |
+  | `psychophysics/fitts_law_shannon` | 132 ns | 131 ns |
+
+  The table above has the after column. The M2 twins now run at 4.7–23.1× Rust.

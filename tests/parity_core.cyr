@@ -5,10 +5,12 @@
 # point on the ulp line, so the distance alone would pass a port that sums from +0.0 where Rust sums from -0.0); a
 # zero of the other sign has its own histogram bucket; the first class-B rows that pass at a non-zero ulp distance are
 # listed (port plan §6: class B is "<= 2 ulp, expected 0"). The changes for bodh: error names are `BDH_ERR_*`, the
-# tooling is scripts/golden/, and the summary line has no corrected-oracle counts.
+# tooling is scripts/golden/, the summary line has no corrected-oracle counts, and class B's bound is a hook,
+# `_par_b_bound` (bodh gates every class-B row at 0 ulp since M2 part 2).
 # tests/parity.tcyr includes the src modules it needs, then this file, and defines:
 # - `_par_error_name(code)`: the Rust variant name of a `BDH_ERR_*` code, as a C string;
 # - `_par_dispatch(mp, ml, fp, fl)`: fill the got list for one row (1 handled, 0 pending, -1 unusable);
+# - `_par_b_bound(fp, fl)`: a class-B function's ulp bound (at most 2);
 # - `_par_c_bound(fp, fl)`: a class-C function's ulp bound, or -1;
 # - `_par_accepted(fp, fl, ip, il)`: the ADR accepting a divergent row, or 0;
 # - `_par_accepted_quiet(adr)`: 1 when that ADR's accepted rows are counted (on their function's
@@ -403,7 +405,9 @@ fn _par_compare(slot, cls, fp, fl): i64 {
             if (cls == 65 || cls == 84) {
                 if (ulp_bits_match(gv, wv) != 1) { result = 0; }
             } elif (cls == 66) {
-                if (d > 2 || zs == 1) { result = 0; }
+                var bb = _par_b_bound(fp, fl);
+                if (bb > 2) { bb = 2; }
+                if (d > bb || zs == 1) { result = 0; }
             } elif (cls == 67) {
                 var bound = _par_c_bound(fp, fl);
                 if (bound < 0) {
@@ -803,7 +807,8 @@ fn _par_module(mp, ml): i64 {
             elif (outcome == 1) {
                 _par_bump(_par_fn_ok, slot);
                 _par_rows_ok = _par_rows_ok + 1;
-                # Class B passes up to 2 ulp but expects 0: the first rows that needed the tolerance are listed.
+                # Class B may pass up to its bound (at most 2 ulp) but expects 0: the first rows that needed the
+                # tolerance are listed.
                 if (cls == 66 && row_ulp > 0 && b_ulp_shown < 10) {
                     print("  class B within tolerance, ", 28);
                     fmt_int(row_ulp);

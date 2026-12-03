@@ -2,46 +2,43 @@
 # src/error.rs), as codes (plan D6).
 #
 # Each returns BDH_ERR_NONE when the value passes and its error code when it doesn't, in 1.1.0's check order: finite
-# first, then the range test. Rust's message (`x must be positive, got -1`) is not carried, so the `name` argument goes
-# with it; which check fails, and so which code, is compared by the golden `error` rows. A caller chains them:
+# first, then the range test. Each is one expression on 0/1 comparisons (BDH_ERR_NONE is 0), so `#inline` takes it
+# (M2 part 2: inlined, they cut a closed form's call by 2–25 ns, the same bits; port-parity.md §5b). Rust's message
+# (`x must be positive, got -1`) is not carried, so the `name` argument goes with it; which check fails, and so which
+# code, is compared by the golden `error` rows. A caller chains them:
 # `var e = _bdh_validate_positive(x); if (e != BDH_ERR_NONE) { return Err(e); }`.
 
 # Rust's `validate_finite`: InvalidParameter unless value is finite (not NaN, not ±∞).
 #must_use
 #pure
+#inline
 fn _bdh_validate_finite(value: f64): i64 {
-    if (_bdh_is_finite(value) == 1) { return BDH_ERR_NONE; }
-    return BDH_ERR_INVALID_PARAMETER;
+    return (1 - _bdh_is_finite(value)) * BDH_ERR_INVALID_PARAMETER;
 }
 
 # Rust's `validate_positive`: finite, then > 0 (so ±0 fail).
 #must_use
 #pure
+#inline
 fn _bdh_validate_positive(value: f64): i64 {
-    var e = _bdh_validate_finite(value);
-    if (e != BDH_ERR_NONE) { return e; }
-    if (value > 0.0) { return BDH_ERR_NONE; }
-    return BDH_ERR_INVALID_PARAMETER;
+    return (1 - (_bdh_is_finite(value) & (value > 0.0))) * BDH_ERR_INVALID_PARAMETER;
 }
 
 # Rust's `validate_non_negative`: finite, then >= 0 (so -0 passes, as -0.0 >= 0.0).
 #must_use
 #pure
+#inline
 fn _bdh_validate_non_negative(value: f64): i64 {
-    var e = _bdh_validate_finite(value);
-    if (e != BDH_ERR_NONE) { return e; }
-    if (value >= 0.0) { return BDH_ERR_NONE; }
-    return BDH_ERR_INVALID_PARAMETER;
+    return (1 - (_bdh_is_finite(value) & (value >= 0.0))) * BDH_ERR_INVALID_PARAMETER;
 }
 
-# Rust's `validate_unit`: finite, then in the closed interval [0, 1] (`(0.0..=1.0).contains(&value)`; -0 passes).
+# Rust's `validate_unit`: finite, then in the closed interval [0, 1] (`(0.0..=1.0).contains(&value)`; -0 passes). The
+# range test alone decides: NaN and ±∞ fail it, with the same code as the finite test.
 #must_use
 #pure
+#inline
 fn _bdh_validate_unit(value: f64): i64 {
-    var e = _bdh_validate_finite(value);
-    if (e != BDH_ERR_NONE) { return e; }
-    if (value >= 0.0 && value <= 1.0) { return BDH_ERR_NONE; }
-    return BDH_ERR_INVALID_PARAMETER;
+    return (1 - ((value >= 0.0) & (value <= 1.0))) * BDH_ERR_INVALID_PARAMETER;
 }
 
 # Rust's `finite_result`: ComputationError when a computed result is not finite (overflow, or NaN), else NONE. Where
@@ -49,7 +46,7 @@ fn _bdh_validate_unit(value: f64): i64 {
 # `var e = _bdh_finite_result(v); if (e != BDH_ERR_NONE) { return Err(e); } return Ok(v);`.
 #must_use
 #pure
+#inline
 fn _bdh_finite_result(value: f64): i64 {
-    if (_bdh_is_finite(value) == 1) { return BDH_ERR_NONE; }
-    return BDH_ERR_COMPUTATION_ERROR;
+    return (1 - _bdh_is_finite(value)) * BDH_ERR_COMPUTATION_ERROR;
 }

@@ -14,68 +14,25 @@ Rows, each fn with one class (port plan §6):
   at or past 2⁶³ (`i:` negative) keeps 1.1.0's result, and its note names ADR 0002 row 8, under which the port refuses
   it with InvalidParameter;
 - `psychophysics::StevensExponent::to_json` e: → s:<serde_json's text> and `::from_json` s:<document> → e: or
-  E:Deserialize (A), serde_json 1.0.154's verdict from serde_read.py (ADR 0004).
+  E:Deserialize (A), serde_json 1.0.154's verdict from serde_read.py (ADR 0004), through emit/enumrows.py.
 Each fn's grid: every argument over 16 edges (crossed in full up to three arguments; a four-argument fn crosses each
 pair with the other pair held), 1.1.0's own test cases, every branch point at, one ulp below and one ulp above
 (weber_fechner's normal-ratio test at MIN_POSITIVE and at overflow; fitts_law's 2·d and d/w + 1 roundings), and 300 or
 more seeded calls."""
 from pathlib import Path
 
-import mpfr_ref
 import rustsrc
-from . import datafile
+from . import datafile, enumrows, model
 from . import semantics as S
-from . import serde_read as R
 from .grids import INF, MAXF, MIN_POSITIVE, NAN, TINY, Rng, pow2
-from .tsv import Module, bits, e, err, f, from_bits, i, s
+from .model import (EDGES, SUB_MAX, Refusal, around, finite_result, ln, log2, nxt, powf, prv,  # noqa: F401
+                    validate_finite, validate_non_negative, validate_positive)
+from .tsv import Module, f, i
 
 ROOT = Path(__file__).resolve().parents[3]
 MOD = "psychophysics"
 ENUMS = [("StevensExponent", ["value"])]
 ROW8 = "ADR 0002 row 8: a usize at or past 2^63 is refused"
-
-
-class Refusal(Exception):
-    def __init__(self, variant):
-        super().__init__(variant)
-        self.variant = variant
-
-
-# ── 1.1.0's error.rs and math.rs, as gen.py's model ──
-
-def validate_finite(x):
-    if not S.is_finite(x):
-        raise Refusal("InvalidParameter")
-
-
-def validate_positive(x):
-    validate_finite(x)
-    if not x > 0.0:
-        raise Refusal("InvalidParameter")
-
-
-def validate_non_negative(x):
-    validate_finite(x)
-    if not x >= 0.0:
-        raise Refusal("InvalidParameter")
-
-
-def finite_result(x):
-    if not S.is_finite(x):
-        raise Refusal("ComputationError")
-    return x
-
-
-def ln(x):
-    return mpfr_ref.cr("ln", x)
-
-
-def log2(x):
-    return mpfr_ref.cr("log2", x)
-
-
-def powf(x, y):
-    return mpfr_ref.cr2("powf", x, y)
 
 
 # ── 1.1.0's psychophysics.rs ──
@@ -146,24 +103,8 @@ def hicks_law_full(choices, a, b):
 
 # ── grids ──
 
-SUB_MAX = from_bits(0x000FFFFFFFFFFFFF)
-EDGES = [0.0, -0.0, TINY, -TINY, SUB_MAX, MIN_POSITIVE, 0.5, 1.0, 2.0, 10000000000.0, MAXF, -MAXF, INF, -INF, NAN,
-         -1.0]
 CHOICES = [0, 1, 2, 3, 4, 7, 8, 9, 1000, 1 << 32, (1 << 53) - 1, 1 << 53, (1 << 53) + 1, (1 << 63) - 1, 1 << 63,
            (1 << 64) - 1]
-
-
-def nxt(x):
-    return from_bits(bits(x) + 1) if x >= 0.0 else from_bits(bits(x) - 1)
-
-
-def prv(x):
-    return from_bits(bits(x) - 1) if x > 0.0 else from_bits(bits(x) + 1)
-
-
-def around(x):
-    """x and its two neighbours, those that are positive and finite."""
-    return [y for y in (prv(x), x, nxt(x)) if 0.0 < y < INF]
 
 
 def weber_fechner_grid(r):
@@ -279,44 +220,16 @@ def hicks_full_grid(r):
     return g
 
 
-def enum_docs(names):
-    """StevensExponent documents: each name in both of serde's unit-variant forms, then the malformed and the near."""
-    out = []
-    for n in names:
-        b = n.encode()
-        out += [b'"' + b + b'"', b' "' + b + b'"\n', b'{"' + b + b'":null}', b'{ "' + b + b'" : null }',
-                b'"' + b.lower() + b'"', b'"' + b.upper() + b'"', b'{"' + b + b'":1}', b'{"' + b + b'":{}}',
-                b'"' + b + b'" x', b'"' + b[:-1] + b'"', b'"' + b + b'\\u0000"', b'["' + b + b'"]',
-                b'"' + b"".join(b"\\u%04x" % c for c in b) + b'"', b'"' + b + b'\xff"', b'"' + b,
-                b'{"' + b + b'":null', b'{"' + b + b'":null,"' + b + b'":null}']
-    out += [b'0', b'5', b'6', b'-1', b'null', b'true', b'""', b'{}', b'[]', b'"Nope"', b'{"Nope":null}', b'"\\ud800"',
-            b'{"\\ud800":null}', b'"Brightness"\x00', b'{"Brightness":nul}', b'{"Brightness":null,}', b'',
-            b'{"Brightness":null} ', b'{"Brightness" null}']
-    return out
-
-
 # ── the module ──
 
 def emit():
     m = Module(MOD)
     names = rustsrc.enum_variants(ROOT, MOD, "StevensExponent")
     values = rustsrc.method_table(ROOT, MOD, "StevensExponent", "value")
-    R.UNIT_ENUMS["StevensExponent"] = list(names)
 
-    def rows(fn, cls, model, grid, tokens):
-        seen = set()
-        for args in grid:
-            ins = tokens(args)
-            key = tuple(ins)
-            if key in seen:
-                continue
-            seen.add(key)
-            try:
-                outs = [f(model(*args))]
-            except Refusal as r:
-                outs = [err(r.variant)]
-            note = ROW8 if fn.startswith("psychophysics::hicks") and args[0] >= 1 << 63 else None
-            m.row(fn, cls, ins, outs, note)
+    def rows(fn, cls, fun, grid, tokens):
+        note = (lambda args: ROW8 if args[0] >= 1 << 63 else None) if fn.startswith("psychophysics::hicks") else None
+        model.rows(m, fn, cls, fun, grid, tokens, note)
 
     def fl(args):
         return [f(x) for x in args]
@@ -328,21 +241,14 @@ def emit():
     rows("psychophysics::weber_fechner", "C", weber_fechner, weber_fechner_grid(r), fl)
     rows("psychophysics::weber_fraction", "B", weber_fraction, weber_fraction_grid(r), fl)
     rows("psychophysics::stevens_power_law", "C", stevens_power_law, stevens_grid(r, [values[n] for n in names]), fl)
-    for n in names:
-        m.row("psychophysics::StevensExponent::value", "A", [e("StevensExponent", n)], [f(values[n])])
+    enumrows.table_rows(m, MOD, "StevensExponent", "value")
     rows("psychophysics::fitts_law", "C", fitts_law, fitts_grid(r, False), fl)
     rows("psychophysics::fitts_law_shannon", "C", fitts_law_shannon, fitts_grid(r, True), fl)
     rows("psychophysics::fitts_law_full", "C", fitts_law_full, fitts_full_grid(r, False), fl)
     rows("psychophysics::fitts_law_shannon_full", "C", fitts_law_shannon_full, fitts_full_grid(r, True), fl)
     rows("psychophysics::hicks_law", "C", hicks_law, hicks_grid(r), ch)
     rows("psychophysics::hicks_law_full", "C", hicks_law_full, hicks_full_grid(r), ch)
-    for n in names:
-        m.row("psychophysics::StevensExponent::to_json", "A", [e("StevensExponent", n)], [s('"%s"' % n)])
-    for doc in enum_docs(names):
-        toks, bayan = R.serde_read("StevensExponent", doc)
-        outs = [err("Deserialize") if t[0] == "E" else e(t[1], t[2]) for t in toks]
-        note = None if bayan is None else "ADR 0002 row 16: bayan refuses the document (%s)" % bayan
-        m.row("psychophysics::StevensExponent::from_json", "A", [s(doc)], outs, note)
+    enumrows.json_rows(m, MOD, "StevensExponent")
     return m
 
 

@@ -26,7 +26,7 @@ SRC = ROOT / "src"
 
 # The modules ported so far, in the plan's order. A milestone adds its modules here with their SURFACE entries.
 # math.rs has no public item (its shims are crate-private); it is listed so the table shows it.
-PORTED = ["error", "math", "psychophysics"]
+PORTED = ["error", "math", "psychophysics", "learning"]
 # Modules in progress, part by part: an item without a SURFACE entry is listed as pending, not failed, until the
 # module moves to PORTED at its milestone's gate.
 PARTIAL = {}
@@ -57,6 +57,19 @@ SURFACE = {
     "psychophysics::fitts_law_shannon_full": ["fn bdh_fitts_law_shannon_full"],
     "psychophysics::hicks_law": ["fn bdh_hicks_law"],
     "psychophysics::hicks_law_full": ["fn bdh_hicks_law_full"],
+    # learning.rs (M2 part 2; the enum and its table generated into src/learning_data.cyr)
+    "learning::ebbinghaus_forgetting": ["fn bdh_ebbinghaus_forgetting"],
+    "learning::ebbinghaus_forgetting_full": ["fn bdh_ebbinghaus_forgetting_full"],
+    "learning::spaced_repetition_interval": ["fn bdh_spaced_repetition_interval"],
+    "learning::power_law_of_practice": ["fn bdh_power_law_of_practice"],
+    "learning::ReinforcementSchedule": ["enum BdhReinforcementSchedule", "fn bdh_reinforcement_schedule_name"],
+    "learning::ReinforcementSchedule.extinction_resistance": ["fn bdh_reinforcement_schedule_extinction_resistance"],
+    "learning::ReinforcementSchedule#Debug": "plan D11: not carried; bdh_reinforcement_schedule_name gives the name",
+    "learning::ReinforcementSchedule#Clone": "a member is a word: copying it clones it",
+    "learning::ReinforcementSchedule#PartialEq": "members compare as integers (`==`; `Eq` likewise)",
+    "learning::ReinforcementSchedule#Serialize": ["fn bdh_reinforcement_schedule_to_json"],
+    "learning::ReinforcementSchedule#Deserialize": ["fn bdh_reinforcement_schedule_from_json"],
+    "learning::rescorla_wagner": ["fn bdh_rescorla_wagner"],
 }
 
 DERIVES = {"Debug", "Clone", "PartialEq", "Serialize", "Deserialize", "Error"}

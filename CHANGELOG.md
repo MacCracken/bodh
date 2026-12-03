@@ -95,6 +95,29 @@ functional spec, frozen in `rust-old/`; the oracle is Python with MPFR, and no R
   - **P7** (`scripts/probes/p7_closed_forms.py`): Hick's and Stevens' laws are within 1.5 ulp of their formula in a
     study's range. The log forms round their argument before the log and lose accuracy where their result nears 0, a
     2.1 candidate in the roadmap.
+- M2 part 2: learning.
+  - **Module:** `src/learning.cyr` ports `ebbinghaus_forgetting`, its `_full` form, `spaced_repetition_interval`,
+    `power_law_of_practice` and `rescorla_wagner`. `src/learning_data.cyr` holds `BdhReinforcementSchedule` and
+    `bdh_reinforcement_schedule_extinction_resistance`, generated, and the enum's JSON codec is in `src/learning.cyr`.
+  - **Spaced repetition:** the exponent saturates at i32::MAX as in 1.1.0, and `powi` is the correctly rounded pow
+    (ADR 0002 row 11). A u32 parameter outside [0, 2³²) is refused (ADR 0002 row 8).
+  - **Golden rows:** `learning.tsv`, 10,038 rows, and model 2 agrees on every one. The golden emitters share one
+    model of 1.1.0's validators, primitives and enum rows (`scripts/golden/emit/model.py`, `enumrows.py`). The corpus
+    is 69,058 rows ok and 397 accepted on three targets.
+  - **Parity policy:** class B (arithmetic) is gated at 0 ulp instead of "≤ 2 ulp, expected 0". The inherited
+    tolerance passed a rescorla_wagner with its products regrouped on 156 rows, which now fail. Every class-B row was
+    already at 0 ulp.
+  - **Tests:** all 18 of learning.rs's tests are carried in `tests/learning.tcyr`, and the fuzz harness reads
+    ReinforcementSchedule.
+  - **P7:** spaced repetition is correctly rounded, and the power law and Rescorla-Wagner are within 1.8 ulp of their
+    formula. The Ebbinghaus curve carries the quotient's rounding times |t / S|, up to 473 ulp: a 2.1 candidate.
+
+### Performance
+
+- M2 part 2: `_bdh_is_finite` and the validators (`src/mathx.cyr`, `src/validate.cyr`) are single expressions under
+  `#inline`, with the same bits on every row. `_bdh_validate_unit` goes from 11 to 4 ns, `rescorla_wagner` from 47 to
+  22 ns (Rust 2.88), `ebbinghaus_forgetting` from 85 to 64 ns (Rust 5.76), and `weber_fechner` from 105 to 85 ns
+  (Rust 8.23). Every closed form is 2–25 ns faster (`docs/benchmarks-rust-v-cyrius.md`).
 
 ## [1.1.0] - 2026-12-01
 

@@ -25,8 +25,8 @@
 > math check, [`port-parity.md`](port-parity.md) §0–2), and **part 3** (steps 8–10: `scripts/gates.sh` on three
 > targets, the correctly rounded primitives vendored and verified, the probes, the upstream drafts). **M0 is
 > complete.** **M1 is complete** (parts 1, 2, 3a and 3b: the error codes and validators, the Rust f64 surface, the
-> work-table pool, and serde_json's JSON written and read, [`state.md`](state.md)). **M2 part 1 is done**
-> (psychophysics, [`port-parity.md`](port-parity.md) §5a); next is part 2, learning.
+> work-table pool, and serde_json's JSON written and read, [`state.md`](state.md)). **M2 parts 1 and 2 are done**
+> (psychophysics and learning, [`port-parity.md`](port-parity.md) §5a–5b); next is part 3, decision.
 
 | Thing | Value | Source |
 |---|---|---|
@@ -146,7 +146,7 @@ covered the same surface. Every verdict is "port".
 | `sort_by(partial_cmp)`, stable (`attention_bottleneck`) | `vec_sort_by` is introsort (unstable) on a `Vec` only; there is no stable sort | a stable sort on `(index, salience)` pairs in a pool table; probe P3 |
 | serde on 33 types | `#derive(Serialize)` through bayan: an enum gets a name-string codec in serde's unit-variant form, but a struct's `T_from_json_str` returns a newly allocated `T` and leaves a missing key's field 0 where serde refuses the document. No validation hook, open defects. bayan's float text (Grisu2) is round-trip but not always shortest, so it differs from serde_json's on some doubles | hand codecs on vendored `fmtf.cyr` (D10); probe P6 |
 | `thiserror` messages | integer codes, in the stdlib's style | D6 |
-| `#[must_use]`, `#[inline]`, `#[cold]` | `#must_use` (warns on a discarded result) and `#pure`. `#inline` is a real directive and nothing inlines without it, but it declines a helper with more than 2 parameters or a pointer parameter. No `#cold`. Never put an attribute before a `var` or `const` (open issue: it attaches to the next fn) | `#must_use` everywhere it applies; `#inline` on a hot helper where a bench shows the win; drop `#[cold]` |
+| `#[must_use]`, `#[inline]`, `#[cold]` | `#must_use` (warns on a discarded result) and `#pure`. `#inline` is a real directive and nothing inlines without it, but it declines a helper with more than 2 parameters, a pointer parameter, or a body with control flow or a `var` (so the validators are single expressions; corrected at M2 part 2). No `#cold`. Never put an attribute before a `var` or `const` (open issue: it attaches to the next fn) | `#must_use` everywhere it applies; `#inline` on a hot helper where a bench shows the win; drop `#[cold]` |
 | Cargo features | `[features]` switch optional dependencies only; `[lib.X]` profiles; `[build] dce = true` | one bundle (D13) |
 | criterion, `#[test]`, doc tests | `cyrius bench` (`.bcyr`), `cyrius test` (`.tcyr`), `cyrius fuzz` (`.fcyr`), `cyrius doctest`. Asserts are integer-only, so f64 checks go through `tests/ulp.cyr` | twins for all |
 
@@ -294,7 +294,7 @@ the bound (tanmatra's rule). These are the 1.1.0 tests' sources, carried and wid
 | M1 | `math.rs` | 66 | (private) | 4 | all | folded into `src/mathx.cyr` |
 | M1 | `lib.rs` + the 5 public consts | 22 | (consts) | — | — | `src/constants.cyr` (generated) |
 | M2 | `psychophysics.rs` | 106 | 10 | 24 | ln, log2, powf | `src/psychophysics_data.cyr` (generated), `src/psychophysics.cyr` ✅ |
-| M2 | `learning.rs` | 76 | 6 | 18 | exp, powf, powi | `src/learning.cyr` |
+| M2 | `learning.rs` | 76 | 6 | 18 | exp, powf, powi | `src/learning_data.cyr` (generated), `src/learning.cyr` ✅ |
 | M2 | `decision.rs` | 95 | 6 | 24 | powf | `src/decision.cyr` |
 | M2 | `irt.rs` | 107 | 9 | 23 | exp, sqrt | `src/irt.cyr` |
 | M2 | `bridge.rs` | 128 | 11 (D3) | 20 | exp, ln_1p, sqrt, tanh | `src/bridge.cyr` |
@@ -414,7 +414,7 @@ New rows are appended, never renumbered.
 | Class | Tolerance | bodh examples |
 |---|---|---|
 | **A, exact** | bit-identical; equal integers, codes, bytes | error variants and check order; classifiers (`classify_emotion`, `kelley_attribution`, `classify_flow_channel`, `predict_motivation`, `EffectSize`, `from_age`); `total_capacity`; `attention_bottleneck` indices; `satisfice`; constants and tables; JSON text; the f64 surface helpers |
-| **B, arithmetic** | ≤ 2 ulp, expected 0 (`+ − × ÷ √`, f32 operations) | Fitts and Hick bodies before the log, Rescorla-Wagner, expected utility, anchoring, Cronbach's α and split-half, T-scores, profile distance and similarity, posner and visual search, cognitive load, `powi(x, 2)` |
+| **B, arithmetic** | **0 ulp** (`+ − × ÷ √`, f32 operations, in 1.1.0's order). *Narrowed at M2 part 2 from "≤ 2 ulp, expected 0", the siblings' rule for Rust's own bits: a regrouped `rescorla_wagner` moved 156 rows by 1–2 ulp and passed under it (`port-parity.md` §5b)* | Fitts and Hick bodies before the log, Rescorla-Wagner, expected utility, anchoring, Cronbach's α and split-half, T-scores, profile distance and similarity, posner and visual search, cognitive load, `powi(x, 2)` |
 | **C, transcendental** | **0 ulp** against the accurate value | every function that calls exp, ln, log1p, log2, pow, tanh or atan2: prospect theory, probability weighting, Ebbinghaus, power law of practice, IRT, ACT-R activation and latency, Bayes in log-odds, d′ and c, Weber-Fechner, Stevens, the logistic bridges, Asch, social impact, stress and burnout curves, `Affect::angle` |
 | **R, reference** | the bound written before the comparison | §3.4 |
 
@@ -547,7 +547,7 @@ The Key Principles carry over in their Cyrius form, as in the siblings' CLAUDE.m
 |---|---|
 | `#[non_exhaustive]` on all public enums | `BDH_` enums are append-only; never renumber a member or an error code |
 | `#[must_use]` on all pure functions | `#must_use` (and `#pure`) on every function whose result matters |
-| `#[inline]` on hot paths | `#inline` on hot helpers, where a bench shows the win (it declines more than 2 parameters or a pointer parameter) |
+| `#[inline]` on hot paths | `#inline` on hot helpers, where a bench shows the win (it declines more than 2 parameters, a pointer parameter, or a body with control flow or a `var`) |
 | Serialize + Deserialize on every type, with round-trip tests | a JSON codec per type, serde_json's text, with round-trip tests and golden rows |
 | zero unwrap/panic in library code | no abort paths: no out-of-bounds `vec_get`, null and length checks first, no per-call heap |
 | real formulas with known-good reference values | unchanged, plus the oracle: every value from the Python/MPFR model |
@@ -631,7 +631,7 @@ struct calls, and `f64_parse` dropping exponent digits.
 |---|---|---|---|---|---|
 | M0 Freeze, scaffold, oracle, probes | ✅ done 2026-12-02 (parts 1–3: steps 0–10; `scripts/gates.sh` green in 127 s) | constants 60, math 21,303: all 21,363 ok on ELF, `--bounds`, PE and aarch64, class C at 0 ulp on `src/crmath.cyr`; `cr_verify.py` 7,748,227 arguments per target, 0 mismatches | — | Rust column recorded: 48 rows on 1.1.0's sources (`rust-old/bench-history.csv`, `8a18564`) | D1–D13 accepted (ADR 0001); ADRs 0002–0004 written; the run was under load, so the record takes the faster of two runs of the same sources (`state.md`) |
 | M1 Foundation | ✅ done 2026-12-02: parts 1 (errors, validators, the f64 surface), 2 (the work-table pool), 3a (JSON writers) and 3b (JSON readers) | error 1,638 and json 17,256 (A; 9,831 documents read); corpus 40,248 ok and 9 accepted (ADR 0002 row 16) on three targets | 12 of 12 | Cyrius-only: the primitives 46–138 ns; JSON writes 0.09–4.4 µs, reads 0.52–4.0 µs | `scripts/rust_test_ledger.py`, `scripts/surface_parity.py` in the gates; the readers fuzzed (`tests/bodh.fcyr`) |
-| M2 Closed forms | 🟡 part 1 of 5 done 2026-12-02 (psychophysics) | psychophysics 19,160 (C, B, A), from two models, the second written by a separate agent; corpus 59,020 ok and 397 accepted (ADR 0002 rows 8 and 16) on three targets | 24 of 109 | 5 of 5 psychophysics twins, 5.0–22.9× Rust (`docs/benchmarks-rust-v-cyrius.md`) | enums and their tables generated (`emit/datafile.py`); P7 for the closed forms (`scripts/probes/p7_closed_forms.py`): the log forms lose accuracy where their result nears 0, 2.1 candidates |
+| M2 Closed forms | 🟡 parts 1–2 of 5 done 2026-12-02 (psychophysics, learning) | psychophysics 19,160 and learning 10,038 (C, B, A), from two models, the second written by a separate agent; corpus 69,058 ok and 397 accepted (ADR 0002 rows 8 and 16) on three targets | 42 of 109 | 8 twins, 4.7–23.1× Rust (`docs/benchmarks-rust-v-cyrius.md`); the validators inlined (rescorla_wagner 47 → 22 ns) | enums, tables and their rows shared (`emit/datafile.py`, `emit/enumrows.py`, `emit/model.py`); class B gated at 0 ulp (§6); P7 for the closed forms (`scripts/probes/p7_closed_forms.py`): the log forms near a zero result and the Ebbinghaus curve's exp condition are 2.1 candidates |
 | M3 Cognition and memory | ⬜ planned | — | 86 | — | |
 | M4 Inference and measurement | ⬜ planned | — | 67 | — | |
 | M5 Affect, motivation, social | ⬜ planned | — | 116 | — | |

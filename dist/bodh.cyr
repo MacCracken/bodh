@@ -3669,13 +3669,14 @@ fn _bdh_is_nan(x: f64): i64 {
     return 0;
 }
 
-# 1 if x is finite: the exponent is not all ones. Mirrors `f64::is_finite`.
+# 1 if x is finite: x − x is 0 only then (±∞ − ±∞ and NaN − NaN are NaN). Mirrors `f64::is_finite`. One expression, so
+# `#inline` takes it (the compiler declines a body with control flow or a `var`; pramana's form): every validator calls
+# it, and inlined they cut a closed form's call by 2–25 ns, the same bits (M2 part 2, port-parity.md §5b).
 #must_use
 #pure
+#inline
 fn _bdh_is_finite(x: f64): i64 {
-    var b = load64(&x);
-    if ((b & 0x7FF0000000000000) != 0x7FF0000000000000) { return 1; }
-    return 0;
+    return x - x == 0.0;
 }
 
 # 1 if x is normal: the exponent is neither all zeros (zero, subnormal) nor all ones (infinity, NaN). Mirrors
@@ -3872,46 +3873,43 @@ fn bdh_err_message(code): i64 {
 # src/error.rs), as codes (plan D6).
 #
 # Each returns BDH_ERR_NONE when the value passes and its error code when it doesn't, in 1.1.0's check order: finite
-# first, then the range test. Rust's message (`x must be positive, got -1`) is not carried, so the `name` argument goes
-# with it; which check fails, and so which code, is compared by the golden `error` rows. A caller chains them:
+# first, then the range test. Each is one expression on 0/1 comparisons (BDH_ERR_NONE is 0), so `#inline` takes it
+# (M2 part 2: inlined, they cut a closed form's call by 2–25 ns, the same bits; port-parity.md §5b). Rust's message
+# (`x must be positive, got -1`) is not carried, so the `name` argument goes with it; which check fails, and so which
+# code, is compared by the golden `error` rows. A caller chains them:
 # `var e = _bdh_validate_positive(x); if (e != BDH_ERR_NONE) { return Err(e); }`.
 
 # Rust's `validate_finite`: InvalidParameter unless value is finite (not NaN, not ±∞).
 #must_use
 #pure
+#inline
 fn _bdh_validate_finite(value: f64): i64 {
-    if (_bdh_is_finite(value) == 1) { return BDH_ERR_NONE; }
-    return BDH_ERR_INVALID_PARAMETER;
+    return (1 - _bdh_is_finite(value)) * BDH_ERR_INVALID_PARAMETER;
 }
 
 # Rust's `validate_positive`: finite, then > 0 (so ±0 fail).
 #must_use
 #pure
+#inline
 fn _bdh_validate_positive(value: f64): i64 {
-    var e = _bdh_validate_finite(value);
-    if (e != BDH_ERR_NONE) { return e; }
-    if (value > 0.0) { return BDH_ERR_NONE; }
-    return BDH_ERR_INVALID_PARAMETER;
+    return (1 - (_bdh_is_finite(value) & (value > 0.0))) * BDH_ERR_INVALID_PARAMETER;
 }
 
 # Rust's `validate_non_negative`: finite, then >= 0 (so -0 passes, as -0.0 >= 0.0).
 #must_use
 #pure
+#inline
 fn _bdh_validate_non_negative(value: f64): i64 {
-    var e = _bdh_validate_finite(value);
-    if (e != BDH_ERR_NONE) { return e; }
-    if (value >= 0.0) { return BDH_ERR_NONE; }
-    return BDH_ERR_INVALID_PARAMETER;
+    return (1 - (_bdh_is_finite(value) & (value >= 0.0))) * BDH_ERR_INVALID_PARAMETER;
 }
 
-# Rust's `validate_unit`: finite, then in the closed interval [0, 1] (`(0.0..=1.0).contains(&value)`; -0 passes).
+# Rust's `validate_unit`: finite, then in the closed interval [0, 1] (`(0.0..=1.0).contains(&value)`; -0 passes). The
+# range test alone decides: NaN and ±∞ fail it, with the same code as the finite test.
 #must_use
 #pure
+#inline
 fn _bdh_validate_unit(value: f64): i64 {
-    var e = _bdh_validate_finite(value);
-    if (e != BDH_ERR_NONE) { return e; }
-    if (value >= 0.0 && value <= 1.0) { return BDH_ERR_NONE; }
-    return BDH_ERR_INVALID_PARAMETER;
+    return (1 - ((value >= 0.0) & (value <= 1.0))) * BDH_ERR_INVALID_PARAMETER;
 }
 
 # Rust's `finite_result`: ComputationError when a computed result is not finite (overflow, or NaN), else NONE. Where
@@ -3919,9 +3917,9 @@ fn _bdh_validate_unit(value: f64): i64 {
 # `var e = _bdh_finite_result(v); if (e != BDH_ERR_NONE) { return Err(e); } return Ok(v);`.
 #must_use
 #pure
+#inline
 fn _bdh_finite_result(value: f64): i64 {
-    if (_bdh_is_finite(value) == 1) { return BDH_ERR_NONE; }
-    return BDH_ERR_COMPUTATION_ERROR;
+    return (1 - _bdh_is_finite(value)) * BDH_ERR_COMPUTATION_ERROR;
 }
 
 # --- pool.cyr ---
@@ -5912,8 +5910,8 @@ enum BdhStevensExponent {
 # The number of StevensExponent members: BDH_STEVENS_EXPONENT_* runs over [0, _BDH_STEVENS_EXPONENT_COUNT).
 const _BDH_STEVENS_EXPONENT_COUNT = 6;
 
-# The StevensExponent variant's name, the text serde writes for it ("Brightness"), or 0 for a value that is no
-# member (ADR 0002 rows 14 and 17).
+# The StevensExponent variant's name, the text serde writes for it ("Brightness"), or 0 for a value that is no member
+# (ADR 0002 rows 14 and 17).
 #must_use
 #pure
 fn bdh_stevens_exponent_name(v): i64 {
@@ -5929,8 +5927,7 @@ fn bdh_stevens_exponent_name(v): i64 {
     return 0;
 }
 
-# Rust's `StevensExponent::value`, its `match self` table; NaN for a value that is no member (ADR 0002
-# row 17).
+# Rust's `StevensExponent::value`, its `match self` table; NaN for a value that is no member (ADR 0002 row 17).
 #must_use
 #pure
 fn bdh_stevens_exponent_value(v): f64 {
@@ -6137,6 +6134,202 @@ fn bdh_stevens_exponent_to_json(v, sb): i64 {
 #must_use
 fn bdh_stevens_exponent_from_json(buf, len): Result {
     var t, v = _bdh_json_read_enum(buf, len, &bdh_stevens_exponent_name, _BDH_STEVENS_EXPONENT_COUNT);
+    if (is_ok(t) == 0) { return Err(v); }
+    return Ok(v);
+}
+
+# --- learning_data.cyr ---
+
+# bodh — learning's enums and tables
+#
+# GENERATED by scripts/golden/gen.py from rust-old/src/learning.rs (bodh 1.1.0). Do not edit.
+# Regenerate: python3 -I -B scripts/golden/gen.py . --only learning
+#
+# Each fieldless enum's members in 1.1.0's declaration order, their serde names, and the literal tables of its
+# `match self` methods (scripts/golden/emit/datafile.py). The golden rows pin every value, and validate.py reads
+# the tables again with its own reader.
+
+# Rust: learning::ReinforcementSchedule
+# Reinforcement schedule types from operant conditioning.
+enum BdhReinforcementSchedule {
+    # Reinforcement after a fixed number of responses.
+    BDH_REINFORCEMENT_SCHEDULE_FIXED_RATIO = 0;
+    # Reinforcement after a variable number of responses (average).
+    BDH_REINFORCEMENT_SCHEDULE_VARIABLE_RATIO = 1;
+    # Reinforcement after a fixed time interval.
+    BDH_REINFORCEMENT_SCHEDULE_FIXED_INTERVAL = 2;
+    # Reinforcement after a variable time interval (average).
+    BDH_REINFORCEMENT_SCHEDULE_VARIABLE_INTERVAL = 3;
+    # Every response is reinforced.
+    BDH_REINFORCEMENT_SCHEDULE_CONTINUOUS = 4;
+}
+
+# The number of ReinforcementSchedule members: BDH_REINFORCEMENT_SCHEDULE_* runs over [0,
+# _BDH_REINFORCEMENT_SCHEDULE_COUNT).
+const _BDH_REINFORCEMENT_SCHEDULE_COUNT = 5;
+
+# The ReinforcementSchedule variant's name, the text serde writes for it ("FixedRatio"), or 0 for a value that is no
+# member (ADR 0002 rows 14 and 17).
+#must_use
+#pure
+fn bdh_reinforcement_schedule_name(v): i64 {
+    match v {
+        BDH_REINFORCEMENT_SCHEDULE_FIXED_RATIO => { return "FixedRatio"; }
+        BDH_REINFORCEMENT_SCHEDULE_VARIABLE_RATIO => { return "VariableRatio"; }
+        BDH_REINFORCEMENT_SCHEDULE_FIXED_INTERVAL => { return "FixedInterval"; }
+        BDH_REINFORCEMENT_SCHEDULE_VARIABLE_INTERVAL => { return "VariableInterval"; }
+        BDH_REINFORCEMENT_SCHEDULE_CONTINUOUS => { return "Continuous"; }
+        _ => { return 0; }
+    }
+    return 0;
+}
+
+# Rust's `ReinforcementSchedule::extinction_resistance`, its `match self` table; NaN for a value that is no member (ADR
+# 0002 row 17).
+#must_use
+#pure
+fn bdh_reinforcement_schedule_extinction_resistance(v): f64 {
+    match v {
+        BDH_REINFORCEMENT_SCHEDULE_FIXED_RATIO => { return 0.5; }
+        BDH_REINFORCEMENT_SCHEDULE_VARIABLE_RATIO => { return 0.9; }
+        BDH_REINFORCEMENT_SCHEDULE_FIXED_INTERVAL => { return 0.4; }
+        BDH_REINFORCEMENT_SCHEDULE_VARIABLE_INTERVAL => { return 0.8; }
+        BDH_REINFORCEMENT_SCHEDULE_CONTINUOUS => { return 0.2; }
+        _ => {
+            var nan: f64 = _BDH_F64_NAN;
+            return nan;
+        }
+    }
+    var none: f64 = _BDH_F64_NAN;
+    return none;
+}
+
+# --- learning.cyr ---
+
+# learning.cyr — forgetting curves, spaced repetition, the power law of practice and conditioning (port of Rust 1.1.0's
+# src/learning.rs).
+#
+# Each function is 1.1.0's, in its operation order and check order, on the correctly rounded primitives
+# (src/crmath.cyr; ADR 0003): its golden rows are class C at 0 ulp (rescorla_wagner's, arithmetic only, class B). A
+# fallible function returns a value-form Result: Ok with the f64, or Err with a BDH_ERR_* code (ADR 0002 row 1). A u32
+# parameter is an i64 word, refused with InvalidParameter before any work when it is outside [0, 2^32) (ADR 0002 row 8).
+#
+# ReinforcementSchedule's members, names and `extinction_resistance` table are generated into src/learning_data.cyr
+# from 1.1.0's text; its JSON codec is here.
+
+# A u32's largest value, and i32::MAX, the cap 1.1.0 puts on spaced repetition's exponent.
+const _BDH_LEARNING_U32_MAX = 4294967295;
+const _BDH_LEARNING_I32_MAX = 2147483647;
+
+# Rust's `ebbinghaus_forgetting`: retention `R = e^(−t / S)` after a time t, for a memory stability S (the 1/e time
+# constant). InvalidParameter if t is negative or not finite, or S is not positive and finite. R = 1 at t = 0.
+#must_use
+#pure
+fn bdh_ebbinghaus_forgetting(time: f64, stability: f64): Result {
+    var e = _bdh_validate_non_negative(time);
+    if (e != BDH_ERR_NONE) { return Err(e); }
+    e = _bdh_validate_positive(stability);
+    if (e != BDH_ERR_NONE) { return Err(e); }
+    var nt: f64 = -time;
+    var q: f64 = nt / stability;
+    var r: f64 = _bdh_cr_exp(q);
+    return Ok(r);
+}
+
+# Rust's `ebbinghaus_forgetting_full`: `R = strength · e^(−t / S)`. strength's check first, then
+# ebbinghaus_forgetting's.
+#must_use
+#pure
+fn bdh_ebbinghaus_forgetting_full(strength: f64, time: f64, stability: f64): Result {
+    var e = _bdh_validate_finite(strength);
+    if (e != BDH_ERR_NONE) { return Err(e); }
+    var t, v = bdh_ebbinghaus_forgetting(time, stability);
+    if (is_ok(t) == 0) { return Err(v); }
+    var retention: f64 = v;
+    var r: f64 = strength * retention;
+    return Ok(r);
+}
+
+# Rust's `spaced_repetition_interval`: a geometric interval `ease^(repetition − 1)` days for the 1-indexed review
+# number, from a 1-day base. InvalidParameter if ease is not positive and finite, or repetition is 0 (in that order), or
+# repetition is no u32 (ADR 0002 row 8, before any work); ComputationError if the interval overflows (ease 2.5 at
+# repetition 776). The exponent saturates at i32::MAX, as 1.1.0's `i32::try_from(repetition - 1).unwrap_or(i32::MAX)`
+# does, and the power is the correctly rounded pow, where 1.1.0's `powi` multiplies square by square (plan D5, ADR 0002
+# row 11).
+#must_use
+#pure
+fn bdh_spaced_repetition_interval(repetition, ease: f64): Result {
+    if (repetition < 0 || repetition > _BDH_LEARNING_U32_MAX) { return Err(BDH_ERR_INVALID_PARAMETER); }
+    var e = _bdh_validate_positive(ease);
+    if (e != BDH_ERR_NONE) { return Err(e); }
+    if (repetition == 0) { return Err(BDH_ERR_INVALID_PARAMETER); }
+    var exponent = repetition - 1;
+    if (exponent > _BDH_LEARNING_I32_MAX) { exponent = _BDH_LEARNING_I32_MAX; }
+    var p: f64 = _bdh_powi(ease, exponent);
+    var interval: f64 = 1.0 * p;
+    e = _bdh_finite_result(interval);
+    if (e != BDH_ERR_NONE) { return Err(e); }
+    return Ok(interval);
+}
+
+# Rust's `power_law_of_practice`: performance time `T = a · N^(−b)` on trial N, for an initial time a and a learning
+# rate b. InvalidParameter if N is 0, then if a or b is not positive and finite, or N is no u32 (ADR 0002 row 8, before
+# any work).
+#must_use
+#pure
+fn bdh_power_law_of_practice(trial, initial_time: f64, learning_rate: f64): Result {
+    if (trial < 0 || trial > _BDH_LEARNING_U32_MAX) { return Err(BDH_ERR_INVALID_PARAMETER); }
+    if (trial == 0) { return Err(BDH_ERR_INVALID_PARAMETER); }
+    var e = _bdh_validate_positive(initial_time);
+    if (e != BDH_ERR_NONE) { return Err(e); }
+    e = _bdh_validate_positive(learning_rate);
+    if (e != BDH_ERR_NONE) { return Err(e); }
+    var n: f64 = f64_from(trial);
+    var nb: f64 = -learning_rate;
+    var p: f64 = _bdh_cr_pow(n, nb);
+    var t: f64 = initial_time * p;
+    return Ok(t);
+}
+
+# Rust's `rescorla_wagner` (Rescorla & Wagner 1972): the change in a CS's associative strength on one trial,
+# `ΔV = α · β · (λ − ΣV)`, with α the CS's salience and β the US's learning rate, each in [0, 1], λ the asymptote the US
+# supports, and ΣV the summed strength of every CS present. InvalidParameter if α or β is outside [0, 1] or not finite,
+# or λ or ΣV is not finite (in that order); ComputationError if the change overflows.
+#must_use
+#pure
+fn bdh_rescorla_wagner(alpha: f64, beta: f64, lambda: f64, total_v: f64): Result {
+    var e = _bdh_validate_unit(alpha);
+    if (e != BDH_ERR_NONE) { return Err(e); }
+    e = _bdh_validate_unit(beta);
+    if (e != BDH_ERR_NONE) { return Err(e); }
+    e = _bdh_validate_finite(lambda);
+    if (e != BDH_ERR_NONE) { return Err(e); }
+    e = _bdh_validate_finite(total_v);
+    if (e != BDH_ERR_NONE) { return Err(e); }
+    var ab: f64 = alpha * beta;
+    var gap: f64 = lambda - total_v;
+    var dv: f64 = ab * gap;
+    e = _bdh_finite_result(dv);
+    if (e != BDH_ERR_NONE) { return Err(e); }
+    return Ok(dv);
+}
+
+# ── ReinforcementSchedule's JSON codec (ADR 0004) ───────────────────────────────────────────────
+
+# Appends a ReinforcementSchedule's serde_json text, its unit variant `"FixedRatio"`. BDH_ERR_NONE,
+# BDH_ERR_OUT_OF_MEMORY when sb can't grow, BDH_ERR_INVALID_PARAMETER for a value that is no member or a null builder
+# (ADR 0002 row 17).
+#must_use
+fn bdh_reinforcement_schedule_to_json(v, sb): i64 {
+    return _bdh_json_w_enum(sb, bdh_reinforcement_schedule_name(v));
+}
+
+# Reads a ReinforcementSchedule document, buf[0, len): Ok(the member) for `"Name"` or `{"Name":null}`,
+# Err(BDH_ERR_DESERIALIZE) for any document serde_json refuses, Err(BDH_ERR_OUT_OF_MEMORY) when the tree can't be had,
+# Err(BDH_ERR_INVALID_PARAMETER) for a null buffer with len > 0 or a negative len.
+#must_use
+fn bdh_reinforcement_schedule_from_json(buf, len): Result {
+    var t, v = _bdh_json_read_enum(buf, len, &bdh_reinforcement_schedule_name, _BDH_REINFORCEMENT_SCHEDULE_COUNT);
     if (is_ok(t) == 0) { return Err(v); }
     return Ok(v);
 }

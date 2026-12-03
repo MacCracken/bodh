@@ -26,7 +26,9 @@ Milestones (plan §7):
   - the psychophysics log forms near a zero result. weber_fechner's ln(S / S0), fitts_law's log2(2D / W) and the
     Shannon form's log2(D / W + 1) round their argument before the log, up to 968 ulp off in a study's range. The
     Shannon form gives 0 for D / W < 2⁻⁵³. The fix is log1p of the exact difference, or a correctly rounded
-    log2(1 + x).
+    log2(1 + x);
+  - the Ebbinghaus curve: exp(−t / S) carries the quotient's rounding times |t / S|, up to 473 ulp in a study's
+    range (t / S near 600). The fix is exp of the quotient with its exact remainder (t − q·S by FMA).
 - **Later:** the candidate additions below, each on the oracle from day one.
 
 ## v1.0 Criteria (met)

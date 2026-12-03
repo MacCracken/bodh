@@ -26,6 +26,7 @@ package, no numpy, no mpmath, no Rust toolchain. The corpus takes under a second
 |---|---|
 | `gen.py` | Writes `tests/golden/<module>.tsv` and `modules.txt`, plus the generated Cyrius sources: `src/constants.cyr`, `tests/constants_rows.cyr`, and a science module's `src/<module>_data.cyr`. Checks freshness (`--check`) and the digests |
 | `emit/m_<module>.py` | One per module: its input grid and its outputs from the first model, and (`sources()`) the Cyrius files generated from the same reading |
+| `emit/model.py`, `emit/enumrows.py` | What every science module's model shares: 1.1.0's validators, the correctly rounded primitives, the edge grid, the row loop; and each enum's table and JSON rows |
 | `emit/datafile.py` | A module's fieldless enums (members in declaration order, serde names) and their `match self` literal tables, generated into `src/<module>_data.cyr` |
 | `emit/semantics.py` | The first model of Rust's f64 semantics (max / min / clamp, the −0.0 sum, `usize as f64`, f32 arithmetic) |
 | `emit/tsv.py`, `emit/grids.py` | The format-1 codec, and the deterministic grids (from pramana's) |
@@ -48,6 +49,7 @@ value, not a libm's bits, any host gives the same bytes; the header names no lib
 | `error.tsv` | 1,638 | M1 part 1: BodhError's variants and Display texts, and the validators and `finite_result` over the special values; class A |
 | `json.tsv` | 17,256 | M1 part 3: serde_json's text for every scalar kind (7,425, proved by validate.py), and 9,831 documents read as f64, f32, usize, Vec<f64>, BodhError and two harness shapes; class A. The 9 bayan refuses whole name ADR 0002 row 16 |
 | `psychophysics.tsv` | 19,160 | M2 part 1: 1.1.0's psychophysics.rs over 16 edges per argument, its own test cases, the branch points ±1 ulp and seeded calls: C (weber_fechner, stevens_power_law, the Fitts and Hick forms), B (weber_fraction), A (StevensExponent's table and its JSON, written and read). The hicks rows with a usize at or past 2⁶³ name ADR 0002 row 8 |
+| `learning.tsv` | 10,038 | M2 part 2: 1.1.0's learning.rs, the same grid rules: C (the Ebbinghaus curves, spaced repetition with its exponent capped at i32::MAX and plan D5's correctly rounded pow, the power law of practice), B (Rescorla-Wagner, with 1.1.0's closed-form and blocking runs trial by trial), A (ReinforcementSchedule's table and its JSON) |
 | `modules.txt` | — | the module list the harness replays |
 
 ## Format 1
@@ -80,7 +82,7 @@ space-separated tokens, `-` when empty. The note is for people; nothing reads it
 | Class | Rule (tests/parity_core.cyr, tests/ulp.cyr) |
 |---|---|
 | A | bit-identical; any NaN matches any NaN; equal integers, codes, text |
-| B | ≤ 2 ulp, expected 0 (`+ − × ÷ √` only); a non-zero distance is listed |
+| B | 0 ulp: arithmetic only (`+ − × ÷ √`), in 1.1.0's order, so any distance is a port defect (`_par_b_bound`; narrowed at M2 part 2 from "≤ 2 ulp, expected 0") |
 | C | 0 ulp against the accurate value once the function's bound is set; until then, measured and not gated |
 | R | a published or true reference value, at a bound written down before the first comparison |
 

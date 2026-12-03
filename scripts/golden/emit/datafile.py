@@ -10,12 +10,19 @@ For each enum `E` with variants V0 … Vn−1 (1.1.0's declaration order, which 
   correctly rounded decimal parse as rustc reads it, or NaN for a value that is no member (ADR 0002 row 17).
 Names follow ADR 0002 row 15: `E` in snake case (`StevensExponent` → `stevens_exponent`, `STEVENS_EXPONENT`)."""
 import re
+import textwrap
 from pathlib import Path
 
 import rustsrc
 from .m_constants import f64_literal
 
 ROOT = Path(__file__).resolve().parents[3]
+
+
+def comment(text, indent=""):
+    """text as `#` comment lines of at most 120 columns."""
+    return "".join(f"{indent}# {ln}\n" for ln in textwrap.wrap(text, 118 - len(indent), break_long_words=False,
+                                                              break_on_hyphens=False))
 
 
 def snake(name):
@@ -31,16 +38,16 @@ def enum_source(module, enum, methods):
     doc, vdocs = rustsrc.enum_doc(ROOT, module, enum)
     e, E = snake(enum), upper(enum)
     out = [f"\n# Rust: {module}::{enum}\n"]
-    out += [f"# {d}\n" for d in doc]
+    out += [comment(d) for d in doc]
     out.append(f"enum Bdh{enum} {{\n")
     for k, v in enumerate(variants):
-        out += [f"    # {d}\n" for d in vdocs.get(v, [])]
+        out += [comment(d, "    ") for d in vdocs.get(v, [])]
         out.append(f"    BDH_{E}_{upper(v)} = {k};\n")
     out.append("}\n\n")
-    out.append(f"# The number of {enum} members: BDH_{E}_* runs over [0, _BDH_{E}_COUNT).\n")
+    out.append(comment(f"The number of {enum} members: BDH_{E}_* runs over [0, _BDH_{E}_COUNT)."))
     out.append(f"const _BDH_{E}_COUNT = {len(variants)};\n\n")
-    out.append(f"# The {enum} variant's name, the text serde writes for it (\"{variants[0]}\"), or 0 for a value that is no\n"
-               f"# member (ADR 0002 rows 14 and 17).\n")
+    out.append(comment(f"The {enum} variant's name, the text serde writes for it (\"{variants[0]}\"), or 0 for a value "
+                       f"that is no member (ADR 0002 rows 14 and 17)."))
     out.append(f"#must_use\n#pure\nfn bdh_{e}_name(v): i64 {{\n    match v {{\n")
     for v in variants:
         out.append(f"        BDH_{E}_{upper(v)} => {{ return \"{v}\"; }}\n")
@@ -49,8 +56,8 @@ def enum_source(module, enum, methods):
         table = rustsrc.method_table(ROOT, module, enum, method)
         if set(table) != set(variants):
             raise ValueError(f"{module}::{enum}::{method}: the table covers {sorted(table)}, the enum {variants}")
-        out.append(f"\n# Rust's `{enum}::{method}`, its `match self` table; NaN for a value that is no member (ADR 0002\n"
-                   f"# row 17).\n")
+        out.append("\n" + comment(f"Rust's `{enum}::{method}`, its `match self` table; NaN for a value that is no "
+                                  f"member (ADR 0002 row 17)."))
         out.append(f"#must_use\n#pure\nfn bdh_{e}_{method}(v): f64 {{\n    match v {{\n")
         for v in variants:
             lit = f64_literal(table[v])

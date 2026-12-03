@@ -588,3 +588,121 @@ bits from the same inputs. It measures three sets:
   - S^n underflowing to 0 before a huge k multiplies it, `stevens_power_law(2⁻¹⁰²², −MAX, 2)`;
   - D / W + 1 rounding to exactly 1 under a huge b.
   - These are 1.1.0's operation order at binary64's edges, not a port defect.
+
+### 5b. Part 2: learning (2026-12-02)
+
+**What ports.** `src/learning.cyr` holds 1.1.0's five functions:
+- `ebbinghaus_forgetting` and its `_full` form;
+- `spaced_repetition_interval`;
+- `power_law_of_practice`;
+- `rescorla_wagner`.
+
+`src/learning_data.cyr` holds `ReinforcementSchedule` and its `extinction_resistance` table, generated. Its arms are not
+in declaration order, and the readers key them by variant. Details that the rows pin:
+- **The exponent cap.** spaced_repetition_interval's exponent `repetition − 1` saturates at i32::MAX, as 1.1.0's
+  `i32::try_from(…).unwrap_or(i32::MAX)` does.
+- **`powi`.** It is the correctly rounded pow (plan D5, ADR 0002 row 11).
+- **u32 parameters** (`repetition`, `trial`) are refused with InvalidParameter outside [0, 2³²), before any work (ADR
+  0002 row 8). No Rust value lies there, so no golden row does either; the unit tests cover it.
+
+**Golden rows**, `learning.tsv`, 10,038 in all:
+
+| Function | Class | Rows | Ok | InvalidParameter | ComputationError |
+|---|---|---|---|---|---|
+| `ebbinghaus_forgetting` | C | 906 | 753 | 153 | — |
+| `ebbinghaus_forgetting_full` | C | 3,912 | 1,401 | 2,511 | — |
+| `spaced_repetition_interval` | C | 925 | 688 | 141 | 96 |
+| `power_law_of_practice` | C | 2,428 | 915 | 1,513 | — |
+| `ReinforcementSchedule::extinction_resistance` | A | 5 | 5 | — | — |
+| `rescorla_wagner` | B | 1,753 | 1,203 | 540 | 10 |
+| `ReinforcementSchedule::to_json` | A | 5 | 5 | — | — |
+| `ReinforcementSchedule::from_json` | A | 104 | 26 accepted | 78 `Deserialize` | — |
+
+The grid follows part 1's rules, with these branch points:
+- exp leaving the normals, reaching its last subnormal, and rounding to 0, each at, one ulp below and one ulp above;
+- the exponent at 2³¹ − 1, 2³¹ and 2³¹ + 1, with eases within a few ulps of 1, where the cap shows;
+- pow's overflow and underflow thresholds: 2.5⁷⁷⁴ against 2.5⁷⁷⁵, 2¹⁰²³ against 2¹⁰²⁴, and 0.5¹⁰⁷⁴ against 0.5¹⁰⁷⁵,
+  which is a tie to 0;
+- 1.1.0's closed-form and blocking tests, one row per trial.
+
+**Two models.** Model 2 was again written by a separate agent from the Rust source alone, and it agrees on all 10,038
+rows the first time. It also moved part 1's enum checks into one shared reader (`unit_enum_from_source`, which tracks
+braces), with one `SerdeModel` branch for every fieldless enum. Its tamper tests each failed exactly the planted row:
+- spaced_repetition_interval at the three exponents near the cap;
+- a rescorla_wagner value, and the sign of one of its zeros;
+- an ebbinghaus subnormal;
+- three `from_json` verdicts;
+- a swapped table arm.
+
+Its coverage checks caught each deleted set of rows.
+
+**Tamper tests on the port**, and a change to class B:
+
+| Change | Rows that fail |
+|---|---|
+| the exponent's i32::MAX cap dropped | 28 |
+| rescorla_wagner regrouped as α · (β · (λ − ΣV)) | **none** under class B's "≤ 2 ulp": 156 rows moved by 1–2 ulp and passed. With class B gated at 0 ulp: 156 |
+
+Class B's tolerance came from the siblings, who compared against Rust's own printed bits. bodh's oracle evaluates every
+class-B row in 1.1.0's operation order with IEEE operations, so any distance at all is a port defect. The harness now
+takes class B's bound from a hook, `_par_b_bound`, at 0 ulp for every function. This narrows the class and never widens
+it (plan §6). Every class-B row, M1's included, was already at 0 ulp.
+
+**Harness:** `6 modules, 0 failing | rows: 69058 ok, 0 failed, 0 measured, 0 pending, 397 accepted`, one line on ELF,
+`--bounds`, PE and aarch64. `scripts/gates.sh`: all steps exit 0 (123 s); execution coverage 26 of 26 public functions.
+
+**Performance: the validators inlined.** rescorla_wagner calls no primitive, yet first ran at 47 ns against Rust's
+2.88 ns. The time went to four validator calls, each calling `_bdh_is_finite`. Rewritten as single expressions,
+`(1 − (finite & (x > 0))) · code` and `x − x == 0`, they take `#inline`, as pramana's checks do. They give the same
+bits on every error, math and science row.
+
+| Twin | Before | After |
+|---|---|---|
+| `_bdh_validate_unit` (`tests/foundation.bcyr`) | 11 ns | 4 ns |
+| `learning/rescorla_wagner` | 47 ns | 22 ns |
+| `learning/ebbinghaus_forgetting` | 85 ns | 64 ns |
+| `learning/power_law_of_practice` | 171 ns | 157 ns |
+| `psychophysics/weber_fechner` | 105 ns | 85 ns |
+| `psychophysics/fitts_law` | 36 ns | 29 ns |
+| `psychophysics/stevens_power_law` | 170 ns | 163 ns |
+| `psychophysics/hicks_law` | 29 ns | 27 ns |
+
+**Bench** (`tests/learning.bcyr`, x86_64):
+
+| Twin | Rust | Cyrius | Ratio |
+|---|---|---|---|
+| `ebbinghaus_forgetting(1, 2)` | 5.76 ns | 64 ns | 11.1× |
+| `rescorla_wagner(0.5, 0.5, 1, 0.3)` | 2.88 ns | 22 ns | 7.6× |
+| `power_law_of_practice(25, 10, 0.4)` | 14.19 ns | 157 ns | 11.1× |
+
+**Tests:**
+- `tests/learning.tcyr` has 41 checks:
+  - all 18 of learning.rs's tests;
+  - the u32 refusals, and u32::MAX accepted;
+  - the exponent's cap;
+  - a value that is no member (ADR 0002 row 17);
+  - the documents' edges.
+- The ledger carries 54 of 422 tests, and surface parity maps 35 items in 4 modules.
+- `tests/bodh.fcyr` reads 9 kinds: 27,000 documents a pass, 2,027 accepted and round-tripped.
+
+**P7** (`p7_closed_forms.py learning`):
+
+| Function | A study's range: max (≤ 1 ulp) | Golden rows: max |
+|---|---|---|
+| `spaced_repetition_interval` | 0.50 ulp (100 %) | 0.50 ulp |
+| `power_law_of_practice` | 1.37 ulp (98.9 %) | 1.11 ulp |
+| `rescorla_wagner` | 1.73 ulp (97.9 %) | 1.68 ulp |
+| `ebbinghaus_forgetting` | 473 ulp (72.1 %) | 153 ulp |
+| `ebbinghaus_forgetting_full` | 406 ulp (70.8 %) | 9.0·10¹⁵ ulp |
+
+- **spaced_repetition_interval** is one correctly rounded pow times 1.0, so it is correctly rounded everywhere. The
+  truth uses 1.1.0's capped exponent. For repetitions past 2³¹ the cap is the spec, not an error.
+- **power_law_of_practice and rescorla_wagner** add one or two roundings to an exact or correctly rounded value.
+- **ebbinghaus** follows exp's condition number. The quotient t / S is rounded first, and exp multiplies its relative
+  error by |t / S|: up to 473 ulp at t / S ≈ 583, and about 5 ulp at t / S ≈ 10. This is a 2.1 candidate, in the
+  roadmap: exp of the quotient with its exact remainder.
+- **The `_full` form's full-range maximum** is MAX times exp's last subnormal, where the subnormal has only one
+  significant bit.
+
+The study's range is t from 0.01 to 1,000 days, S from 0.5 to 100, repetitions 1–30, trials 1–1,000, and α, β in
+[0, 1].
