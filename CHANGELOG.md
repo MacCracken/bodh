@@ -281,6 +281,17 @@ functional spec, frozen in `rust-old/`; the oracle is Python with MPFR, and no R
     side. The corpus is 282,146 rows ok and 968 accepted on three targets.
   - **Tests:** all 11 of development.rs's tests are carried in `tests/development.tcyr`, and the fuzz harness reads
     PiagetStage and EriksonStage.
+- M6 part 1: the integration and doc tests.
+  - **Tests:** all 31 of 1.1.0's integration tests (`rust-old/tests/integration.rs`) are carried in
+    `tests/integration.tcyr`, each a group `integration::<Rust name>` with 1.1.0's reference values and tolerances,
+    and the crate docs' example as `lib::doc_test_1`. They call across modules through the library a consumer
+    includes, in the port's shapes ([ADR 0002](docs/adr/0002-port-api-divergences.md)): a ChunkHistory viewing its
+    ages, a slice of 16-byte pair records, an Affect or a CovariationInfo into the caller's `out`, a struct by
+    pointer. The Rust-test ledger is complete: 421 of 1.1.0's 422 tests carried, 1 retired (plan D3).
+  - **Surface parity:** `scripts/surface_parity.py --write` records the map in
+    `docs/development/surface-parity.md`: 1.1.0's 323 public items in 18 modules, each with the Cyrius symbols that
+    port it or the decision that ports it without one, so the map outlives `rust-old/`. `--check` also fails when
+    that file is stale.
 
 ### Fixed
 
@@ -293,6 +304,10 @@ functional spec, frozen in `rust-old/`; the oracle is Python with MPFR, and no R
   rounds 106 random bits once to binary64, a full 53-bit significand at any magnitude, and every module is
   regenerated: both models agree on every row, and the corpus is 282,137 rows ok and 970 accepted on three targets
   (`docs/development/port-parity.md` §8g).
+- M6 part 1: `scripts/gates.sh` ran `scripts/surface_parity.py` without `--check`, so a Rust item with no mapping, or
+  a mapped symbol `src/` doesn't define, printed a failure and still exited 0, and the step's filter showed neither
+  line. The gate now passes `--check` and shows those lines. The map has no failure, so no gate result changes. The
+  script's message for a stale entry also named version 1.3.0 for 1.1.0.
 
 ### Performance
 

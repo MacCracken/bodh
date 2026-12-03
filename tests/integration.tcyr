@@ -1,0 +1,340 @@
+# integration.tcyr — Rust 1.1.0's tests/integration.rs and the doc test of its crate docs (src/lib.rs), carried over
+# (port plan M6 part 1): calls that cross modules, through the library a consumer includes, as 1.1.0's integration
+# tests call the crate.
+#
+# Each 1.1.0 integration test is a group named `integration::<its Rust name>`, and the crate docs' example
+# `lib::doc_test_1`, with their own reference values and tolerances. Struct and tuple arguments become the port's shapes
+# (ADR 0002): a ChunkHistory views its ages, a slice of pairs is `(ptr, n)` of 16-byte records, an Affect or a
+# CovariationInfo fills the caller's `out`, and a struct travels by pointer.
+
+include "tests/lib.cyr"
+
+# 1 if |a - b| < tol.
+#must_use
+fn _t_close(a: f64, b: f64, tol: f64): i64 {
+    var d: f64 = a - b;
+    var ad: f64 = f64_abs(d);
+    if (ad < tol) { return 1; }
+    return 0;
+}
+
+# The f64 with the given bits.
+#must_use
+fn _t_f(bits): f64 {
+    var x: f64 = 0.0;
+    store64(&x, bits);
+    return x;
+}
+
+# The Ok value of a Result known to succeed (NaN otherwise, which fails any comparison).
+#must_use
+fn _t_val(t, v): f64 {
+    if (is_ok(t) == 0) {
+        var nan: f64 = _BDH_F64_NAN;
+        return nan;
+    }
+    var x: f64 = v;
+    return x;
+}
+
+# Writes the pair (a, b) as the k-th 16-byte record at p.
+fn _t_pair(p, k, a: f64, b: f64) {
+    store64(p + k * 16, a);
+    store64(p + k * 16 + 8, b);
+    return 0;
+}
+
+#must_use
+fn _t_yd(a: f64, o: f64, s: f64): f64 {
+    var t, v = bdh_yerkes_dodson(a, o, s);
+    return _t_val(t, v);
+}
+
+#must_use
+fn _t_asch(n, u: f64, m: f64, k: f64): f64 {
+    var t, v = bdh_asch_conformity(n, u, m, k);
+    return _t_val(t, v);
+}
+
+#must_use
+fn _t_flow(c: f64, s: f64): f64 {
+    var t, v = bdh_flow_state(c, s);
+    return _t_val(t, v);
+}
+
+#must_use
+fn _t_goal(p: f64, b: f64, g: f64): f64 {
+    var t, v = bdh_goal_gradient(p, b, g);
+    return _t_val(t, v);
+}
+
+#must_use
+fn _t_posner(validity): f64 {
+    var t, v = bdh_posner_cueing_rt(300.0, validity, 30.0, 50.0);
+    return _t_val(t, v);
+}
+
+#must_use
+fn _t_search(kind): f64 {
+    var t, v = bdh_visual_search_rt(kind, 20, 400.0, 25.0, 1);
+    return _t_val(t, v);
+}
+
+#must_use
+fn _t_blink(lag): f64 {
+    var t, v = bdh_attentional_blink(lag, 0.95, 0.4, 3.0, 1.5);
+    return _t_val(t, v);
+}
+
+#must_use
+fn _t_seq(evidence, n): f64 {
+    var t, v = bdh_sequential_update(0.01, evidence, n);
+    return _t_val(t, v);
+}
+
+#must_use
+fn _t_burnout(d: f64): f64 {
+    var t, v = bdh_burnout_risk(0.7, d, 1.0);
+    return _t_val(t, v);
+}
+
+# Runs 1.1.0's integration tests and its crate docs' example on the port.
+fn main(): i64 {
+    alloc_init();
+    var t10: f64 = _t_f(0x3DDB7CDFD9D7BDBB);         # 1e-10
+
+    test_group("integration::test_fitts_law_d256_w4");
+    var f1, f2 = bdh_fitts_law(256.0, 4.0);
+    var id: f64 = _t_val(f1, f2);
+    assert(_t_close(id, 7.0, t10) == 1, "D 256, W 4: 7 bits");
+
+    test_group("integration::test_hicks_law_8_choices_gives_3b");
+    var h1, h2 = bdh_hicks_law(8, 1.0);
+    var rt: f64 = _t_val(h1, h2);
+    assert(_t_close(rt, 3.0, t10) == 1, "8 choices, b = 1: 3");
+
+    test_group("integration::test_ebbinghaus_at_zero");
+    var e1, e2 = bdh_ebbinghaus_forgetting(0.0, 1.0);
+    var ret: f64 = _t_val(e1, e2);
+    assert(_t_close(ret, 1.0, t10) == 1, "t = 0: full retention");
+
+    test_group("integration::test_prospect_theory_loss_aversion_integration");
+    var p1, p2 = bdh_prospect_theory_value(200.0, 100.0, 0.88, 0.88, 2.25);
+    var gain: f64 = _t_val(p1, p2);
+    var p3, p4 = bdh_prospect_theory_value(0.0, 100.0, 0.88, 0.88, 2.25);
+    var loss: f64 = _t_val(p3, p4);
+    var la: f64 = f64_abs(loss);
+    var ga: f64 = f64_abs(gain);
+    assert(gain > 0.0 && loss < 0.0, "a gain is positive, a loss negative");
+    assert(la > ga, "losses loom larger");
+
+    test_group("integration::test_d_prime_discriminability");
+    var d1, d2 = bdh_d_prime(0.9, 0.1);
+    var dp: f64 = _t_val(d1, d2);
+    assert(dp > 2.0, "good discrimination");
+
+    test_group("integration::test_weber_fechner_no_change");
+    var w1, w2 = bdh_weber_fechner(100.0, 100.0, 1.0);
+    var wf: f64 = _t_val(w1, w2);
+    var wfa: f64 = f64_abs(wf);
+    assert(wfa < t10, "no change: 0");
+
+    test_group("integration::test_stevens_power_law_zero_stimulus");
+    var s1, s2 = bdh_stevens_power_law(0.0, 1.0, 0.33);
+    var sp: f64 = _t_val(s1, s2);
+    var spa: f64 = f64_abs(sp);
+    assert(spa < t10, "no stimulus: 0");
+
+    test_group("integration::test_spaced_repetition_increasing_intervals");
+    var r1, r2 = bdh_spaced_repetition_interval(1, 2.5);
+    var r3, r4 = bdh_spaced_repetition_interval(2, 2.5);
+    var r5, r6 = bdh_spaced_repetition_interval(3, 2.5);
+    var i1: f64 = _t_val(r1, r2);
+    var i2: f64 = _t_val(r3, r4);
+    var i3: f64 = _t_val(r5, r6);
+    assert(i1 < i2 && i2 < i3, "the intervals grow");
+
+    test_group("integration::test_emotion_appraisal_to_classification");
+    var dims: BdhAppraisalDimensions = BdhAppraisalDimensions { 0.9, -0.8, -0.7, 0.1, 0.0 };
+    var affect: BdhAffect = BdhAffect { 0.0, 0.0 };
+    assert_eq(bdh_appraise(&dims, &affect), BDH_ERR_NONE, "appraise a threat");
+    var av: f64 = affect.valence;
+    var aa: f64 = affect.arousal;
+    assert(av < 0.0 && aa > 0.0, "unpleasant and aroused");
+
+    test_group("integration::test_yerkes_dodson_performance_curve");
+    var ylo: f64 = _t_yd(0.2, 0.4, 0.3);
+    var yopt: f64 = _t_yd(0.4, 0.4, 0.3);
+    var yhi: f64 = _t_yd(0.8, 0.4, 0.3);
+    assert(yopt > ylo && yopt > yhi, "an inverted U");
+
+    test_group("integration::test_actr_retrieval_pipeline");
+    var ages[24];
+    store64(&ages, 1.0);
+    store64(&ages + 8, 5.0);
+    store64(&ages + 16, 20.0);
+    var hist: BdhChunkHistory = BdhChunkHistory { 0, 0 };
+    hist.ages = &ages;
+    hist.n = 3;
+    var b1, b2 = bdh_base_level_activation(&hist, 0.5);
+    var base: f64 = _t_val(b1, b2);
+    var assoc[16];
+    _t_pair(&assoc, 0, 1.0, 0.3);
+    var a1, a2 = bdh_spreading_activation(base, &assoc, 1);
+    var total: f64 = _t_val(a1, a2);
+    var q1, q2 = bdh_retrieval_probability(total, 0.0, 0.4);
+    var prob: f64 = _t_val(q1, q2);
+    assert(prob > 0.5, "base level, spread, retrieval: retrievable");
+
+    test_group("integration::test_bayesian_medical_diagnosis");
+    var y1, y2 = bdh_bayes_posterior(0.01, 0.99, 0.05);
+    var post: f64 = _t_val(y1, y2);
+    assert(post < 0.5 && post > 0.1, "a rare disease after one positive test");
+
+    test_group("integration::test_bayesian_sequential_evidence");
+    var ev[32];
+    _t_pair(&ev, 0, 0.99, 0.05);
+    _t_pair(&ev, 1, 0.99, 0.05);
+    var one: f64 = _t_seq(&ev, 1);
+    var two: f64 = _t_seq(&ev, 2);
+    assert(two > one && two > 0.5, "two positive tests");
+
+    test_group("integration::test_social_conformity_drops_without_unanimity");
+    var un: f64 = _t_asch(5, 1.0, 0.37, 0.3);
+    var dis: f64 = _t_asch(5, 0.8, 0.37, 0.3);
+    assert(un > dis, "a dissenter lowers conformity");
+
+    test_group("integration::test_attribution_with_bias");
+    var info: BdhCovariationInfo = BdhCovariationInfo { 0.9, 0.9, 0.9 };
+    assert_eq(bdh_kelley_attribution(&info), BDH_ATTRIBUTION_TYPE_EXTERNAL, "no bias: external");
+    var biased: BdhCovariationInfo = BdhCovariationInfo { 0.0, 0.0, 0.0 };
+    assert_eq(bdh_fundamental_attribution_error(&info, 0.8, &biased), BDH_ERR_NONE, "a strong bias");
+    assert_eq(bdh_kelley_attribution(&biased), BDH_ATTRIBUTION_TYPE_INTERNAL, "then internal");
+
+    test_group("integration::test_sdt_needs_drive_motivation");
+    var high: BdhBasicNeeds = BdhBasicNeeds { 0.9, 0.9, 0.9 };
+    var low: BdhBasicNeeds = BdhBasicNeeds { 0.1, 0.1, 0.1 };
+    assert(bdh_predict_motivation(&high) > bdh_predict_motivation(&low), "met needs, more autonomous motivation");
+
+    test_group("integration::test_flow_requires_skill_challenge_match");
+    var fl: f64 = _t_flow(0.8, 0.8);
+    var anx: f64 = _t_flow(0.8, 0.2);
+    var bor: f64 = _t_flow(0.2, 0.8);
+    assert(fl > anx && fl > bor, "flow needs a match");
+
+    test_group("integration::test_goal_gradient_accelerates");
+    var g0: f64 = _t_goal(0.1, 1.0, 1.5);
+    var g1: f64 = _t_goal(0.5, 1.0, 1.5);
+    var g2: f64 = _t_goal(0.9, 1.0, 1.5);
+    assert(g1 > g0 && g2 > g1, "accelerates toward the goal");
+
+    test_group("integration::test_posner_cueing_asymmetry");
+    var valid: f64 = _t_posner(BDH_CUE_VALIDITY_VALID);
+    var invalid: f64 = _t_posner(BDH_CUE_VALIDITY_INVALID);
+    var gap: f64 = invalid - valid;
+    assert(_t_close(gap, 80.0, t10) == 1, "invalid − valid = benefit + cost");
+
+    test_group("integration::test_visual_search_feature_vs_conjunction");
+    var feat: f64 = _t_search(BDH_SEARCH_TYPE_FEATURE);
+    var conj: f64 = _t_search(BDH_SEARCH_TYPE_CONJUNCTION);
+    assert(conj > feat, "conjunction search is slower");
+
+    test_group("integration::test_attentional_blink_recovery");
+    var l2: f64 = _t_blink(2);
+    var l8: f64 = _t_blink(8);
+    assert(l8 > l2, "recovers from the blink");
+
+    test_group("integration::test_irt_3pl_bounds");
+    var k1, k2 = bdh_three_pl_probability(-5.0, 0.0, 1.0, 0.25);
+    var k3, k4 = bdh_three_pl_probability(5.0, 0.0, 1.0, 0.25);
+    var plo: f64 = _t_val(k1, k2);
+    var phi: f64 = _t_val(k3, k4);
+    assert(_t_close(plo, 0.25, 0.01) == 1, "low ability: the guessing floor");
+    assert(_t_close(phi, 1.0, 0.01) == 1, "high ability: about 1");
+
+    test_group("integration::test_irt_information_peaks_at_difficulty");
+    var n1, n2 = bdh_item_information_2pl(0.0, 0.0, 1.5);
+    var n3, n4 = bdh_item_information_2pl(3.0, 0.0, 1.5);
+    var at_b: f64 = _t_val(n1, n2);
+    var away: f64 = _t_val(n3, n4);
+    assert(at_b > away, "most informative at its difficulty");
+
+    test_group("integration::test_irt_test_information_additive");
+    var items[48];
+    _t_pair(&items, 0, -1.0, 1.0);
+    _t_pair(&items, 1, 0.0, 1.5);
+    _t_pair(&items, 2, 1.0, 1.0);
+    var c1, c2 = bdh_test_information_2pl(0.0, &items, 3);
+    var ti: f64 = _t_val(c1, c2);
+    var c3, c4 = bdh_ability_standard_error(ti);
+    var se: f64 = _t_val(c3, c4);
+    assert(ti > 0.0 && se > 0.0 && se < 2.0, "three items: moderate precision");
+
+    test_group("integration::test_nback_degrades_with_level");
+    var m1, m2 = bdh_nback_accuracy(1, 4.0, 0.4);
+    var m3, m4 = bdh_nback_accuracy(3, 4.0, 0.4);
+    var acc1: f64 = _t_val(m1, m2);
+    var acc3: f64 = _t_val(m3, m4);
+    assert(acc1 > acc3, "1-back beats 3-back");
+
+    test_group("integration::test_complex_span_demand_reduces_capacity");
+    var x1, x2 = bdh_complex_span_capacity(4.0, 0.0, 0.8);
+    var x3, x4 = bdh_complex_span_capacity(4.0, 0.6, 0.8);
+    var cfull: f64 = _t_val(x1, x2);
+    var cload: f64 = _t_val(x3, x4);
+    assert(cfull > cload, "processing demand costs capacity");
+
+    test_group("integration::test_levels_of_processing_depth");
+    var o1, o2 = bdh_encoding_strength(BDH_PROCESSING_LEVEL_STRUCTURAL, 0.0, 1.0);
+    var o3, o4 = bdh_encoding_strength(BDH_PROCESSING_LEVEL_SEMANTIC, 0.0, 1.0);
+    var shallow: f64 = _t_val(o1, o2);
+    var deep: f64 = _t_val(o3, o4);
+    assert(deep > shallow, "semantic processing encodes deeper");
+
+    test_group("integration::test_encoding_specificity_context_match");
+    var u1, u2 = bdh_encoding_specificity(0.8, 1.0, 2.0);
+    var u3, u4 = bdh_encoding_specificity(0.8, 0.3, 2.0);
+    var matched: f64 = _t_val(u1, u2);
+    var mism: f64 = _t_val(u3, u4);
+    assert(matched > mism, "a matching context helps");
+
+    test_group("integration::test_big_five_scoring_reverse_items");
+    var vals: f32[4];
+    vals[0] = 4.0;
+    vals[1] = 2.0;
+    vals[2] = 5.0;
+    vals[3] = 1.0;
+    var rev[16];
+    store64(&rev, 1);
+    store64(&rev + 8, 3);
+    var ms: f32 = 5.0;
+    var z1, z2 = bdh_score_dimension(&vals, 4, &rev, 2, ms);
+    var score: f64 = _t_val(z1, z2);
+    assert(_t_close(score, 4.5, t10) == 1, "4, 4, 5, 5: 4.5");
+
+    test_group("integration::test_stress_transactional_model");
+    var sec: BdhSecondaryAppraisal = BdhSecondaryAppraisal { 0.2, 0.2, 0.2 };
+    var j1, j2 = bdh_stress_intensity(BDH_PRIMARY_APPRAISAL_THREAT, &sec);
+    var stress: f64 = _t_val(j1, j2);
+    assert(stress > 0.4, "a threat with little coping");
+
+    test_group("integration::test_burnout_risk_chronic_stress");
+    var short: f64 = _t_burnout(1.0);
+    var chronic: f64 = _t_burnout(10.0);
+    assert(chronic > short && chronic > 0.5, "prolonged exposure");
+
+    test_group("lib::doc_test_1");
+    var dt1, dt2 = bdh_fitts_law(256.0, 4.0);
+    var dtid: f64 = _t_val(dt1, dt2);
+    assert(_t_close(dtid, 7.0, t10) == 1, "Fitts' law: a 7-bit target");
+    var dt3, dt4 = bdh_ebbinghaus_forgetting(0.0, 1.0);
+    var dtr: f64 = _t_val(dt3, dt4);
+    assert(_t_close(dtr, 1.0, t10) == 1, "Ebbinghaus: perfect at t = 0");
+    assert_eq(_bdh_scratch_claimed(), 0, "no work-table slot left claimed");
+
+    return assert_summary();
+}
+
+var exit_code = main();
+if (exit_code > 0) { exit_code = 1; }
+sys_exit_group(exit_code);

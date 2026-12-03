@@ -83,6 +83,13 @@ The golden grids' seeded values now carry full 53-bit significands (`Rng.unit`, 
 regenerated, both models agreeing on every row; the corpus 282,137 ok and 970 accepted on three targets;
 `scripts/gates.sh` green (317 s).
 
+| Milestone | Status |
+|---|---|
+| M6 part 1 — integration and doc tests | ✅ `tests/integration.tcyr`: 1.1.0's 31 integration tests as `integration::<Rust name>` and its crate docs' example as `lib::doc_test_1`, in the port's shapes; the Rust-test ledger complete (421 of 422 carried, 1 retired, plan D3); `docs/development/surface-parity.md`, the map of 1.1.0's 323 public items in 18 modules (`scripts/surface_parity.py --write`), and the gate now runs the surface check with `--check` (`port-parity.md` §9a) |
+
+Next: M6 part 2, `docs/examples/basic.cyr` and its gated `.expected`; part 3, the migration guide, README and
+getting-started; part 4, the Cyrius CI on three targets, `VERSION` 2.0.0 and the release changelog.
+
 ## Consumers
 
 | Consumer | Language | Depends on |

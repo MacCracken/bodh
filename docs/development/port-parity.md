@@ -2447,3 +2447,39 @@ deduplicate differently: bridge 7,219, cognition 15,018, psychometrics 11,027, s
 **Harness:** `20 modules, 0 failing | rows: 282137 ok, 0 failed, 0 measured, 0 pending, 970 accepted`, one line on
 ELF, `--bounds`, PE and aarch64. `scripts/gates.sh`: all steps exit 0 (317 s); execution coverage 187 of 187 public
 functions.
+
+## 9. M6, the 2.0.0 release
+
+### 9a. Part 1: the integration and doc tests (2026-12-03)
+
+**The tests.** 1.1.0's `tests/integration.rs` (31 tests) and its crate docs' example (`src/lib.rs`, one doc test) call
+the crate as a consumer does, across modules. `tests/integration.tcyr` carries each as a group,
+`integration::<Rust name>` and `lib::doc_test_1`, with 1.1.0's reference values and tolerances. It includes the
+library through `tests/lib.cyr`, `[lib]`'s modules in the order `dist/bodh.cyr` bundles them. The arguments take the
+port's shapes (ADR 0002): a ChunkHistory is a view of its ages, a slice of pairs is `(ptr, n)` of 16-byte records, an
+Affect or a CovariationInfo fills the caller's `out`, a struct travels by pointer, and the Big Five scores are an
+`f32` array. All 32 groups pass on the first run, with no warning.
+
+**The ledger** (`scripts/rust_test_ledger.py --check`) is complete: of 1.1.0's 422 tests, 421 are carried, 1 is
+retired (`bridge::test_correlation_to_determination`, plan D3), and none is deferred or due.
+
+**The surface-parity map.** `scripts/surface_parity.py --write` now records the table it checks in
+[`surface-parity.md`](surface-parity.md), so the map outlives `rust-old/`; `--check` fails when the file is stale. Of
+1.1.0's 323 public items in 18 modules:
+- 156 functions, types and methods map to Cyrius symbols, and two to a decision: `error::Result` is the value-form
+  Result, and `correlation_to_determination` is not carried (plan D3);
+- the 66 `Serialize` and `Deserialize` derives map to the 33 types' JSON codecs (ADR 0004);
+- the 99 `Debug`, `Clone` and `PartialEq` derives, and BodhError's `Error`, map to a decision (plan D11: no `Debug`;
+  a member or a code is a word; a struct compares by its fields).
+
+The crate root, `lib.rs`, declares the modules and re-exports `BodhError`, and has no public item of its own.
+
+**A gate that could not fail.** `scripts/gates.sh` ran `surface_parity.py` without `--check`, so the step exited 0
+whatever the map held, and its filter (`MISSING|STALE|UNKNOWN`) matched neither the script's `UNMAPPED` lines nor its
+`FAILED:` lines. Today's map has no failure, so the gap hid nothing, but the gate did not hold the map. The step
+now passes `--check` and shows those lines. Tampers: a stale `surface-parity.md` and a deleted SURFACE entry
+(`development::PiagetStage.from_age`) each exit 1.
+
+**Harness:** `20 modules, 0 failing | rows: 282137 ok, 0 failed, 0 measured, 0 pending, 970 accepted`, one line on
+ELF, `--bounds`, PE and aarch64, and the 32 new groups pass on all four. `scripts/gates.sh`, with the surface check
+enforced: all steps exit 0 (357 s); execution coverage 187 of 187 public functions.

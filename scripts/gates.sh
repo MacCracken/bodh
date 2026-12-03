@@ -162,7 +162,7 @@ fi
 
 # ── 6. Parity bookkeeping (from M1: every Rust public item has its Cyrius name; M6: every Rust test is ported) ────
 if [ -f scripts/surface_parity.py ]; then
-    PAT='MISSING|STALE|UNKNOWN|surface parity' run python3 -I -B scripts/surface_parity.py .
+    PAT='MISSING|STALE|UNMAPPED|FAILED|surface parity' run python3 -I -B scripts/surface_parity.py . --check
 else
     skip "scripts/surface_parity.py (M1, with the first public fn)"
 fi
