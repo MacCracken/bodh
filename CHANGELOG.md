@@ -288,6 +288,11 @@ functional spec, frozen in `rust-old/`; the oracle is Python with MPFR, and no R
   Python's `0.0 == -0.0`. It now keys on the wire text. A tamper test found it, regret's `max` operands swapped,
   which then passed. The M2 corpora gain their −0 rows (psychophysics 19,160 → 21,679 and learning 10,038 → 11,269),
   and the port matches every one.
+- After M5: the golden grids' seeded values carried at most 52 significant bits below ½ (`Rng.unit` was `k · 2⁻⁵³`),
+  so a reassociated sum of seeded values, or `1 − u`, met no rounding, and two stress tampers passed. `Rng.unit` now
+  rounds 106 random bits once to binary64, a full 53-bit significand at any magnitude, and every module is
+  regenerated: both models agree on every row, and the corpus is 282,137 rows ok and 970 accepted on three targets
+  (`docs/development/port-parity.md` §8g).
 
 ### Performance
 

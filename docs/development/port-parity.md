@@ -2014,7 +2014,7 @@ are inexact. The seeded grids draw from `Rng.uniform`, `lo + (hi − lo) · k ·
 52 significant bits below ½. Three such values sum exactly, and `1 − c` is exact, so no reordering met a rounding.
 Each function's grid now adds seeded values with full 53-bit significands. Those reorderings differ on 96 and 32 of
 400 such inputs; the two tampers now fail 37 and 4 rows. Every earlier module's seeded grids draw from the same
-`Rng.uniform` (recorded; the follow-up is to give the shared generator full significands and regenerate).
+`Rng.uniform`; the shared generator now gives full significands, and every module is regenerated (§8g).
 
 **Two models.** Model 2 was written by a separate agent from the Rust source alone. It compares every stress.rs
 function, error.rs's validators and `finite_result`, and math.rs's exp and powi shims token for token with its own
@@ -2403,8 +2403,8 @@ What M5 changed for every later milestone:
   ADR 0002 row 20 now states the rule for infallible functions: a null struct reads as one whose fields are NaN.
 - **Seeded values with full significands:** `Rng.uniform`'s values carry at most 52 significant bits below ½, so a sum
   of three in [0, 1], or `1 − c`, never rounds. Two stress tampers passed until each grid added full 53-bit
-  significands, from motivation on from the start. The earlier modules' seeded grids still draw only from
-  `Rng.uniform` (the follow-up is to give the shared generator full significands and regenerate).
+  significands, from motivation on from the start. The shared generator now gives every module's seeded values full
+  significands (§8g).
 - **bhava's call shapes:** 1,401 rows across emotion and social carry a `bhava: <fn>` note, bhava 2.0.0's own calls on
   its own f32 arithmetic.
 - **Model 2:** each part's was written by a separate agent from the Rust source alone. Across 56,752 rows in five
@@ -2415,3 +2415,35 @@ What M5 changed for every later milestone:
 P7's 2.1 candidates from M5 are in the roadmap. `1 − e^(−x)` in `burnout_risk` and `asch_conformity` loses every bit
 for a small x, though the result is well-conditioned; the fix is `−expm1`. `resource_depletion`'s rounded exponent
 follows the Ebbinghaus pattern.
+
+### 8g. The seeded grids' full significands (2026-12-03)
+
+**What changed.** `Rng.unit` (`scripts/golden/emit/grids.py`), behind every module's seeded values, returned
+`k · 2⁻⁵³`. Below ½ that carries at most 52 significant bits, so a sum of three seeded values in [0, 1], or `1 − u`,
+is exact: a port that reassociates them meets no rounding on a seeded row. Two stress tampers passed that way (§8b).
+`Rng.unit` now rounds 106 random bits once to binary64 (CPython's `int / int` is correctly rounded), so every seeded
+value has a full 53-bit significand at any magnitude. The per-module workarounds stress, motivation, social and
+development had carried are gone; their seeded values now come from `Rng.uniform` alone. Every module is regenerated.
+
+**The direct test.** With the two stress rows model 2 had added for those reorderings taken out, so that only seeded
+rows could catch them, the coping sum written `c1 + (c2 + c3)` fails 33 rows and the emotion-focused fit written
+`1 − 0.5c` fails 1. On the old generator the same setup failed 0 and 0.
+
+**Earlier modules.** Four reassociations, tried on the old grids and the new, were caught both times by their edge
+and special-value rows (failed rows before → after):
+- `rescorla_wagner` as `α·(β·gap)`: 156 → 144;
+- `spreading_activation` seeded with the base level: 100 → 98;
+- `cognitive_load` adding intrinsic and extraneous loads separately: 122 → 105;
+- alpha as `(k·rest)/(k − 1)`: 278 → 281.
+
+The two tampers earlier parts recorded as passing remain equivalent rewrites, whatever the inputs: halving is
+exact, and so is throughput's compare.
+
+**Both models.** Every row of every module matches model 2. One required branch point lost its row:
+`split_half_reliability` with r_half exactly +0.0, which a dyadic seeded matrix had reached. An explicit matrix whose
+halves have zero covariance (`[1, 2, 3, 4]` against `[1, 2, 2, 1]`) now holds it. Row counts move where seeded values
+deduplicate differently: bridge 7,219, cognition 15,018, psychometrics 11,027, social 6,356.
+
+**Harness:** `20 modules, 0 failing | rows: 282137 ok, 0 failed, 0 measured, 0 pending, 970 accepted`, one line on
+ELF, `--bounds`, PE and aarch64. `scripts/gates.sh`: all steps exit 0 (317 s); execution coverage 187 of 187 public
+functions.

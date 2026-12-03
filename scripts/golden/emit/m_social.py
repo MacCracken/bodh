@@ -17,8 +17,7 @@ into kelley_attribution.
 The grid: 1.1.0's own test cases and bench inputs; each argument's edges with the others typical, and crosses of the
 counts with k or the exponent (exp and pow at their underflow and at n = 0, 1, 2⁵³, 2⁶³ − 1); the [0, 1] and (0, 1]
 ranges at their ends; kelley_attribution and the comparison's direction checks at 0.5 and at equal abilities from both
-sides; the finite_result refusals on overflow; and seeded calls with full 53-bit significands alongside
-`Rng.uniform`'s."""
+sides; the finite_result refusals on overflow; and seeded calls."""
 from pathlib import Path
 
 import rustsrc
@@ -116,10 +115,6 @@ def steps(x, k):
     return out
 
 
-def full(r, lo, hi):
-    """A seeded value in about [lo, hi] with a full 53-bit significand."""
-    return r.uniform(lo, hi) * 0.7853981633974483 / 0.7853981633974484
-
 
 def per_position(base, values, skip=()):
     out = []
@@ -160,7 +155,7 @@ def asch_grid(r):
     for _ in range(200):
         g.append((r.int(0, 30), r.unit(), r.unit() * 0.5, r.uniform(0.05, 2.0)))
     for _ in range(200):
-        g.append((r.int(0, 30), full(r, 0.0, 1.0), full(r, 0.0, 0.5), full(r, 0.05, 2.0)))
+        g.append((r.int(0, 30), r.uniform(0.0, 1.0), r.uniform(0.0, 0.5), r.uniform(0.05, 2.0)))
     return g
 
 
@@ -177,7 +172,7 @@ def impact_grid(r):
     for _ in range(200):
         g.append((r.uniform(0.0, 20.0), r.int(0, 50), r.uniform(0.05, 1.0)))
     for _ in range(200):
-        g.append((full(r, 0.0, 20.0), r.int(0, 50), full(r, 0.05, 1.0)))
+        g.append((r.uniform(0.0, 20.0), r.int(0, 50), r.uniform(0.05, 1.0)))
     return g
 
 
@@ -200,7 +195,7 @@ def fae_grid(r):
     for _ in range(200):
         g.append((r.unit(), r.unit(), r.unit(), r.unit()))
     for _ in range(200):
-        g.append((full(r, 0.0, 1.0), full(r, 0.0, 1.0), full(r, 0.0, 1.0), full(r, 0.0, 1.0)))
+        g.append((r.uniform(0.0, 1.0), r.uniform(0.0, 1.0), r.uniform(0.0, 1.0), r.uniform(0.0, 1.0)))
     return g
 
 
@@ -216,7 +211,7 @@ def comparison_grid(r):
         a, b = r.uniform(0.0, 10.0), r.uniform(0.0, 10.0)
         g.append((a, b, DIRECTIONS[r.int(0, 2)]))
     for _ in range(300):
-        a, b = full(r, 0.0, 10.0), full(r, 0.0, 10.0)
+        a, b = r.uniform(0.0, 10.0), r.uniform(0.0, 10.0)
         g.append((a, b, "Upward" if b >= a else "Downward"))
     return g
 

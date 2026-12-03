@@ -15,8 +15,7 @@ Rows, each fn with one class (port plan §6); nothing here calls a transcendenta
 The grid: 1.1.0's own test cases and bench inputs; the 16 edges at each argument with the others typical; every tie
 and NaN case of most_deprived; predict_motivation at each band's lower bound (0.15, 0.3, 0.45, 0.6, 0.8) from both
 sides, the needs' mean found to land on the bound exactly, six ulps either way; classify_flow_channel at 0.5 from both
-sides; the [0, 1] and [0, 1) ranges at their ends; and seeded calls, with full 53-bit significands alongside
-`Rng.uniform`'s (which carry at most 52 below ½, so a sum of three of them never rounds)."""
+sides; the [0, 1] and [0, 1) ranges at their ends; and seeded calls."""
 from pathlib import Path
 
 from . import datafile, enumrows, structrows
@@ -122,10 +121,6 @@ def steps(x, k):
     return out
 
 
-def full(r, lo, hi):
-    """A seeded value in about [lo, hi] with a full 53-bit significand."""
-    return r.uniform(lo, hi) * 0.7853981633974483 / 0.7853981633974484
-
 
 def per_position(base, values):
     out = []
@@ -174,7 +169,7 @@ def needs_grid(r):
     for _ in range(300):
         g.append((r.unit(), r.unit(), r.unit()))
     for _ in range(300):
-        g.append((full(r, 0.0, 1.0), full(r, 0.0, 1.0), full(r, 0.0, 1.0)))
+        g.append((r.uniform(0.0, 1.0), r.uniform(0.0, 1.0), r.uniform(0.0, 1.0)))
     for _ in range(80):
         g.append(tuple(r.signed_log_uniform(-300.0, 308.0) for _ in range(3)))
     return g
@@ -196,7 +191,7 @@ def rai_grid(r):
     for _ in range(300):
         g.append(tuple(r.uniform(1.0, 7.0) for _ in range(4)))
     for _ in range(200):
-        g.append(tuple(full(r, 1.0, 7.0) for _ in range(4)))
+        g.append(tuple(r.uniform(1.0, 7.0) for _ in range(4)))
     return g
 
 
@@ -206,7 +201,7 @@ def ev_grid(r):
     for _ in range(300):
         g.append((r.unit(), r.uniform(-10.0, 10.0)))
     for _ in range(200):
-        g.append((full(r, 0.0, 1.0), full(r, -10.0, 10.0)))
+        g.append((r.uniform(0.0, 1.0), r.uniform(-10.0, 10.0)))
     return g
 
 
@@ -219,7 +214,7 @@ def task_grid(r):
     for _ in range(300):
         g.append(tuple(r.unit() for _ in range(4)))
     for _ in range(300):
-        g.append(tuple(full(r, 0.0, 1.0) for _ in range(4)))
+        g.append(tuple(r.uniform(0.0, 1.0) for _ in range(4)))
     return g
 
 
@@ -231,7 +226,7 @@ def flow_grid(r):
     for _ in range(300):
         g.append((r.unit(), r.unit()))
     for _ in range(300):
-        g.append((full(r, 0.0, 1.0), full(r, 0.0, 1.0)))
+        g.append((r.uniform(0.0, 1.0), r.uniform(0.0, 1.0)))
     return g
 
 
@@ -255,7 +250,7 @@ def gradient_grid(r):
     for _ in range(300):
         g.append((r.unit(), r.uniform(0.0, 5.0), r.uniform(0.0, 3.0)))
     for _ in range(200):
-        g.append((full(r, 0.0, 1.0), full(r, 0.0, 5.0), full(r, 0.0, 3.0)))
+        g.append((r.uniform(0.0, 1.0), r.uniform(0.0, 5.0), r.uniform(0.0, 3.0)))
     return g
 
 

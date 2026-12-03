@@ -326,6 +326,8 @@ def matrix_grid(r):
     g.append(mat([[1.0, 2.0, 3.0], [3.0, 2.0, 1.0]]))          # constant totals
     g.append(mat([[1.0, 2.0, 3.0], [9.0, 9.0, 9.0], [3.0, 2.0, 1.0], [9.0, 9.0, 9.0]]))   # r_half = −1 exactly
     g.append(mat([[1.0, 2.0, 3.0], [1.0, 2.0, 3.0], [1.0, 2.0, 3.0], [1.0, 2.0, 3.0]]))   # r_half = 1
+    g.append(mat([[1.0, 2.0, 3.0, 4.0], [1.0, 2.0, 2.0, 1.0], [0.0] * 4, [0.0] * 4]))   # halves with zero covariance:
+    # r_half = +0.0 exactly (a seeded matrix reached it while Rng.unit was dyadic)
     for scale in (pow2(-120), pow2(-60), pow2(60), pow2(100)):
         g.append([[S.to_f32(x * scale) for x in item] for item in REFERENCE + [[1.0, 2.0, 4.0, 4.0, 5.0]]])
     for _, ms in threshold_grid():

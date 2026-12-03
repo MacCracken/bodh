@@ -79,6 +79,10 @@ Rust tests carried, 8 of 8 bench twins (37 of 48 so far).
 **M5 is complete** (`port-parity.md` §8f): five modules, 56,752 golden rows from two independent models, all 116 Rust tests
 carried, 11 of 11 bench twins (all 48 of 1.1.0's benches have their twin).
 
+The golden grids' seeded values now carry full 53-bit significands (`Rng.unit`, `port-parity.md` §8g): every module
+regenerated, both models agreeing on every row; the corpus 282,137 ok and 970 accepted on three targets;
+`scripts/gates.sh` green (317 s).
+
 ## Consumers
 
 | Consumer | Language | Depends on |

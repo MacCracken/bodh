@@ -104,13 +104,8 @@ def steps(x, k):
 
 
 CLAMP01 = [-1.0, -TINY, -0.0, 0.0, TINY, 0.5, prv(1.0), 1.0, nxt(1.0), 3.0]
-
-
-def full(r, lo, hi):
-    """A seeded value in about [lo, hi] with a full 53-bit significand: Rng.uniform's carry at most 52, which keeps
-    sums of three in [0, 1] and 1 − c exact, so a reordering of them never meets a rounding."""
-    return r.uniform(lo, hi) * 0.7853981633974483 / 0.7853981633974484
 EIGHT = [NAN, INF, -INF, -0.0, 0.0, TINY, 1.0, MAXF]
+
 
 
 def per_position(base, values):
@@ -142,8 +137,8 @@ def intensity_grid(r):
     for _ in range(400):
         g.append((PRIMARY[r.int(0, len(PRIMARY) - 1)], r.uniform(-0.5, 1.5), r.uniform(-0.5, 1.5),
                   r.uniform(-0.5, 1.5)))
-    for _ in range(400):                            # full significands: the sum's rounding order shows
-        g.append((PRIMARY[r.int(0, len(PRIMARY) - 1)], full(r, 0.0, 1.0), full(r, 0.0, 1.0), full(r, 0.0, 1.0)))
+    for _ in range(400):                            # seeded values in [0, 1]: the sum's rounding order shows
+        g.append((PRIMARY[r.int(0, len(PRIMARY) - 1)], r.uniform(0.0, 1.0), r.uniform(0.0, 1.0), r.uniform(0.0, 1.0)))
     return g
 
 
@@ -155,8 +150,8 @@ def coping_grid(r):
     g = [(s, c) for s in STRATEGIES for c in cs]
     for _ in range(200):
         g.append((STRATEGIES[r.int(0, len(STRATEGIES) - 1)], r.unit()))
-    for _ in range(300):                            # full significands: 1 − c rounds
-        g.append((STRATEGIES[r.int(0, len(STRATEGIES) - 1)], full(r, 0.0, 1.0)))
+    for _ in range(300):                            # seeded values: 1 − c rounds
+        g.append((STRATEGIES[r.int(0, len(STRATEGIES) - 1)], r.uniform(0.0, 1.0)))
     return g
 
 
@@ -170,7 +165,7 @@ def depletion_grid(r):
     for _ in range(400):
         g.append((r.uniform(0.1, 10.0), r.uniform(-0.2, 1.2), r.uniform(0.0, 50.0), r.uniform(0.01, 2.0)))
     for _ in range(200):
-        g.append((full(r, 0.1, 10.0), full(r, 0.0, 1.0), full(r, 0.0, 50.0), full(r, 0.01, 2.0)))
+        g.append((r.uniform(0.1, 10.0), r.uniform(0.0, 1.0), r.uniform(0.0, 50.0), r.uniform(0.01, 2.0)))
     for _ in range(100):
         g.append((r.log_uniform(-300.0, 300.0), r.signed_log_uniform(-5.0, 5.0), r.log_uniform(-300.0, 300.0),
                   r.log_uniform(-300.0, 300.0)))
@@ -192,7 +187,7 @@ def performance_grid(r):
     for _ in range(400):
         g.append((r.unit(), r.unit(), r.uniform(0.05, 1.0), r.uniform(0.0, 2.0)))
     for _ in range(200):
-        g.append((full(r, 0.0, 1.0), full(r, 0.0, 1.0), full(r, 0.05, 1.0), full(r, 0.0, 2.0)))
+        g.append((r.uniform(0.0, 1.0), r.uniform(0.0, 1.0), r.uniform(0.05, 1.0), r.uniform(0.0, 2.0)))
     return g
 
 
@@ -205,7 +200,7 @@ def burnout_grid(r):
     for _ in range(400):
         g.append((r.uniform(-0.2, 1.2), r.uniform(0.0, 20.0), r.uniform(0.1, 5.0)))
     for _ in range(200):
-        g.append((full(r, 0.0, 1.0), full(r, 0.0, 20.0), full(r, 0.1, 5.0)))
+        g.append((r.uniform(0.0, 1.0), r.uniform(0.0, 20.0), r.uniform(0.1, 5.0)))
     return g
 
 

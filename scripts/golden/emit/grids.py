@@ -42,7 +42,13 @@ class Rng:
         return self.next_u64()
 
     def unit(self):
-        return float(self.next_u64() >> 11) * (1.0 / 9007199254740992.0)
+        """A seeded value in [0, 1) with a full 53-bit significand at every magnitude: 106 random bits rounded once to
+        binary64 (CPython's int / int is correctly rounded). Until M5 it was k · 2⁻⁵³, which carries at most 52
+        significant bits below ½: a sum of three such values in [0, 1], or 1 − u, is then exact, so a port that
+        reassociates them meets no rounding on a seeded row (two stress tampers passed that way)."""
+        num = ((self.next_u64() >> 11) << 53) | (self.next_u64() >> 11)
+        u = num / (1 << 106)
+        return u if u < 1.0 else 0.9999999999999999
 
     def uniform(self, lo, hi):
         return lo + (hi - lo) * self.unit()

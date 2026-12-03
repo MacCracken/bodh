@@ -9,7 +9,7 @@ Rows, every one class A (nothing here computes):
 - `development::PiagetStage` and `development::EriksonStage` `to_json` / `from_json` (emit/enumrows.py).
 The grid: 1.1.0's own test cases; each stage boundary (the half-open ranges' ends, port plan §2 item 2) at, and a few
 ulps either side; the edges of `age < 0.0 || !age.is_finite()` (−0, the least subnormals either side of 0, ±∞, NaN,
-f64::MAX); and seeded ages over a lifetime, with full 53-bit significands alongside `Rng.uniform`'s."""
+f64::MAX); and seeded ages over a lifetime."""
 from pathlib import Path
 
 import rustsrc
@@ -86,7 +86,7 @@ def age_grid(r, ranges):
     for _ in range(300):
         g.append(r.uniform(0.0, 120.0))
     for _ in range(300):
-        g.append(r.uniform(0.0, 120.0) * 0.7853981633974483 / 0.7853981633974484)
+        g.append(r.uniform(0.0, 120.0))
     return g
 
 
