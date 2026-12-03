@@ -447,3 +447,144 @@ past the ~120 KB frame budget, which the compiler warns about. Both now say so.
 
 **`scripts/gates.sh`:** all steps exit 0 (137 s). The first run had other work beside it, and wine truncated three PE
 test logs: they exited 0 with no summary, which the script reports as a failure. Run alone, every step was clean.
+
+## 5. M2, the closed forms
+
+### 5a. Part 1: psychophysics (2026-12-02)
+
+**What ports.** `src/psychophysics.cyr` holds 1.1.0's nine functions: `weber_fechner`, `weber_fraction`,
+`stevens_power_law`, both Fitts forms with their `_full` variants, and both Hick forms. Each runs in 1.1.0's operation
+order and check order on the correctly rounded `ln`, `log2` and `pow`, and returns a value-form `Result`.
+
+The `StevensExponent` enum, its names and its `value` table are generated into `src/psychophysics_data.cyr` from
+1.1.0's text (`scripts/golden/emit/datafile.py`, which M3–M5's enums reuse). Its JSON codec is two lines over two new
+shared helpers in `src/json.cyr`: `_bdh_json_w_enum` writes and `_bdh_json_read_enum` reads, by the enum's name
+function and member count.
+
+Where 1.1.0 has no `finite_result`, the port returns the non-finite value too:
+- `weber_fraction` overflows to `Ok(+∞)`;
+- `fitts_law` gives `Ok(+∞)` once `2 · D` overflows, and `Ok(−∞)` once `(2 · D) / W` underflows to 0;
+- the `_full` forms give `Ok(NaN)` for b = 0 times an infinite ID;
+- hicks gives `Ok(±∞)` for a huge b.
+
+**Golden rows**, `psychophysics.tsv`, 19,160 in all:
+
+| Function | Class | Rows | Ok | InvalidParameter | ComputationError |
+|---|---|---|---|---|---|
+| `weber_fechner` | C | 4,052 | 1,323 | 2,609 | 120 |
+| `weber_fraction` | B | 630 | 476 | 154 | — |
+| `stevens_power_law` | C | 4,142 | 1,393 | 2,512 | 237 |
+| `StevensExponent::value` | A | 6 | 6 | — | — |
+| `fitts_law` | C | 855 | 690 | 165 | — |
+| `fitts_law_shannon` | C | 855 | 699 | 156 | — |
+| `fitts_law_full` | C | 1,976 | 1,185 | 791 | — |
+| `fitts_law_shannon_full` | C | 1,976 | 1,337 | 639 | — |
+| `hicks_law` | C | 640 | 580 | 60 | — |
+| `hicks_law_full` | C | 3,901 | 2,461 | 1,440 | — |
+| `StevensExponent::to_json` | A | 6 | 6 | — | — |
+| `StevensExponent::from_json` | A | 121 | 31 accepted | 90 `Deserialize` | — |
+
+The grid:
+- **Edges.** Every argument runs over 16 edges: ±0, ±the smallest subnormal, the largest subnormal, MIN_POSITIVE, 0.5,
+  1, 2, 10¹⁰, ±MAX, ±∞, NaN and −1. The edges are crossed in full up to three arguments; a four-argument function
+  crosses each pair while the other pair is held.
+- **1.1.0's own test cases.**
+- **Branch points**, at, one ulp below and one ulp above:
+  - weber_fechner's normal-ratio test, with S / S0 at MIN_POSITIVE through exact and inexact divisions, and at
+    overflow;
+  - fitts_law's `2 · D` overflow and `(2 · D) / W` underflow;
+  - the Shannon form's `D / W + 1` at the 1 + 2⁻⁵³ tie.
+- **Seeded calls:** 300 or more per function, across the full range and a study's range.
+- **ADR 0002 row 8:** 556 hicks rows have a `usize` at or past 2⁶³. Each keeps 1.1.0's result and names the row in its
+  note. 1.1.0 itself refuses 168 of them, and the port refuses all 556.
+
+**Two models.**
+- **Model 1** (`emit/m_psychophysics.py`) uses Python's float operations and reads the enum with `rustsrc.py`'s
+  regular expressions.
+- **Model 2** (`validate.py`, about 410 lines) was written by a separate agent that had only the Rust source, the row
+  format and `validate.py`, and saw neither model 1 nor the port (plan §3.2):
+  - `+ − × ÷` are exact rationals rounded once, with IEEE's special values and zero signs written out by hand, which
+    agree with the hardware on 82,668 operand pairs;
+  - the enum and its table come from `validate.py`'s own lexer;
+  - it also checks that the enum carries no `#[serde]` attribute;
+  - it checks coverage: every function's error variants are reached, weber_fechner's both branches are reached, and
+    the ratio sits exactly at MIN_POSITIVE and at the largest subnormal.
+
+The two agree on all 19,160 rows. Model 2's tamper tests each failed exactly the planted row:
+- a flipped bit on a weber_fechner value in each branch;
+- a hicks_law −0 turned to +0;
+- a `from_json` verdict reversed;
+- a refusal's variant changed;
+- a row-8 note dropped;
+- the MIN_POSITIVE rows deleted, which the coverage check caught.
+
+**Tamper tests on the port** (each restored):
+
+| Change | Rows that fail |
+|---|---|
+| weber_fechner's `ratio >= MIN_POSITIVE` written `>` | 8 (the ratio exactly at MIN_POSITIVE) |
+| fitts_law's `(2 · D) / W` regrouped as `2 · (D / W)` | 17 (12 fitts_law, 5 fitts_law_full) |
+
+**Harness:** `5 modules, 0 failing | rows: 59020 ok, 0 failed, 0 measured, 0 pending, 397 accepted`, one line on ELF,
+`--bounds`, PE and aarch64. Every psychophysics row matched on the first replay. The 397 accepted are M1's 9 bayan
+refusals (row 16) and 388 hicks rows under row 8, counted quietly on their functions' lines. `scripts/gates.sh`: all
+steps exit 0 (158 s), and execution coverage is 17 of 17 public functions.
+
+**Tests:**
+- `tests/psychophysics.tcyr` has 52 checks:
+  - all 24 of psychophysics.rs's tests, under their Rust names, with their own tolerances, and asserting the variant
+    where 1.1.0 asserts only `is_err()`;
+  - the row-8 refusals, and 2⁶³ − 1 accepted;
+  - a value that is no member (ADR 0002 row 17);
+  - the documents' edges.
+- The Rust-test ledger carries 36 of 422 tests, and surface parity maps 23 items in 3 modules.
+- `tests/bodh.fcyr` adds the StevensExponent reader: 8 readers, 24,000 documents a pass, 2,025 accepted, and every one
+  round-trips.
+
+**Bench** (`tests/psychophysics.bcyr`, x86_64; the Rust column as `docs/benchmarks-rust-v-cyrius.md` takes it):
+
+| Twin | Rust | Cyrius | Ratio |
+|---|---|---|---|
+| `weber_fechner(200, 100, 1)` | 8.23 ns | 103 ns | 12.5× |
+| `fitts_law(256, 4)` | 5.59 ns | 35 ns | 6.3× |
+| `fitts_law_shannon(256, 4)` | 5.67 ns | 130 ns | 22.9× |
+| `stevens_power_law(100, 1, 0.33)` | 14.44 ns | 166 ns | 11.5× |
+| `hicks_law(8, 1)` | 5.75 ns | 29 ns | 5.0× |
+
+The ratio is the primitive's. `log2(128)` takes log2's exact-power fast path, while `log2(65)`, one `ln` and one `pow`
+take the full correctly rounded path.
+
+**P7: accuracy against the formula** (`scripts/probes/p7_closed_forms.py`, a measurement; plan D4). Class C holds the
+port to 1.1.0's operation order at 0 ulp. P7 asks how far that value is from the formula's true value, computed at 256
+bits from the same inputs. It measures three sets:
+- a study's range: 20,000 seeded calls per function, with stimuli across eight decades and Fitts distances in pixels;
+- every Ok golden row, across the full range;
+- sweeps where the result nears 0.
+
+| Function | A study's range: max (≤ 1 ulp) | Golden rows: max | Near 0 |
+|---|---|---|---|
+| `hicks_law` | 1.28 ulp (99.1 %) | 1.16 ulp | — |
+| `hicks_law_full` | 1.50 ulp (97.4 %) | 2.68 ulp | — |
+| `stevens_power_law` | 1.29 ulp (99.1 %) | 9.0·10¹⁵ ulp | — |
+| `weber_fechner` | 589 ulp (95.2 %) | 8.79 ulp | 1.5·10¹⁵ ulp |
+| `fitts_law` | 968 ulp (93.4 %) | 2.6·10¹² ulp | 1.3·10¹⁵ ulp |
+| `fitts_law_full` | 1,530 ulp (89.3 %) | 8.4·10⁵ ulp | — |
+| `fitts_law_shannon` | 360 ulp (73.7 %) | 8.7·10¹⁵ ulp | 6.5·10¹⁵ ulp |
+| `fitts_law_shannon_full` | 43.9 ulp (93.6 %) | 8.0·10¹⁵ ulp | 0.58 ulp |
+
+- **Within 1.5 ulp in a study's range:** Hick's law and Stevens' law. Each is one correctly rounded primitive and one
+  or two roundings after it.
+- **A rounding before the log** sets the error of the log forms where their result nears 0:
+  - weber_fechner rounds S / S0, and that error is multiplied by 1/|ln(S / S0)| as S nears S0;
+  - fitts_law rounds 2D / W, and log2 nears 0 as D nears W / 2;
+  - the Shannon form rounds D / W + 1 before log2. Below D / W = 2⁻⁵³ that sum is exactly 1, so the result is 0 where
+    the truth is D / (W ln 2).
+  - Each is accurate away from that zero (the `_full` Shannon sweep at a = 0.1 stays within 0.58 ulp).
+  - These are 2.1 candidates (D4), recorded in the roadmap: ln(S / S0) through log1p of the exact difference S − S0
+    near 1 (Sterbenz), and the Fitts IDs through log1p (or a correctly rounded log2(1 + x)) of (2D − W) / W and D / W.
+- **The full-range extremes** (10⁵ ulp and up) come from an intermediate leaving the normal range before the last
+  operation:
+  - a subnormal quotient, `fitts_law(5e-324, 3)`;
+  - S^n underflowing to 0 before a huge k multiplies it, `stevens_power_law(2⁻¹⁰²², −MAX, 2)`;
+  - D / W + 1 rounding to exactly 1 under a huge b.
+  - These are 1.1.0's operation order at binary64's edges, not a port defect.

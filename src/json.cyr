@@ -28,7 +28,8 @@
 #    - `null` is none of them (1.1.0 has no Option field);
 #    - a struct: serde derive's rules (`_bdh_json_struct`);
 #    - an enum: externally tagged, a unit variant (`_bdh_json_unit_variant`) or a newtype variant
-#      (`_bdh_json_newtype_variant`), the only two forms 1.1.0's enums take.
+#      (`_bdh_json_newtype_variant`), the only two forms 1.1.0's enums take. A fieldless enum's whole document reads
+#      through `_bdh_json_read_enum` with its generated name function, and writes through `_bdh_json_w_enum` (M2).
 # Every serde_json refusal is BDH_ERR_DESERIALIZE. Memory that can't be had is BDH_ERR_OUT_OF_MEMORY, and a caller's
 # own bad argument (a null buffer, one too small) is BDH_ERR_INVALID_PARAMETER. Where bayan refuses a whole document
 # that serde_json reads (a duplicate key, nesting past 128 levels, a lone surrogate escape, in a member serde_json
@@ -161,6 +162,15 @@ fn _bdh_json_w_unit_variant(sb, name: cstring): i64 {
 #must_use
 fn _bdh_json_w_newtype_open(sb, name: cstring): i64 {
     return _bdh_json_w_key(sb, name, 1);
+}
+
+# Appends a unit enum's value by its name (from the enum's generated `bdh_<enum>_name`): `"Name"`.
+# BDH_ERR_INVALID_PARAMETER, writing nothing, for a null name, which is what the name function gives for a value that is
+# no member (ADR 0002 row 17), or a null builder.
+#must_use
+fn _bdh_json_w_enum(sb, name): i64 {
+    if (sb == 0 || name == 0) { return BDH_ERR_INVALID_PARAMETER; }
+    return _bdh_json_w_unit_variant(sb, name);
 }
 
 # ── reading: the pre-pass ───────────────────────────────────────────────────────────────────────
@@ -744,6 +754,37 @@ fn _bdh_json_newtype_variant(v, names, n, out): i64 {
     store64(out, j);
     store64(out + 8, bayan_json_v_obj_val(v, 0));
     return BDH_ERR_NONE;
+}
+
+# The most members a unit enum may have for `_bdh_json_read_enum` (bodh 1.1.0's largest has 8).
+const _BDH_JSON_ENUM_MAX = 32;
+
+# A unit enum's document, read through `_bdh_json_decode`: ctx holds the enum's name function and its member count,
+# and gets the member at +16.
+#must_use
+fn _bdh_json_enum_doc(doc, ctx): i64 {
+    var names[256];
+    var fp = load64(ctx);
+    var n = load64(ctx + 8);
+    for (var k = 0; k < n; k = k + 1) { store64(&names + k * 8, fncall1(fp, k)); }
+    return _bdh_json_unit_variant(_bdh_json_root(doc), &names, n, ctx + 16);
+}
+
+# Reads a fieldless enum's document, buf[0, len), by the enum's generated name function (`&bdh_<enum>_name`) and member
+# count (`_BDH_<ENUM>_COUNT`): Ok(the member, 0 … count − 1) for serde's unit variant, `"Name"` or `{"Name":null}`;
+# Err(BDH_ERR_DESERIALIZE) for any document serde_json refuses (ADR 0002 row 16 for bayan's whole-document refusals),
+# Err(BDH_ERR_OUT_OF_MEMORY) when the tree can't be had, Err(BDH_ERR_INVALID_PARAMETER) for a null buffer with len > 0,
+# a negative len, a null name function or a count outside [1, _BDH_JSON_ENUM_MAX].
+#must_use
+fn _bdh_json_read_enum(buf, len, name_fn, count): Result {
+    if (name_fn == 0 || count < 1 || count > _BDH_JSON_ENUM_MAX) { return Err(BDH_ERR_INVALID_PARAMETER); }
+    var ctx[24];
+    store64(&ctx, name_fn);
+    store64(&ctx + 8, count);
+    store64(&ctx + 16, 0);
+    var e = _bdh_json_decode(buf, len, &_bdh_json_enum_doc, &ctx);
+    if (e != BDH_ERR_NONE) { return Err(e); }
+    return Ok(load64(&ctx + 16));
 }
 
 # ── reading: an f32 (ledger L3b) ────────────────────────────────────────────────────────────────

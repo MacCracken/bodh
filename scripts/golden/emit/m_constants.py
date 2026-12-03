@@ -132,4 +132,4 @@ def sources():
         got = f"_par_got_f({name});" if isinstance(val, float) else f"_par_got_i({name});"
         rows.append(f"    if (_par_eq(np, nl, \"{path}\") == 1) {{\n        {got}\n        return 1;\n    }}\n")
     rows.append("    return 0 - 1;\n}\n")
-    return "".join(out), "".join(rows)
+    return [("src/constants.cyr", "".join(out)), ("tests/constants_rows.cyr", "".join(rows))]

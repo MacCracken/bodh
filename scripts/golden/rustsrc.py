@@ -145,6 +145,71 @@ def constants(root):
     return out
 
 
+def enum_variants(root, module, name):
+    """The variants of the fieldless `pub enum <name>` in rust-old/src/<module>.rs, in declaration order."""
+    text = library_text(Path(root) / "rust-old" / "src" / f"{module}.rs")
+    m = re.search(r"\bpub enum %s \{(.*?)\n\}" % re.escape(name), text, re.S)
+    if not m:
+        raise ValueError(f"{module}::{name}: no `pub enum` block")
+    body = [ln.strip() for ln in m.group(1).split("\n") if ln.strip()]
+    out = []
+    for ln in body:
+        v = re.fullmatch(r"(\w+),?", ln)
+        if not v:
+            raise ValueError(f"{module}::{name}: not a fieldless variant: {ln!r}")
+        out.append(v.group(1))
+    return out
+
+
+def enum_doc(root, module, name):
+    """(the enum's first doc paragraph, {variant: its doc lines}) from rust-old/src/<module>.rs's raw text."""
+    lines = (Path(root) / "rust-old" / "src" / f"{module}.rs").read_text(encoding="utf-8").split("\n")
+    at = next(k for k, ln in enumerate(lines) if re.match(r"pub enum %s \{" % re.escape(name), ln))
+
+    def doc_above(k):
+        doc = []
+        j = k - 1
+        while j >= 0 and (lines[j].lstrip().startswith("///") or lines[j].lstrip().startswith("#[")):
+            if lines[j].lstrip().startswith("///"):
+                doc.insert(0, lines[j].lstrip()[3:].strip())
+            j -= 1
+        para = []
+        for d in doc:
+            if not d:
+                break
+            para.append(d)
+        return para
+
+    variants = {}
+    k = at + 1
+    while lines[k].strip() != "}":
+        v = re.fullmatch(r"\s*(\w+),?", lines[k])
+        if v:
+            variants[v.group(1)] = doc_above(k)
+        k += 1
+    return doc_above(at), variants
+
+
+def method_table(root, module, ty, method):
+    """{variant: f64} of `impl <ty>`'s `fn <method>(self) -> f64 { match self { Self::A => <literal>, ... } }`, from
+    rust-old/src/<module>.rs's library text. An arm may name several variants (`Self::A | Self::B => ...`)."""
+    text = library_text(Path(root) / "rust-old" / "src" / f"{module}.rs")
+    im = re.search(r"\nimpl %s \{" % re.escape(ty), text)
+    if not im:
+        raise ValueError(f"{module}: no `impl {ty}` block")
+    fm = re.compile(r"\bpub fn %s\(self\) -> f64 \{\s*match self \{(.*?)\n\s*\}\s*\n\s*\}" % re.escape(method), re.S)
+    m = fm.search(text, im.end())
+    if not m:
+        raise ValueError(f"{module}::{ty}::{method}: no `match self` table returning f64")
+    out = {}
+    for arm in re.finditer(r"((?:Self::\w+\s*\|\s*)*Self::\w+)\s*=>\s*([-0-9._eE]+(?:_?f64)?),", m.group(1)):
+        for v in re.findall(r"Self::(\w+)", arm.group(1)):
+            if v in out:
+                raise ValueError(f"{module}::{ty}::{method}: {v} twice")
+            out[v] = rust_float(arm.group(2))
+    return out
+
+
 def public_constants(root):
     """`pub const` items at a module's top level: the public constants (decision's five TK92 values)."""
     out = set()

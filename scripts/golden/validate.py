@@ -11,7 +11,10 @@ Written apart from gen.py on purpose, with other methods wherever there is a cho
   hardware's float operations and struct packing);
 - sqrt: a result is checked by bracketing, (r − ½ulp)² < x < (r + ½ulp)², in exact arithmetic, never recomputed;
 - Rust's max / min / clamp from their documented definitions, on the bit patterns;
-- class C: MPFR through mpfr_ref.py's binding, the one shared piece (a mechanical call).
+- class C: MPFR through mpfr_ref.py's binding, the one shared piece (a mechanical call);
+- science modules (psychophysics, …): each fn transcribed by hand from rust-old/src in its operation order, every
+  `+ − × ÷` in exact rational arithmetic rounded once, with IEEE's special values written out on the bit patterns;
+  enum variants and match tables read with the token scanner; serde_json's verdicts from SerdeModel.
 
 Every module's rows are also checked for format: header, row count, classes, and the class each fn must have."""
 import math
@@ -24,7 +27,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import mpfr_ref  # noqa: E402
 
-MODULES = ["constants", "math", "error", "json"]
+MODULES = ["constants", "math", "error", "json", "psychophysics"]
 U64 = (1 << 64) - 1
 
 # ── tokens ──
@@ -951,10 +954,14 @@ class SerdeModel:
             return self.enum("Level", names, None, lambda k: ["e:Level." + names[k]])
         if ty == "BodhError":
             return self.enum("BodhError", ERROR_NAMES, "String", lambda k: [k + 1])
+        if ty == "StevensExponent":
+            names = STEVENS_NAMES
+            return self.enum("StevensExponent", names, None, lambda k: ["e:StevensExponent." + names[k]])
         raise ValueError(f"no model for {ty}")
 
 
 ERROR_NAMES = []
+STEVENS_NAMES = []      # filled by check_psychophysics from its own reading of psychophysics.rs
 
 
 def model2_float(kind, v, ty):
@@ -1155,6 +1162,402 @@ def check_json(root, rows, notes):
     return fails, reads, mapped
 
 
+# ── science modules: each fn transcribed by hand from rust-old/src, in its operation order ──
+# Every `+ − × ÷` is the exact rational result rounded once by round_rational (ieee_add for `+` and `−`), with IEEE
+# 754's special values written out below on the bit patterns; `usize as f64` is usize_as_f64; ln / log2 / powf are
+# MPFR's.
+# A validator's `?` is a raised Refusal carrying the BodhError variant, so the first check that fails decides the row.
+
+IP, CE = "E:InvalidParameter", "E:ComputationError"
+SIGN = 1 << 63
+MIN_POSITIVE_Q = Fraction(1, 1 << 1022)      # f64::MIN_POSITIVE: the least positive normal, 2^-1022
+
+
+class Refusal(Exception):
+    pass
+
+
+def kind_b(x):
+    """('nan' | 'inf' | 'zero' | 'finite', negative) from the bit pattern."""
+    w = bits(x)
+    neg = w >> 63 == 1
+    if is_nan_b(w):
+        return "nan", neg
+    if not is_finite_b(w):
+        return "inf", neg
+    return ("zero" if (w & ~SIGN) == 0 else "finite"), neg
+
+
+def signed(kind, neg):
+    """The signed zero or infinity, built from its bits."""
+    return from_bits((SIGN if neg else 0) | (0x7FF << 52 if kind == "inf" else 0))
+
+
+NAN_Q = from_bits(0x7FF8 << 48)
+
+
+def ieee_mul(a, b):
+    """a × b in binary64: NaN in, NaN out; 0 × ∞ is NaN; otherwise the sign is the XOR of the operands' signs, ∞ and 0
+    exact, a finite product rounded once (to ±0 on underflow, ±∞ on overflow)."""
+    (ka, na), (kb, nb) = kind_b(a), kind_b(b)
+    if "nan" in (ka, kb):
+        return NAN_Q
+    neg = na != nb
+    if "inf" in (ka, kb):
+        return NAN_Q if "zero" in (ka, kb) else signed("inf", neg)
+    if "zero" in (ka, kb):
+        return signed("zero", neg)
+    return round_rational(Fraction(a) * Fraction(b), F64)
+
+
+def ieee_div(a, b):
+    """a ÷ b in binary64: NaN in, NaN out; ∞ ÷ ∞ and 0 ÷ 0 are NaN; ∞ ÷ y is ∞, x ÷ ∞ is 0, x ÷ 0 is ∞ for x ≠ 0,
+    0 ÷ y is 0, each with the XOR of the signs; a finite quotient rounded once."""
+    (ka, na), (kb, nb) = kind_b(a), kind_b(b)
+    if "nan" in (ka, kb):
+        return NAN_Q
+    neg = na != nb
+    if ka == "inf":
+        return NAN_Q if kb == "inf" else signed("inf", neg)
+    if kb == "inf":
+        return signed("zero", neg)
+    if kb == "zero":
+        return NAN_Q if ka == "zero" else signed("inf", neg)
+    if ka == "zero":
+        return signed("zero", neg)
+    return round_rational(Fraction(a) / Fraction(b), F64)
+
+
+def ieee_sub(a, b):
+    """a − b is a + (−b) in IEEE 754 (so x − x = +0, and −0 − +0 = −0)."""
+    return ieee_add(a, from_bits(bits(b) ^ SIGN), F64)
+
+
+# error.rs's validators and finite_result, in their check order: finiteness first, then the sign test.
+
+def v_finite(x):
+    if not is_finite_b(bits(x)):
+        raise Refusal(IP)
+
+
+def v_positive(x):
+    v_finite(x)
+    if not Fraction(x) > 0:
+        raise Refusal(IP)
+
+
+def v_non_negative(x):
+    v_finite(x)
+    if not Fraction(x) >= 0:                  # −0.0 passes: it equals 0
+        raise Refusal(IP)
+
+
+def finite_result(x):
+    if not is_finite_b(bits(x)):
+        raise Refusal(CE)
+    return x
+
+
+def ln(x):
+    return mpfr_ref.cr("ln", x)
+
+
+def log2(x):
+    return mpfr_ref.cr("log2", x)
+
+
+# psychophysics.rs, one fn each. `info` collects what the coverage checks need (weber_fechner's branch and ratio).
+
+def pp_weber_fechner(s, r, k, info):
+    v_positive(s)
+    v_positive(r)
+    v_finite(k)
+    ratio = ieee_div(s, r)
+    if is_finite_b(bits(ratio)) and Fraction(ratio) >= MIN_POSITIVE_Q:
+        log_ratio = ln(ratio)
+        info["branch"] = "ln(ratio)"
+    else:
+        log_ratio = ieee_sub(ln(s), ln(r))
+        info["branch"] = "ln(S) - ln(S0)"
+    info["ratio"] = bits(ratio)
+    return finite_result(ieee_mul(k, log_ratio))
+
+
+def pp_weber_fraction(d, r, info):
+    v_non_negative(d)
+    v_positive(r)
+    return ieee_div(d, r)
+
+
+def pp_stevens_power_law(s, k, n, info):
+    v_non_negative(s)
+    v_finite(k)
+    v_positive(n)
+    return finite_result(ieee_mul(k, mpfr_ref.cr2("powf", s, n)))
+
+
+def pp_fitts_law(d, w, info):
+    v_positive(d)
+    v_positive(w)
+    return log2(ieee_div(ieee_mul(2.0, d), w))          # `2.0 * distance / width` is (2.0 * distance) / width
+
+
+def pp_fitts_law_shannon(d, w, info):
+    v_non_negative(d)
+    v_positive(w)
+    return log2(ieee_add(ieee_div(d, w), 1.0, F64))
+
+
+def pp_fitts_law_full(d, w, a, b, info):
+    ident = pp_fitts_law(d, w, info)
+    v_finite(a)
+    v_finite(b)
+    return ieee_add(a, ieee_mul(b, ident), F64)
+
+
+def pp_fitts_law_shannon_full(d, w, a, b, info):
+    ident = pp_fitts_law_shannon(d, w, info)
+    v_finite(a)
+    v_finite(b)
+    return ieee_add(a, ieee_mul(b, ident), F64)
+
+
+def pp_hicks_law(n, b, info):
+    n &= U64                                            # the token's i64 bits, read back as the usize
+    if n == 0:
+        raise Refusal(IP)
+    v_finite(b)
+    return ieee_mul(b, log2(usize_as_f64(n)))
+
+
+def pp_hicks_law_full(n, a, b, info):
+    v_finite(a)                                         # before hicks_law's own checks
+    info_component = pp_hicks_law(n, b, info)
+    return ieee_add(a, info_component, F64)
+
+
+PP = "psychophysics::"
+PSY_FNS = {  # fn: (class, input kinds, model, the error variants it can return)
+    PP + "weber_fechner": ("C", "fff", pp_weber_fechner, {IP, CE}),
+    PP + "weber_fraction": ("B", "ff", pp_weber_fraction, {IP}),
+    PP + "stevens_power_law": ("C", "fff", pp_stevens_power_law, {IP, CE}),
+    PP + "fitts_law": ("C", "ff", pp_fitts_law, {IP}),
+    PP + "fitts_law_shannon": ("C", "ff", pp_fitts_law_shannon, {IP}),
+    PP + "fitts_law_full": ("C", "ffff", pp_fitts_law_full, {IP}),
+    PP + "fitts_law_shannon_full": ("C", "ffff", pp_fitts_law_shannon_full, {IP}),
+    PP + "hicks_law": ("C", "if", pp_hicks_law, {IP}),
+    PP + "hicks_law_full": ("C", "iff", pp_hicks_law_full, {IP}),
+}
+SE = PP + "StevensExponent::"
+SE_FNS = {SE + "value": "A", SE + "to_json": "A", SE + "from_json": "A"}
+
+
+def skip_attribute(toks, j):
+    """toks[j] is `#`: the index past its `[ … ]`, and the identifiers inside it."""
+    assert toks[j + 1] == ("p", "["), toks[j:j + 2]
+    depth, j, ids = 0, j + 1, []
+    while True:
+        if toks[j] == ("p", "["):
+            depth += 1
+        elif toks[j] == ("p", "]"):
+            depth -= 1
+            if depth == 0:
+                return j + 1, ids
+        elif toks[j][0] == "id":
+            ids.append(toks[j][1])
+        j += 1
+
+
+def stevens_from_source(root):
+    """StevensExponent's variants in declaration order, and value()'s table, read from psychophysics.rs's library code
+    with the token scanner `lex`: the enum's body (unit variants only, no serde attribute that would rename them), then
+    the arms `Self::V => <literal>` of the `match self` in `impl StevensExponent`'s `fn value`. A literal is parsed by
+    num_value (Python's float() of its text: correctly rounded). Returns (variants, {variant: value})."""
+    text = (root / "rust-old" / "src" / "psychophysics.rs").read_text(encoding="utf-8")
+    if "\n#[cfg(test)]\nmod tests" in text:
+        text = text[: text.index("\n#[cfg(test)]\nmod tests")]
+    toks = lex(text)
+    at = [k for k in range(len(toks) - 1) if toks[k] == ("id", "enum") and toks[k + 1] == ("id", "StevensExponent")]
+    assert len(at) == 1, "one `enum StevensExponent`"
+    k = at[0]
+    # The attributes before `pub enum`: serde's derives present, no #[serde(...)].
+    start = k - 1 if toks[k - 1] == ("id", "pub") else k
+    attrs, j = [], start
+    while j > 0 and toks[j - 1] == ("p", "]"):
+        i = j - 1
+        depth = 0
+        while True:
+            depth += {("p", "]"): 1, ("p", "["): -1}.get(toks[i], 0)
+            if depth == 0:
+                break
+            i -= 1
+        assert toks[i - 1] == ("p", "#"), toks[i - 1]
+        _end, ids = skip_attribute(toks, i - 1)
+        attrs.append(ids)
+        j = i - 1
+    assert not any(ids and ids[0] == "serde" for ids in attrs), "a #[serde(...)] attribute on the enum"
+    derives = [x for ids in attrs if ids and ids[0] == "derive" for x in ids[1:]]
+    assert "Serialize" in derives and "Deserialize" in derives, derives
+    # The body.
+    assert toks[k + 2] == ("p", "{")
+    j, variants = k + 3, []
+    while toks[j] != ("p", "}"):
+        if toks[j] == ("p", "#"):
+            j, ids = skip_attribute(toks, j)
+            assert not (ids and ids[0] == "serde"), "a #[serde(...)] attribute on a variant"
+            continue
+        assert toks[j][0] == "id" and toks[j + 1] in (("p", ","), ("p", "}")), f"not a unit variant: {toks[j:j + 2]}"
+        variants.append(toks[j][1])
+        j += 2 if toks[j + 1] == ("p", ",") else 1
+    # impl StevensExponent { … fn value(self) -> f64 { match self { … } } }
+    k = next(i for i in range(len(toks) - 2)
+             if toks[i] == ("id", "impl") and toks[i + 1] == ("id", "StevensExponent") and toks[i + 2] == ("p", "{"))
+    k = next(i for i in range(k, len(toks) - 1) if toks[i] == ("id", "fn") and toks[i + 1] == ("id", "value"))
+    k = next(i for i in range(k, len(toks) - 2)
+             if toks[i] == ("id", "match") and toks[i + 1] == ("id", "self") and toks[i + 2] == ("p", "{"))
+    j, table = k + 3, {}
+    while toks[j] != ("p", "}"):
+        assert toks[j:j + 2] == [("id", "Self"), ("p", "::")] and toks[j + 2][0] == "id", toks[j:j + 3]
+        assert toks[j + 3:j + 5] == [("p", "="), ("p", ">")], toks[j + 3:j + 5]
+        name, j = toks[j + 2][1], j + 5
+        neg = toks[j] == ("p", "-")
+        j += neg
+        assert toks[j][0] == "num", toks[j]
+        val = num_value(toks[j][1], True)
+        assert name not in table, f"two arms for {name}"
+        table[name] = -val if neg else val
+        j += 1
+        if toks[j] == ("p", ","):
+            j += 1
+    assert sorted(table) == sorted(variants), (variants, sorted(table))
+    return variants, table
+
+
+def same_tokens(want, got):
+    return len(want) == len(got) and all(
+        same(a, b) if isinstance(a, float) and isinstance(b, float) else a == b for a, b in zip(want, got))
+
+
+def check_psychophysics(root, rows, notes):
+    """Every psychophysics row re-derived, the ADR 0002 notes placed exactly, and the grid's coverage. Returns (fails,
+    variant count, documents read, bayan's refusals among them, rows under ADR 0002 row 8)."""
+    from urllib.parse import unquote_to_bytes
+    fails = []
+    variants, table = stevens_from_source(root)
+    STEVENS_NAMES[:] = variants
+    vnames = [n for n, _ in error_variants(root)]
+    for code in (IP, CE):
+        if code[2:] not in vnames:
+            fails.append(f"{code[2:]} is no BodhError variant in rust-old/src/error.rs")
+    seen = {}                         # fn → the set of its outcomes ("ok" or an E: token)
+    wf_branches, wf_ratios = set(), set()
+    per_variant = {SE + "value": [], SE + "to_json": []}
+    accepted, refused = set(), 0
+    reads = mapped = adr8 = 0
+    for k, fn, cls, ins, outs in rows:
+        note = notes[k]
+        if fn in PSY_FNS:
+            want_cls, sig, model, _errs = PSY_FNS[fn]
+        elif fn in SE_FNS:
+            want_cls = SE_FNS[fn]
+        else:
+            fails.append(f"line {k}: {fn} is not a psychophysics fn")
+            continue
+        if cls != want_cls:
+            fails.append(f"line {k}: {fn} is class {cls}, must be {want_cls}")
+        if len(outs) != 1:
+            fails.append(f"line {k}: {fn} has {len(outs)} outputs")
+            continue
+        # ADR 0002 row 8: exactly the hicks rows whose usize is at or past 2^63.
+        big = fn in (PP + "hicks_law", PP + "hicks_law_full") and len(ins) > 0 and isinstance(ins[0], int) \
+            and ins[0] & U64 >= 1 << 63
+        if big != note.startswith("ADR 0002 row 8"):
+            fails.append(f"line {k}: {fn}{tuple(ins)}: usize ≥ 2^63 is {big}, the note {note[:40]!r}")
+        adr8 += big
+        if fn in PSY_FNS:
+            kinds = "".join("f" if isinstance(x, float) else "i" if isinstance(x, int) else "?" for x in ins)
+            if kinds != sig or any(isinstance(x, int) and not -(1 << 63) <= x < 1 << 63 for x in ins):
+                fails.append(f"line {k}: {fn} takes {sig}, the row gives {ins}")
+                continue
+            info = {}
+            try:
+                want = model(*ins, info)
+                outcome = "ok"
+            except Refusal as r:
+                want = outcome = str(r)
+            if not same_tokens([want], outs):
+                fails.append(f"line {k}: {fn}{tuple(ins)} = {outs[0]!r}, the model gives {want!r}")
+            seen.setdefault(fn, set()).add(outcome)
+            if fn == PP + "weber_fechner" and outcome == "ok":
+                wf_branches.add(info["branch"])
+                wf_ratios.add(info["ratio"])
+            if note.startswith("ADR 0002 row 16"):
+                fails.append(f"line {k}: an ADR 0002 row 16 note on {fn}")
+            continue
+        # StevensExponent's rows.
+        seen.setdefault(fn, set()).add("row")
+        if fn == SE + "from_json":
+            if len(ins) != 1 or not isinstance(ins[0], str) or not ins[0].startswith("s:"):
+                fails.append(f"line {k}: from_json takes one s: document, the row gives {ins}")
+                continue
+            doc = unquote_to_bytes(ins[0][2:])
+            want = serde_read("StevensExponent", doc)
+            reads += 1
+            if want != outs:
+                fails.append(f"line {k}: from_json({doc[:60]!r}) recorded {outs}, model 2 reads {want}")
+            if want == ["E:Deserialize"]:
+                refused += 1
+                bayan = None
+            else:
+                accepted.add(want[0])
+                bayan = bayan_refusal(doc)
+            if (bayan is not None) != note.startswith("ADR 0002 row 16"):
+                fails.append(f"line {k}: from_json({doc[:60]!r}): bayan's refusal {bayan!r}, the note {note[:40]!r}")
+            mapped += bayan is not None
+            continue
+        if note.startswith("ADR 0002 row 16"):
+            fails.append(f"line {k}: an ADR 0002 row 16 note on {fn}")
+        pre = "e:StevensExponent."
+        if len(ins) != 1 or not isinstance(ins[0], str) or not ins[0].startswith(pre) or ins[0][len(pre):] not in table:
+            fails.append(f"line {k}: {fn} takes a StevensExponent variant of rust-old/src, the row gives {ins}")
+            continue
+        name = ins[0][len(pre):]
+        per_variant[fn].append(name)
+        if fn == SE + "value":
+            if not same_tokens([table[name]], outs):
+                fails.append(f"line {k}: {name}.value() = {outs[0]!r}, rust-old/src's arm gives {table[name]!r}")
+        else:
+            text = outs[0][2:] if isinstance(outs[0], str) and outs[0].startswith("s:") else None
+            want = b'"' + name.encode("utf-8") + b'"'          # serialize_unit_variant: the name as a JSON string
+            if text is None or unquote_to_bytes(text) != want:
+                fails.append(f"line {k}: {name}'s JSON is {outs[0]!r}, serde_json writes {want!r}")
+    # Coverage: every fn, each outcome it can have, weber_fechner's two branches and its boundary ratios.
+    for fn in list(PSY_FNS) + list(SE_FNS):
+        if fn not in seen:
+            fails.append(f"coverage: no {fn} row")
+    for fn, (_c, _s, _m, errs) in PSY_FNS.items():
+        missing = ({"ok"} | errs) - seen.get(fn, set())
+        extra = seen.get(fn, set()) - ({"ok"} | errs)
+        if missing:
+            fails.append(f"coverage: {fn} has no row for {sorted(missing)}")
+        if extra:
+            fails.append(f"coverage: {fn} returns {sorted(extra)}, which rust-old/src's code cannot")
+    if wf_branches != {"ln(ratio)", "ln(S) - ln(S0)"}:
+        fails.append(f"coverage: weber_fechner's Ok rows take only the branch(es) {sorted(wf_branches)}")
+    for w, what in ((1 << 52, "f64::MIN_POSITIVE"), ((1 << 52) - 1, "the largest subnormal")):
+        if w not in wf_ratios:
+            fails.append(f"coverage: no weber_fechner Ok row whose ratio is {what}")
+    for fn, names in per_variant.items():
+        if sorted(names) != sorted(variants) or len(names) != len(set(names)):
+            fails.append(f"coverage: {fn} rows cover {names}, not each of {variants} once")
+    want_accepted = {"e:StevensExponent." + v for v in variants}
+    if accepted != want_accepted:
+        fails.append(f"coverage: from_json accepts no row for {sorted(want_accepted - accepted)}")
+    if refused == 0:
+        fails.append("coverage: no from_json refusal")
+    return fails, len(variants), reads, mapped, adr8
+
+
 def main(argv):
     root = Path(argv[1] if len(argv) > 1 else ".").resolve()
     gold = root / "tests" / "golden"
@@ -1185,6 +1588,13 @@ def main(argv):
             detail = (f"{len(rows) - reads} texts proved (round trip, shortest, closest, zmij's layout); {reads} "
                       f"documents re-read by model 2, {mapped} of them bayan's whole-document refusals (ADR 0002 "
                       f"row 16)")
+        elif module == "psychophysics":
+            notes = {}
+            rows = read_corpus(gold / f"{module}.tsv", module, notes)
+            fails, nvar, reads, mapped, adr8 = check_psychophysics(root, rows, notes)
+            detail = (f"{len(rows)} rows re-derived ({nvar} StevensExponent variants and their table read "
+                      f"independently; {reads} documents re-read by model 2, {mapped} of them bayan's whole-document "
+                      f"refusals; {adr8} usize rows past 2^63 noted as ADR 0002 row 8)")
         elif module == "error":
             fails = check_error(root, rows)
             detail = f"{len(rows)} rows re-derived ({len(error_variants(root))} variants read independently)"

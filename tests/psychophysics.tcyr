@@ -1,0 +1,240 @@
+# psychophysics.tcyr — Rust 1.1.0's src/psychophysics.rs tests, carried over (port plan M2 part 1), and the port's own
+# checks of what Cyrius adds: the usize refusal (ADR 0002 row 8) and a value that is no StevensExponent member (row 17).
+#
+# Each 1.1.0 test is a group named `psychophysics::<its Rust name>`, with its own reference values and tolerances. Where
+# 1.1.0 asserts `is_err()`, the group asserts the variant its doc comment names. Values Cyrius can't write as a literal
+# (1e300) are built from their bits. The golden rows (tests/golden/psychophysics.tsv) pin every result's bits.
+
+include "tests/lib.cyr"
+include "tests/ulp.cyr"
+
+# 1 if |a - b| < tol.
+#must_use
+fn _t_close(a: f64, b: f64, tol: f64): i64 {
+    var d: f64 = a - b;
+    var ad: f64 = f64_abs(d);
+    if (ad < tol) { return 1; }
+    return 0;
+}
+
+# The f64 with the given bits.
+#must_use
+fn _t_f(bits): f64 {
+    var x: f64 = 0.0;
+    store64(&x, bits);
+    return x;
+}
+
+# 1 when the Result (tag t, payload v) is Ok with a value within tol of want.
+#must_use
+fn _t_ok_near(t, v, want: f64, tol: f64): i64 {
+    if (is_ok(t) == 0) { return 0; }
+    var x: f64 = v;
+    return _t_close(x, want, tol);
+}
+
+# 1 when the Result is Err(code).
+#must_use
+fn _t_err(t, v, code): i64 {
+    if (is_ok(t) == 1) { return 0; }
+    if (v == code) { return 1; }
+    return 0;
+}
+
+# 1 when a StevensExponent survives its JSON text: written, read back, the same member.
+#must_use
+fn _t_stevens_roundtrip(m, sb): i64 {
+    store64(sb + 8, 0);
+    if (bdh_stevens_exponent_to_json(m, sb) != BDH_ERR_NONE) { return 0; }
+    var t, v = bdh_stevens_exponent_from_json(load64(sb), load64(sb + 8));
+    if (is_ok(t) == 1 && v == m) { return 1; }
+    return 0;
+}
+
+# Runs 1.1.0's psychophysics.rs tests on the port.
+fn main(): i64 {
+    alloc_init();
+    var t10: f64 = 0.0000000001;
+    var t9: f64 = 0.000000001;
+    var t12: f64 = 0.000000000001;
+    var e300: f64 = _t_f(0x7E37E43C8800759C);       # 1e300
+    var em300: f64 = _t_f(0x01A56E1FC2F8F359);      # 1e-300
+    var e100: f64 = _t_f(0x54B249AD2594C37D);       # 1e100
+    var ln10: f64 = 2.302585092994046;              # core::f64::consts::LN_10
+    var bad = BDH_ERR_INVALID_PARAMETER;
+    var overflow = BDH_ERR_COMPUTATION_ERROR;
+
+    test_group("psychophysics::test_weber_fechner_basic");
+    var a1, b1 = bdh_weber_fechner(100.0, 100.0, 1.0);
+    assert(_t_ok_near(a1, b1, 0.0, t10) == 1, "S = S0: perceived difference 0");
+
+    test_group("psychophysics::test_weber_fechner_k1_double");
+    var a2, b2 = bdh_weber_fechner(200.0, 100.0, 1.0);
+    var ln2: f64 = _bdh_cr_ln(2.0);
+    assert(_t_ok_near(a2, b2, ln2, t10) == 1, "doubling with k = 1 gives ln 2");
+
+    test_group("psychophysics::test_weber_fechner_invalid");
+    var a3, b3 = bdh_weber_fechner(0.0, 100.0, 1.0);
+    assert(_t_err(a3, b3, bad) == 1, "a zero stimulus: InvalidParameter");
+    var a4, b4 = bdh_weber_fechner(100.0, 0.0, 1.0);
+    assert(_t_err(a4, b4, bad) == 1, "a zero reference: InvalidParameter");
+
+    test_group("psychophysics::test_weber_fraction");
+    var a5, b5 = bdh_weber_fraction(10.0, 100.0);
+    assert(_t_ok_near(a5, b5, 0.1, t10) == 1, "a 10% JND");
+
+    test_group("psychophysics::test_stevens_power_law_brightness");
+    var a6, b6 = bdh_stevens_power_law(100.0, 1.0, 0.33);
+    var a7, b7 = bdh_stevens_power_law(200.0, 1.0, 0.33);
+    var s1: f64 = b6;
+    var s2: f64 = b7;
+    var twice: f64 = 2.0 * s1;
+    assert(is_ok(a6) == 1 && is_ok(a7) == 1, "both succeed");
+    assert(s2 > s1, "a brighter stimulus is brighter");
+    assert(s2 < twice, "and compressive: less than double");
+
+    test_group("psychophysics::test_stevens_power_law_linear");
+    var a8, b8 = bdh_stevens_power_law(50.0, 2.0, 1.0);
+    assert(_t_ok_near(a8, b8, 100.0, t10) == 1, "exponent 1 is linear: 2 · 50");
+
+    test_group("psychophysics::test_stevens_exponent_values");
+    var v0: f64 = bdh_stevens_exponent_value(BDH_STEVENS_EXPONENT_BRIGHTNESS);
+    var v1: f64 = bdh_stevens_exponent_value(BDH_STEVENS_EXPONENT_LOUDNESS);
+    var v2: f64 = bdh_stevens_exponent_value(BDH_STEVENS_EXPONENT_VIBRATION);
+    var v3: f64 = bdh_stevens_exponent_value(BDH_STEVENS_EXPONENT_ELECTRIC_SHOCK);
+    var v4: f64 = bdh_stevens_exponent_value(BDH_STEVENS_EXPONENT_HEAVINESS);
+    var v5: f64 = bdh_stevens_exponent_value(BDH_STEVENS_EXPONENT_TEMPERATURE);
+    assert(_t_close(v0, 0.33, t12) == 1, "Brightness 0.33 (Stevens 1975, Table 1)");
+    assert(_t_close(v1, 0.67, t12) == 1, "Loudness 0.67");
+    assert(_t_close(v2, 0.95, t12) == 1, "Vibration 0.95");
+    assert(_t_close(v3, 3.5, t12) == 1, "ElectricShock 3.5");
+    assert(_t_close(v4, 1.45, t12) == 1, "Heaviness 1.45");
+    assert(_t_close(v5, 1.6, t12) == 1, "Temperature 1.6");
+
+    test_group("psychophysics::test_fitts_law_basic");
+    var a9, b9 = bdh_fitts_law(256.0, 4.0);
+    assert(_t_ok_near(a9, b9, 7.0, t10) == 1, "D = 256, W = 4: log2(128) = 7 bits");
+
+    test_group("psychophysics::test_fitts_law_easy_target");
+    var a10, b10 = bdh_fitts_law(10.0, 10.0);
+    assert(_t_ok_near(a10, b10, 1.0, t10) == 1, "D = W: 1 bit");
+
+    test_group("psychophysics::test_fitts_law_invalid");
+    var a11, b11 = bdh_fitts_law(0.0, 4.0);
+    assert(_t_err(a11, b11, bad) == 1, "a zero distance: InvalidParameter");
+    var a12, b12 = bdh_fitts_law(256.0, 0.0);
+    assert(_t_err(a12, b12, bad) == 1, "a zero width: InvalidParameter");
+
+    test_group("psychophysics::test_hicks_law_basic");
+    var a13, b13 = bdh_hicks_law(8, 1.0);
+    assert(_t_ok_near(a13, b13, 3.0, t10) == 1, "8 choices, b = 1: log2(8) = 3");
+
+    test_group("psychophysics::test_hicks_law_with_intercept");
+    var a14, b14 = bdh_hicks_law_full(8, 0.2, 0.1);
+    assert(_t_ok_near(a14, b14, 0.5, t10) == 1, "0.2 + 0.1 · 3 = 0.5");
+
+    test_group("psychophysics::test_hicks_law_single_choice");
+    var a15, b15 = bdh_hicks_law(1, 1.0);
+    assert(_t_ok_near(a15, b15, 0.0, t10) == 1, "one choice: log2(1) = 0");
+
+    test_group("psychophysics::test_hicks_law_zero_choices");
+    var a16, b16 = bdh_hicks_law(0, 1.0);
+    assert(_t_err(a16, b16, bad) == 1, "no choices: InvalidParameter");
+
+    test_group("psychophysics::test_fitts_law_full");
+    var a17, b17 = bdh_fitts_law_full(256.0, 4.0, 0.1, 0.05);
+    assert(_t_ok_near(a17, b17, 0.45, t10) == 1, "0.1 + 0.05 · 7 = 0.45");
+
+    test_group("psychophysics::test_hicks_law_full_basic");
+    var a18, b18 = bdh_hicks_law_full(4, 0.0, 1.0);
+    assert(_t_ok_near(a18, b18, 2.0, t10) == 1, "a = 0: log2(4) = 2");
+
+    test_group("psychophysics::test_fitts_law_shannon_basic");
+    var a19, b19 = bdh_fitts_law_shannon(256.0, 4.0);
+    var l65: f64 = _bdh_cr_log2(65.0);
+    assert(_t_ok_near(a19, b19, l65, t10) == 1, "D = 256, W = 4: log2(65)");
+
+    test_group("psychophysics::test_fitts_law_shannon_zero_distance");
+    var a20, b20 = bdh_fitts_law_shannon(0.0, 4.0);
+    assert(_t_ok_near(a20, b20, 0.0, t10) == 1, "no movement: 0 bits");
+
+    test_group("psychophysics::test_fitts_law_shannon_full");
+    var a21, b21 = bdh_fitts_law_shannon_full(256.0, 4.0, 0.1, 0.05);
+    var sl: f64 = 0.05 * l65;
+    var want21: f64 = 0.1 + sl;
+    assert(_t_ok_near(a21, b21, want21, t10) == 1, "0.1 + 0.05 · log2(65)");
+
+    test_group("psychophysics::test_fitts_law_shannon_invalid");
+    var a22, b22 = bdh_fitts_law_shannon(-1.0, 4.0);
+    assert(_t_err(a22, b22, bad) == 1, "a negative distance: InvalidParameter");
+    var a23, b23 = bdh_fitts_law_shannon(10.0, 0.0);
+    assert(_t_err(a23, b23, bad) == 1, "a zero width: InvalidParameter");
+
+    test_group("psychophysics::test_stevens_exponent_serde_roundtrip");
+    var sb = str_builder_new();
+    var all = 1;
+    for (var m = 0; m < _BDH_STEVENS_EXPONENT_COUNT; m = m + 1) {
+        if (_t_stevens_roundtrip(m, sb) == 0) { all = 0; }
+    }
+    assert(all == 1, "every StevensExponent survives to_string and from_str");
+
+    test_group("psychophysics::test_weber_fechner_extreme_ratio");
+    var a24, b24 = bdh_weber_fechner(e300, em300, 1.0);
+    var w600: f64 = 600.0 * ln10;
+    assert(_t_ok_near(a24, b24, w600, t9) == 1, "1e300 / 1e-300 overflows: ln S − ln S0 = 600 ln 10");
+    var a25, b25 = bdh_weber_fechner(em300, e300, 1.0);
+    var n600: f64 = -w600;
+    assert(_t_ok_near(a25, b25, n600, t9) == 1, "and its reciprocal underflows: −600 ln 10");
+
+    test_group("psychophysics::test_stevens_rejects_non_positive_exponent_and_overflow");
+    var a26, b26 = bdh_stevens_power_law(0.0, 1.0, -0.5);
+    assert(_t_err(a26, b26, bad) == 1, "a negative exponent: InvalidParameter");
+    var a27, b27 = bdh_stevens_power_law(1.0, 1.0, 0.0);
+    assert(_t_err(a27, b27, bad) == 1, "a zero exponent: InvalidParameter");
+    var a28, b28 = bdh_stevens_power_law(e100, 1.0, 3.5);
+    assert(_t_err(a28, b28, overflow) == 1, "1e100^3.5 overflows: ComputationError");
+
+    test_group("psychophysics::test_weber_fraction_rejects_negative_delta");
+    var a29, b29 = bdh_weber_fraction(-1.0, 100.0);
+    assert(_t_err(a29, b29, bad) == 1, "a negative JND: InvalidParameter");
+
+    # ── the port's own checks ──
+
+    test_group("psychophysics: a usize at or past 2^63 (ADR 0002 row 8)");
+    var a30, b30 = bdh_hicks_law(0 - 1, 1.0);
+    assert(_t_err(a30, b30, bad) == 1, "hicks_law(u64::MAX as a word) refuses before any work");
+    var a31, b31 = bdh_hicks_law_full(0 - 9223372036854775807 - 1, 0.0, 1.0);
+    assert(_t_err(a31, b31, bad) == 1, "hicks_law_full(2^63) refuses");
+    var a32, b32 = bdh_hicks_law(9223372036854775807, 1.0);
+    var l63: f64 = 63.0;
+    assert(_t_ok_near(a32, b32, l63, t10) == 1, "2^63 − 1 choices is a usize: log2 rounds to 63");
+
+    test_group("psychophysics: a value that is no StevensExponent (ADR 0002 row 17)");
+    assert(bdh_stevens_exponent_name(6) == 0, "name(6) is 0");
+    assert(bdh_stevens_exponent_name(0 - 1) == 0, "name(-1) is 0");
+    var nv: f64 = bdh_stevens_exponent_value(6);
+    assert(nv != nv, "value(6) is NaN");
+    store64(sb + 8, 0);
+    assert_eq(bdh_stevens_exponent_to_json(6, sb), bad, "to_json(6) refuses");
+    assert_eq(load64(sb + 8), 0, "and writes nothing");
+    assert_eq(bdh_stevens_exponent_to_json(0, 0), bad, "a null builder refuses");
+
+    test_group("psychophysics: StevensExponent documents");
+    var r1, r2 = bdh_stevens_exponent_from_json("{\"ElectricShock\":null}", 22);
+    assert(is_ok(r1) == 1 && r2 == BDH_STEVENS_EXPONENT_ELECTRIC_SHOCK, "{\"ElectricShock\":null}");
+    var r3, r4 = bdh_stevens_exponent_from_json("\"brightness\"", 12);
+    assert(_t_err(r3, r4, BDH_ERR_DESERIALIZE) == 1, "another case refuses");
+    var r5, r6 = bdh_stevens_exponent_from_json("0", 1);
+    assert(_t_err(r5, r6, BDH_ERR_DESERIALIZE) == 1, "a variant index refuses");
+    var r7, r8 = bdh_stevens_exponent_from_json(0, 4);
+    assert(_t_err(r7, r8, bad) == 1, "a null buffer");
+    var r9, r10 = bdh_stevens_exponent_from_json("\"Loudness\"", 0 - 1);
+    assert(_t_err(r9, r10, bad) == 1, "a negative length");
+    assert_eq(_bdh_scratch_claimed(), 0, "no work-table slot left claimed");
+
+    return assert_summary();
+}
+
+var exit_code = main();
+if (exit_code > 0) { exit_code = 1; }
+sys_exit_group(exit_code);

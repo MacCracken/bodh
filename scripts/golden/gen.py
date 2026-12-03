@@ -1,7 +1,7 @@
 """Writes the golden corpus, tests/golden/<module>.tsv, from Python transcriptions of bodh 1.1.0 (rust-old/src, read as
 text) with every transcendental correctly rounded by MPFR (ADR 0001). No Rust is built or run.
 
-    python3 -I -B scripts/golden/gen.py .                    # write tests/golden/, src/constants.cyr, tests/constants_rows.cyr
+    python3 -I -B scripts/golden/gen.py .                    # write tests/golden/ and the generated Cyrius sources
     python3 -I -B scripts/golden/gen.py . --only math        # some modules
     python3 -I -B scripts/golden/gen.py . --check            # regenerate in memory; every file must be byte-identical
     python3 -I -B scripts/golden/gen.py . --digests          # tests/golden/ against scripts/golden/digests.txt
@@ -9,7 +9,11 @@ text) with every transcendental correctly rounded by MPFR (ADR 0001). No Rust is
 
 The corpus is generated, never committed (port plan D12): tests/golden/ is in .gitignore, and
 scripts/golden/digests.txt, one sha256 per file, is committed instead. The reference is MPFR's correctly rounded
-value, never a libm's bits, so any host with Python 3 and MPFR 4.x writes the same bytes."""
+value, never a libm's bits, so any host with Python 3 and MPFR 4.x writes the same bytes.
+
+An emitter with a `sources()` function also generates Cyrius files from rust-old/src's text: `constants` writes
+src/constants.cyr and tests/constants_rows.cyr, and a science module with fieldless enums writes src/<module>_data.cyr
+(emit/datafile.py)."""
 import hashlib
 import importlib
 import sys
@@ -19,11 +23,11 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
-MODULES = ["constants", "math", "error", "json"]
+MODULES = ["constants", "math", "error", "json", "psychophysics"]
 
 
-def emit(name):
-    return importlib.import_module(f"emit.m_{name}").emit()
+def emitter(name):
+    return importlib.import_module(f"emit.m_{name}")
 
 
 def modules_txt():
@@ -79,7 +83,7 @@ def main(argv):
     files = [(f"{name}.tsv", name) for name in only]
     for fname, name in files:
         t0 = time.time()
-        m = emit(name)
+        m = emitter(name).emit()
         text = m.render()
         target = out / fname
         if check:
@@ -91,9 +95,11 @@ def main(argv):
         else:
             target.write_text(text, encoding="utf-8")
             print(f"wrote tests/golden/{fname} ({len(m.rows)} rows, {time.time() - t0:.1f} s)")
-    if "constants" in only:
-        from emit.m_constants import sources
-        for rel, text in zip(("src/constants.cyr", "tests/constants_rows.cyr"), sources()):
+    for name in only:
+        mod = emitter(name)
+        if not hasattr(mod, "sources"):
+            continue
+        for rel, text in mod.sources():
             target = root / rel
             if check:
                 if not target.exists() or target.read_text(encoding="utf-8") != text:

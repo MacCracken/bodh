@@ -1,0 +1,65 @@
+# psychophysics.bcyr — twins of 1.1.0's five psychophysics criterion benches (rust-old/benches/benchmarks.rs), same
+# names and arguments. criterion's `black_box` keeps Rust from folding the constant call; here every result goes into a
+# sink the loop's end reads, and nothing inlines without `#inline`. The Rust column is in
+# docs/benchmarks-rust-v-cyrius.md.
+
+include "tests/lib.cyr"
+
+var BM_N = 1000000;
+
+# Runs 1.1.0's psychophysics benches.
+fn main(): i64 {
+    alloc_init();
+    var sink = 0;
+
+    var b1 = bench_new("psychophysics/weber_fechner");
+    bench_batch_start(b1);
+    for (var i = 0; i < BM_N; i = i + 1) {
+        var t1, v1 = bdh_weber_fechner(200.0, 100.0, 1.0);
+        sink = sink + t1 + v1;
+    }
+    bench_batch_stop(b1, BM_N);
+    bench_report(b1);
+
+    var b2 = bench_new("psychophysics/fitts_law");
+    bench_batch_start(b2);
+    for (var j = 0; j < BM_N; j = j + 1) {
+        var t2, v2 = bdh_fitts_law(256.0, 4.0);
+        sink = sink + t2 + v2;
+    }
+    bench_batch_stop(b2, BM_N);
+    bench_report(b2);
+
+    var b3 = bench_new("psychophysics/fitts_law_shannon");
+    bench_batch_start(b3);
+    for (var k = 0; k < BM_N; k = k + 1) {
+        var t3, v3 = bdh_fitts_law_shannon(256.0, 4.0);
+        sink = sink + t3 + v3;
+    }
+    bench_batch_stop(b3, BM_N);
+    bench_report(b3);
+
+    var b4 = bench_new("psychophysics/stevens_power_law");
+    bench_batch_start(b4);
+    for (var m = 0; m < BM_N; m = m + 1) {
+        var t4, v4 = bdh_stevens_power_law(100.0, 1.0, 0.33);
+        sink = sink + t4 + v4;
+    }
+    bench_batch_stop(b4, BM_N);
+    bench_report(b4);
+
+    var b5 = bench_new("psychophysics/hicks_law");
+    bench_batch_start(b5);
+    for (var q = 0; q < BM_N; q = q + 1) {
+        var t5, v5 = bdh_hicks_law(8, 1.0);
+        sink = sink + t5 + v5;
+    }
+    bench_batch_stop(b5, BM_N);
+    bench_report(b5);
+
+    if (sink == 7) { println("sink"); }
+    return 0;
+}
+
+var rc = main();
+sys_exit_group(rc);

@@ -73,6 +73,28 @@ functional spec, frozen in `rust-old/`; the oracle is Python with MPFR, and no R
   - **Ledger:** L7–L9 added; five upstream addenda drafted in `docs/development/issues/`.
   - **Docs:** `CLAUDE.md` and the plan no longer say an array local is static. It has lived in its frame since Cyrius
     6.3.15.
+- M2 part 1: psychophysics.
+  - **Module:** `src/psychophysics.cyr` ports 1.1.0's `weber_fechner`, `weber_fraction`, `stevens_power_law`,
+    `fitts_law`, `fitts_law_shannon`, their `_full` forms, `hicks_law` and `hicks_law_full`. Each keeps 1.1.0's
+    operation and check order, on the correctly rounded ln, log2 and pow, and returns a value-form `Result`.
+  - **Generated enum:** `src/psychophysics_data.cyr` holds `BdhStevensExponent`, `bdh_stevens_exponent_name` and
+    `bdh_stevens_exponent_value`, generated from 1.1.0's text by the new `scripts/golden/emit/datafile.py`, which M3–M5's
+    enums reuse.
+  - **JSON:** `bdh_stevens_exponent_to_json` and `bdh_stevens_exponent_from_json`, on two new shared helpers in
+    `src/json.cyr` for any fieldless enum.
+  - **Divergences** ([ADR 0002](docs/adr/0002-port-api-divergences.md)):
+    - row 8 applies to `hicks_law`'s `usize` at or past 2⁶³;
+    - new row 17: an enum is an integer, and a value that is no member gets 0 from the name function, NaN from the
+      value function, and a refusal from the writer.
+  - **Golden rows:** `psychophysics.tsv`, 19,160 rows. A second model in `validate.py`, written by a separate agent
+    from the Rust source alone, agrees on every row. The corpus is 59,020 rows ok and 397 accepted on three targets.
+  - **Tests:** all 24 of psychophysics.rs's tests are carried in `tests/psychophysics.tcyr`, and the fuzz harness reads
+    StevensExponent.
+  - **Benches:** 5 twins, 29–166 ns, 5.0–22.9× Rust's time, in the new benchmark record
+    `docs/benchmarks-rust-v-cyrius.md`.
+  - **P7** (`scripts/probes/p7_closed_forms.py`): Hick's and Stevens' laws are within 1.5 ulp of their formula in a
+    study's range. The log forms round their argument before the log and lose accuracy where their result nears 0, a
+    2.1 candidate in the roadmap.
 
 ## [1.1.0] - 2026-12-01
 

@@ -26,7 +26,7 @@ SRC = ROOT / "src"
 
 # The modules ported so far, in the plan's order. A milestone adds its modules here with their SURFACE entries.
 # math.rs has no public item (its shims are crate-private); it is listed so the table shows it.
-PORTED = ["error", "math"]
+PORTED = ["error", "math", "psychophysics"]
 # Modules in progress, part by part: an item without a SURFACE entry is listed as pending, not failed, until the
 # module moves to PORTED at its milestone's gate.
 PARTIAL = {}
@@ -40,6 +40,23 @@ SURFACE = {
     "error::Result": "the value-form Result, its Err a BDH_ERR_* code (ADR 0002 row 1)",
     "error::BodhError#Serialize": ["fn bdh_err_to_json"],
     "error::BodhError#Deserialize": ["fn bdh_err_from_json"],
+    # psychophysics.rs (M2 part 1; the enum and its table generated into src/psychophysics_data.cyr)
+    "psychophysics::weber_fechner": ["fn bdh_weber_fechner"],
+    "psychophysics::weber_fraction": ["fn bdh_weber_fraction"],
+    "psychophysics::stevens_power_law": ["fn bdh_stevens_power_law"],
+    "psychophysics::StevensExponent": ["enum BdhStevensExponent", "fn bdh_stevens_exponent_name"],
+    "psychophysics::StevensExponent.value": ["fn bdh_stevens_exponent_value"],
+    "psychophysics::StevensExponent#Debug": "plan D11: not carried; bdh_stevens_exponent_name gives the variant's name",
+    "psychophysics::StevensExponent#Clone": "a member is a word: copying it clones it",
+    "psychophysics::StevensExponent#PartialEq": "members compare as integers (`==`)",
+    "psychophysics::StevensExponent#Serialize": ["fn bdh_stevens_exponent_to_json"],
+    "psychophysics::StevensExponent#Deserialize": ["fn bdh_stevens_exponent_from_json"],
+    "psychophysics::fitts_law": ["fn bdh_fitts_law"],
+    "psychophysics::fitts_law_shannon": ["fn bdh_fitts_law_shannon"],
+    "psychophysics::fitts_law_full": ["fn bdh_fitts_law_full"],
+    "psychophysics::fitts_law_shannon_full": ["fn bdh_fitts_law_shannon_full"],
+    "psychophysics::hicks_law": ["fn bdh_hicks_law"],
+    "psychophysics::hicks_law_full": ["fn bdh_hicks_law_full"],
 }
 
 DERIVES = {"Debug", "Clone", "PartialEq", "Serialize", "Deserialize", "Error"}

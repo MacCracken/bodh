@@ -1,0 +1,188 @@
+# psychophysics.cyr — relationships between physical stimuli and perception (port of Rust 1.1.0's
+# src/psychophysics.rs): the Weber-Fechner law, Stevens' power law, Fitts' law and Hick's law.
+#
+# Each function is 1.1.0's, in its operation order and check order, on the correctly rounded primitives
+# (src/crmath.cyr; ADR 0003): its golden rows are class C at 0 ulp (weber_fraction's, arithmetic only, class B). A
+# fallible function returns a value-form Result: Ok with the f64 (bind it, `var t, v = bdh_fitts_law(d, w);
+# var id: f64 = v;`), or Err with a BDH_ERR_* code (ADR 0002 row 1). Where 1.1.0 returns a non-finite result without
+# a finite_result check (fitts_law's log2 of an overflowed or underflowed ratio, an infinite id times b), the port
+# returns it too.
+#
+# StevensExponent's members, names and `value` table are generated into src/psychophysics_data.cyr from 1.1.0's text;
+# its JSON codec is here.
+
+# Rust's `weber_fechner`: perceived intensity `p = k · ln(S / S0)`, for a stimulus S and a reference S0.
+# InvalidParameter if an intensity is not positive and finite, or k is not finite; ComputationError if the result
+# overflows. When S / S0 overflows or falls below f64::MIN_POSITIVE (1e300 / 1e-300), 1.1.0 takes ln(S) − ln(S0)
+# instead, and so does the port.
+#must_use
+#pure
+fn bdh_weber_fechner(stimulus_intensity: f64, reference: f64, k: f64): Result {
+    var e = _bdh_validate_positive(stimulus_intensity);
+    if (e != BDH_ERR_NONE) { return Err(e); }
+    e = _bdh_validate_positive(reference);
+    if (e != BDH_ERR_NONE) { return Err(e); }
+    e = _bdh_validate_finite(k);
+    if (e != BDH_ERR_NONE) { return Err(e); }
+    var ratio: f64 = stimulus_intensity / reference;
+    var min_positive: f64 = _BDH_F64_MIN_POSITIVE;
+    var log_ratio: f64 = 0.0;
+    if (_bdh_is_finite(ratio) == 1 && ratio >= min_positive) {
+        log_ratio = _bdh_cr_ln(ratio);
+    } else {
+        var ls: f64 = _bdh_cr_ln(stimulus_intensity);
+        var lr: f64 = _bdh_cr_ln(reference);
+        log_ratio = ls - lr;
+    }
+    var p: f64 = k * log_ratio;
+    e = _bdh_finite_result(p);
+    if (e != BDH_ERR_NONE) { return Err(e); }
+    return Ok(p);
+}
+
+# Rust's `weber_fraction`: the just-noticeable-difference ratio `w = ΔI / I`. ΔI is a magnitude (≥ 0, −0 included).
+# InvalidParameter if ΔI is negative or not finite, or I is not positive and finite. 1.1.0 has no finite_result here:
+# a quotient that overflows is Ok(+∞).
+#must_use
+#pure
+fn bdh_weber_fraction(delta_intensity: f64, reference_intensity: f64): Result {
+    var e = _bdh_validate_non_negative(delta_intensity);
+    if (e != BDH_ERR_NONE) { return Err(e); }
+    e = _bdh_validate_positive(reference_intensity);
+    if (e != BDH_ERR_NONE) { return Err(e); }
+    var w: f64 = delta_intensity / reference_intensity;
+    return Ok(w);
+}
+
+# Rust's `stevens_power_law`: sensation magnitude `ψ = k · S^n`. InvalidParameter if the stimulus is negative or not
+# finite, k is not finite, or the exponent is not positive and finite (every Stevens exponent is positive);
+# ComputationError if the result overflows (or is k = 0 times an infinite power, NaN).
+#must_use
+#pure
+fn bdh_stevens_power_law(stimulus: f64, k: f64, exponent: f64): Result {
+    var e = _bdh_validate_non_negative(stimulus);
+    if (e != BDH_ERR_NONE) { return Err(e); }
+    e = _bdh_validate_finite(k);
+    if (e != BDH_ERR_NONE) { return Err(e); }
+    e = _bdh_validate_positive(exponent);
+    if (e != BDH_ERR_NONE) { return Err(e); }
+    var pw: f64 = _bdh_cr_pow(stimulus, exponent);
+    var psi: f64 = k * pw;
+    e = _bdh_finite_result(psi);
+    if (e != BDH_ERR_NONE) { return Err(e); }
+    return Ok(psi);
+}
+
+# Rust's `fitts_law`, Fitts' original 1954 index of difficulty `ID = log2(2D / W)`, in bits, for a distance D to the
+# target's centre and a target width W; negative when D < W / 2. InvalidParameter if D or W is not positive and
+# finite. 2D / W is (2 · D) / W, as 1.1.0 groups it: when 2 · D overflows the result is Ok(+∞), and when the quotient
+# underflows to 0 it is Ok(−∞).
+#must_use
+#pure
+fn bdh_fitts_law(distance: f64, width: f64): Result {
+    var e = _bdh_validate_positive(distance);
+    if (e != BDH_ERR_NONE) { return Err(e); }
+    e = _bdh_validate_positive(width);
+    if (e != BDH_ERR_NONE) { return Err(e); }
+    var twice: f64 = 2.0 * distance;
+    var q: f64 = twice / width;
+    var id: f64 = _bdh_cr_log2(q);
+    return Ok(id);
+}
+
+# Rust's `fitts_law_shannon`, the Shannon form of ISO 9241-411 (MacKenzie 1992): `ID = log2(D / W + 1)`, 0 for D = 0.
+# InvalidParameter if D is negative or not finite, or W is not positive and finite.
+#must_use
+#pure
+fn bdh_fitts_law_shannon(distance: f64, width: f64): Result {
+    var e = _bdh_validate_non_negative(distance);
+    if (e != BDH_ERR_NONE) { return Err(e); }
+    e = _bdh_validate_positive(width);
+    if (e != BDH_ERR_NONE) { return Err(e); }
+    var q: f64 = distance / width;
+    var arg: f64 = q + 1.0;
+    var id: f64 = _bdh_cr_log2(arg);
+    return Ok(id);
+}
+
+# Rust's `fitts_law_full`: movement time `MT = a + b · log2(2D / W)`. fitts_law's checks first, then a, then b; any
+# failure is InvalidParameter. An infinite index of difficulty gives an infinite or NaN time, as in 1.1.0.
+#must_use
+#pure
+fn bdh_fitts_law_full(distance: f64, width: f64, a: f64, b: f64): Result {
+    var t, v = bdh_fitts_law(distance, width);
+    if (is_ok(t) == 0) { return Err(v); }
+    var id: f64 = v;
+    var e = _bdh_validate_finite(a);
+    if (e != BDH_ERR_NONE) { return Err(e); }
+    e = _bdh_validate_finite(b);
+    if (e != BDH_ERR_NONE) { return Err(e); }
+    var bid: f64 = b * id;
+    var mt: f64 = a + bid;
+    return Ok(mt);
+}
+
+# Rust's `fitts_law_shannon_full`: movement time `MT = a + b · log2(D / W + 1)`, with fitts_law_shannon's checks
+# first, then a, then b.
+#must_use
+#pure
+fn bdh_fitts_law_shannon_full(distance: f64, width: f64, a: f64, b: f64): Result {
+    var t, v = bdh_fitts_law_shannon(distance, width);
+    if (is_ok(t) == 0) { return Err(v); }
+    var id: f64 = v;
+    var e = _bdh_validate_finite(a);
+    if (e != BDH_ERR_NONE) { return Err(e); }
+    e = _bdh_validate_finite(b);
+    if (e != BDH_ERR_NONE) { return Err(e); }
+    var bid: f64 = b * id;
+    var mt: f64 = a + bid;
+    return Ok(mt);
+}
+
+# Rust's `hicks_law` (Hick-Hyman): the information component of decision time, `b · log2(n)`, for n equally likely
+# choices. InvalidParameter if n is 0 or b is not finite. `choices` is a usize: a word that is negative as an i64 (at or
+# past 2^63) is refused with InvalidParameter before any work (ADR 0002 row 8).
+#must_use
+#pure
+fn bdh_hicks_law(choices, b: f64): Result {
+    if (choices <= 0) { return Err(BDH_ERR_INVALID_PARAMETER); }
+    var e = _bdh_validate_finite(b);
+    if (e != BDH_ERR_NONE) { return Err(e); }
+    var n: f64 = _bdh_u64_to_f64(choices);
+    var lg: f64 = _bdh_cr_log2(n);
+    var rt: f64 = b * lg;
+    return Ok(rt);
+}
+
+# Rust's `hicks_law_full`: decision time `RT = a + b · log2(n)`. a's check first, then hicks_law's (ADR 0002 row 8
+# for a usize at or past 2^63).
+#must_use
+#pure
+fn bdh_hicks_law_full(choices, a: f64, b: f64): Result {
+    var e = _bdh_validate_finite(a);
+    if (e != BDH_ERR_NONE) { return Err(e); }
+    var t, v = bdh_hicks_law(choices, b);
+    if (is_ok(t) == 0) { return Err(v); }
+    var info: f64 = v;
+    var rt: f64 = a + info;
+    return Ok(rt);
+}
+
+# ── StevensExponent's JSON codec (ADR 0004) ──────────────────────────────────────────────────────
+
+# Appends a StevensExponent's serde_json text, its unit variant `"Brightness"`. BDH_ERR_NONE, BDH_ERR_OUT_OF_MEMORY when
+# sb can't grow, BDH_ERR_INVALID_PARAMETER for a value that is no member or a null builder (ADR 0002 row 17).
+#must_use
+fn bdh_stevens_exponent_to_json(v, sb): i64 {
+    return _bdh_json_w_enum(sb, bdh_stevens_exponent_name(v));
+}
+
+# Reads a StevensExponent document, buf[0, len): Ok(the member) for `"Name"` or `{"Name":null}`,
+# Err(BDH_ERR_DESERIALIZE) for any document serde_json refuses, Err(BDH_ERR_OUT_OF_MEMORY) when the tree can't be had,
+# Err(BDH_ERR_INVALID_PARAMETER) for a null buffer with len > 0 or a negative len.
+#must_use
+fn bdh_stevens_exponent_from_json(buf, len): Result {
+    var t, v = _bdh_json_read_enum(buf, len, &bdh_stevens_exponent_name, _BDH_STEVENS_EXPONENT_COUNT);
+    if (is_ok(t) == 0) { return Err(v); }
+    return Ok(v);
+}

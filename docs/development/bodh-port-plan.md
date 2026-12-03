@@ -25,7 +25,8 @@
 > math check, [`port-parity.md`](port-parity.md) §0–2), and **part 3** (steps 8–10: `scripts/gates.sh` on three
 > targets, the correctly rounded primitives vendored and verified, the probes, the upstream drafts). **M0 is
 > complete.** **M1 is complete** (parts 1, 2, 3a and 3b: the error codes and validators, the Rust f64 surface, the
-> work-table pool, and serde_json's JSON written and read, [`state.md`](state.md)); next is M2.
+> work-table pool, and serde_json's JSON written and read, [`state.md`](state.md)). **M2 part 1 is done**
+> (psychophysics, [`port-parity.md`](port-parity.md) §5a); next is part 2, learning.
 
 | Thing | Value | Source |
 |---|---|---|
@@ -292,7 +293,7 @@ the bound (tanmatra's rule). These are the 1.1.0 tests' sources, carried and wid
 | M1 | `error.rs` | 68 | — | 8 | — | `src/error.cyr`, `src/validate.cyr` |
 | M1 | `math.rs` | 66 | (private) | 4 | all | folded into `src/mathx.cyr` |
 | M1 | `lib.rs` + the 5 public consts | 22 | (consts) | — | — | `src/constants.cyr` (generated) |
-| M2 | `psychophysics.rs` | 106 | 10 | 24 | ln, log2, powf | `src/psychophysics.cyr` |
+| M2 | `psychophysics.rs` | 106 | 10 | 24 | ln, log2, powf | `src/psychophysics_data.cyr` (generated), `src/psychophysics.cyr` ✅ |
 | M2 | `learning.rs` | 76 | 6 | 18 | exp, powf, powi | `src/learning.cyr` |
 | M2 | `decision.rs` | 95 | 6 | 24 | powf | `src/decision.cyr` |
 | M2 | `irt.rs` | 107 | 9 | 23 | exp, sqrt | `src/irt.cyr` |
@@ -630,7 +631,7 @@ struct calls, and `f64_parse` dropping exponent digits.
 |---|---|---|---|---|---|
 | M0 Freeze, scaffold, oracle, probes | ✅ done 2026-12-02 (parts 1–3: steps 0–10; `scripts/gates.sh` green in 127 s) | constants 60, math 21,303: all 21,363 ok on ELF, `--bounds`, PE and aarch64, class C at 0 ulp on `src/crmath.cyr`; `cr_verify.py` 7,748,227 arguments per target, 0 mismatches | — | Rust column recorded: 48 rows on 1.1.0's sources (`rust-old/bench-history.csv`, `8a18564`) | D1–D13 accepted (ADR 0001); ADRs 0002–0004 written; the run was under load, so the record takes the faster of two runs of the same sources (`state.md`) |
 | M1 Foundation | ✅ done 2026-12-02: parts 1 (errors, validators, the f64 surface), 2 (the work-table pool), 3a (JSON writers) and 3b (JSON readers) | error 1,638 and json 17,256 (A; 9,831 documents read); corpus 40,248 ok and 9 accepted (ADR 0002 row 16) on three targets | 12 of 12 | Cyrius-only: the primitives 46–138 ns; JSON writes 0.09–4.4 µs, reads 0.52–4.0 µs | `scripts/rust_test_ledger.py`, `scripts/surface_parity.py` in the gates; the readers fuzzed (`tests/bodh.fcyr`) |
-| M2 Closed forms | ⬜ planned | — | 109 | — | |
+| M2 Closed forms | 🟡 part 1 of 5 done 2026-12-02 (psychophysics) | psychophysics 19,160 (C, B, A), from two models, the second written by a separate agent; corpus 59,020 ok and 397 accepted (ADR 0002 rows 8 and 16) on three targets | 24 of 109 | 5 of 5 psychophysics twins, 5.0–22.9× Rust (`docs/benchmarks-rust-v-cyrius.md`) | enums and their tables generated (`emit/datafile.py`); P7 for the closed forms (`scripts/probes/p7_closed_forms.py`): the log forms lose accuracy where their result nears 0, 2.1 candidates |
 | M3 Cognition and memory | ⬜ planned | — | 86 | — | |
 | M4 Inference and measurement | ⬜ planned | — | 67 | — | |
 | M5 Affect, motivation, social | ⬜ planned | — | 116 | — | |

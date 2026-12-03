@@ -24,11 +24,12 @@ package, no numpy, no mpmath, no Rust toolchain. The corpus takes under a second
 
 | File | Role |
 |---|---|
-| `gen.py` | Writes `tests/golden/<module>.tsv` and `modules.txt`, plus `src/constants.cyr` and `tests/constants_rows.cyr`. Checks freshness (`--check`) and the digests |
-| `emit/m_<module>.py` | One per module: its input grid and its outputs from the first model |
+| `gen.py` | Writes `tests/golden/<module>.tsv` and `modules.txt`, plus the generated Cyrius sources: `src/constants.cyr`, `tests/constants_rows.cyr`, and a science module's `src/<module>_data.cyr`. Checks freshness (`--check`) and the digests |
+| `emit/m_<module>.py` | One per module: its input grid and its outputs from the first model, and (`sources()`) the Cyrius files generated from the same reading |
+| `emit/datafile.py` | A module's fieldless enums (members in declaration order, serde names) and their `match self` literal tables, generated into `src/<module>_data.cyr` |
 | `emit/semantics.py` | The first model of Rust's f64 semantics (max / min / clamp, the −0.0 sum, `usize as f64`, f32 arithmetic) |
 | `emit/tsv.py`, `emit/grids.py` | The format-1 codec, and the deterministic grids (from pramana's) |
-| `rustsrc.py` | The first reading of `rust-old/src`: library code without tests or comments, every `const`, every std constant named |
+| `rustsrc.py` | The first reading of `rust-old/src`: library code without tests or comments, every `const`, every std constant named, each fieldless enum's variants and docs, and each `match self` table of f64 literals |
 | `validate.py` | The second reading and model of every row, written apart from the first with other methods (port plan §3.2). Refuses a correction overlay (`*.cr.tsv`) |
 | `mpfr_ref.py` | The MPFR binding: binary64 results correctly rounded, subnormals and overflow included |
 | `cr_verify.py` | The dense sweep of `src/crmath.cyr` (exp, ln, pow, atan2, tanh, log1p, log2) against MPFR on three targets: about 10⁶ arguments per function, the accurate path forced on 10⁵, the vendored thresholds recomputed (from ushma's) |
@@ -44,6 +45,9 @@ value, not a libm's bits, any host gives the same bytes; the header names no lib
 |---|---|---|
 | `constants.tsv` | 60 | every `const` of `rust-old/src`'s library code (decision's 5 TK92 values; the AS241 coefficients, local to `perception::probit`) and the 7 Rust std float constants it names; class A |
 | `math.tsv` | 21,303 | every f64 primitive bodh calls (port plan §8.1), over special values, binade sweeps and bodh's argument ranges: C (exp, ln, ln_1p, log2, powf, tanh, atan2, and plan D5's `powi` as the correctly rounded pow), B (`powi2` = `x · x`), A (sqrt, abs, max, min, clamp, clamp01, is_finite / is_nan / is_normal, the −0.0 `sum`, `usize as f64`, `usize::saturating_add`, f32 `+` and `-`) |
+| `error.tsv` | 1,638 | M1 part 1: BodhError's variants and Display texts, and the validators and `finite_result` over the special values; class A |
+| `json.tsv` | 17,256 | M1 part 3: serde_json's text for every scalar kind (7,425, proved by validate.py), and 9,831 documents read as f64, f32, usize, Vec<f64>, BodhError and two harness shapes; class A. The 9 bayan refuses whole name ADR 0002 row 16 |
+| `psychophysics.tsv` | 19,160 | M2 part 1: 1.1.0's psychophysics.rs over 16 edges per argument, its own test cases, the branch points ±1 ulp and seeded calls: C (weber_fechner, stevens_power_law, the Fitts and Hick forms), B (weber_fraction), A (StevensExponent's table and its JSON, written and read). The hicks rows with a usize at or past 2⁶³ name ADR 0002 row 8 |
 | `modules.txt` | — | the module list the harness replays |
 
 ## Format 1

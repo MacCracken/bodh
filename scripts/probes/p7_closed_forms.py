@@ -1,0 +1,285 @@
+"""Probe P7 for M2's closed forms (port plan D4, ADR 0003 item 5): how accurate each composite function is.
+
+Class C holds the port to 1.1.0's operation order on correctly rounded primitives, at 0 ulp. This probe asks how far
+that value is from the true value of the formula the function names, evaluated at 256 bits from the same binary64
+inputs: `k · ln(S / S0)`, not ln of the rounded quotient. The port's values are the golden rows'
+(tests/golden/<module>.tsv: the parity harness holds the port to them bit for bit, over the full binary64 range), the
+model's values over a study's range of inputs, and dedicated sweeps where a result nears 0 and a rounding before the last
+primitive dominates. Bounds are measured, not gated (D4): a function
+worse than a few ulp is a 2.1 candidate.
+
+    python3 -I -B scripts/probes/p7_closed_forms.py [module ...]     # default: every module listed below
+
+Part 1 (M2): psychophysics. Each later part adds its module's truths."""
+import ctypes
+import math
+import struct
+import sys
+from pathlib import Path
+
+sys.dont_write_bytecode = True
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "scripts" / "golden"))
+import mpfr_ref  # noqa: E402
+from emit import m_psychophysics as PSY  # noqa: E402  (the model: 1.1.0's order, MPFR primitives)
+
+# ── MPFR at 256 bits ──
+
+_m = mpfr_ref._m
+_T = ctypes.c_byte * 32
+_P = ctypes.c_void_p
+B = ctypes.byref
+R = 0
+PREC = 256
+for name, args in (("log", [_P, _P, ctypes.c_int]), ("log2", [_P, _P, ctypes.c_int]),
+                   ("pow", [_P, _P, _P, ctypes.c_int]), ("mul", [_P, _P, _P, ctypes.c_int]),
+                   ("div", [_P, _P, _P, ctypes.c_int]), ("add", [_P, _P, _P, ctypes.c_int]),
+                   ("sub", [_P, _P, _P, ctypes.c_int]), ("mul_2si", [_P, _P, ctypes.c_long, ctypes.c_int]),
+                   ("set_ui", [_P, ctypes.c_ulong, ctypes.c_int]), ("set_str", [_P, ctypes.c_char_p, ctypes.c_int,
+                                                                               ctypes.c_int])):
+    getattr(_m, "mpfr_" + name).argtypes = args
+_m.mpfr_get_emin_min.restype = ctypes.c_long
+_m.mpfr_get_emax_max.restype = ctypes.c_long
+_REGS = [_T() for _ in range(8)]
+for _v in _REGS:
+    _m.mpfr_init2(B(_v), PREC)
+
+
+class Wide:
+    """A register file of 256-bit MPFR numbers with the exponent range opened up, for the truths."""
+
+    def __enter__(self):
+        _m.mpfr_set_emin(_m.mpfr_get_emin_min())
+        _m.mpfr_set_emax(_m.mpfr_get_emax_max())
+        return self
+
+    def __exit__(self, *exc):
+        _m.mpfr_set_emin(-1073)
+        _m.mpfr_set_emax(1024)
+
+    @staticmethod
+    def d(k, x):
+        _m.mpfr_set_d(B(_REGS[k]), x, R)
+
+    @staticmethod
+    def u(k, n):
+        _m.mpfr_set_str(B(_REGS[k]), str(n).encode(), 10, R)
+
+    @staticmethod
+    def op(name, dst, a, b=None):
+        if b is None:
+            getattr(_m, "mpfr_" + name)(B(_REGS[dst]), B(_REGS[a]), R)
+        else:
+            getattr(_m, "mpfr_" + name)(B(_REGS[dst]), B(_REGS[a]), B(_REGS[b]), R)
+
+    @staticmethod
+    def ulps(k, got):
+        """(got − register k) in ulps of the register's value rounded to binary64; None when that is 0 or ±∞."""
+        truth = _m.mpfr_get_d(B(_REGS[k]), R)
+        if truth == 0.0 or math.isinf(truth):
+            return None, truth
+        e = max(math.frexp(abs(truth))[1] - 53, -1074)
+        _m.mpfr_set_d(B(_REGS[7]), got, R)
+        _m.mpfr_sub(B(_REGS[7]), B(_REGS[7]), B(_REGS[k]), R)
+        _m.mpfr_mul_2si(B(_REGS[7]), B(_REGS[7]), -e, R)
+        return _m.mpfr_get_d(B(_REGS[7]), R), truth
+
+
+# ── the truths: register 0 gets the formula's exact value ──
+
+def t_weber_fechner(s, r, k):                    # k · ln(S / S0) = k · (ln S − ln S0)
+    W.d(1, s); W.d(2, r); W.d(3, k)
+    W.op("log", 1, 1); W.op("log", 2, 2); W.op("sub", 0, 1, 2); W.op("mul", 0, 0, 3)
+
+
+def t_stevens(s, k, n):                          # k · S^n
+    W.d(1, s); W.d(2, k); W.d(3, n)
+    W.op("pow", 0, 1, 3); W.op("mul", 0, 0, 2)
+
+
+def _id(d, w, shannon):                          # register 4: log2(2D / W) or log2(D / W + 1)
+    W.d(1, d); W.d(2, w)
+    W.op("div", 4, 1, 2)
+    if shannon:
+        _m.mpfr_set_ui(B(_REGS[5]), 1, R)
+        W.op("add", 4, 4, 5)
+    else:
+        _m.mpfr_mul_2si(B(_REGS[4]), B(_REGS[4]), 1, R)
+    W.op("log2", 4, 4)
+
+
+def t_fitts(d, w, shannon=False):
+    _id(d, w, shannon)
+    _m.mpfr_set_ui(B(_REGS[5]), 0, R)
+    W.op("add", 0, 4, 5)
+
+
+def t_fitts_full(d, w, a, b, shannon=False):     # a + b · ID
+    _id(d, w, shannon)
+    W.d(5, a); W.d(6, b)
+    W.op("mul", 0, 4, 6); W.op("add", 0, 0, 5)
+
+
+def t_hicks(n, b, a=None):                       # b · log2(n), plus a
+    W.u(1, n); W.d(2, b)
+    W.op("log2", 1, 1); W.op("mul", 0, 1, 2)
+    if a is not None:
+        W.d(3, a)
+        W.op("add", 0, 0, 3)
+
+
+W = Wide()
+
+
+# ── inputs: the golden rows, and sweeps near a zero result ──
+
+def golden(module):
+    """{fn: [(inputs, output)]} for the Ok rows with a finite output."""
+    out = {}
+    path = ROOT / "tests" / "golden" / f"{module}.tsv"
+    for line in path.read_text(encoding="utf-8").split("\n")[5:]:
+        if not line:
+            continue
+        fn, cls, ins, outs, _ = line.split("\t")
+        if not outs.startswith("f:") or " " in outs:
+            continue
+        y = struct.unpack("<d", struct.pack("<Q", int(outs[2:], 16)))[0]
+        if not math.isfinite(y):
+            continue
+        args = []
+        for t in ins.split(" "):
+            if t.startswith("f:"):
+                args.append(struct.unpack("<d", struct.pack("<Q", int(t[2:], 16)))[0])
+            elif t.startswith("i:"):
+                args.append(int(t[2:]) & ((1 << 64) - 1))
+            else:
+                args = None
+                break
+        if args is not None:
+            out.setdefault(fn.split("::", 1)[1], []).append((tuple(args), y))
+    return out
+
+
+def study_range():
+    """Inputs of a study's range, 20,000 a function (a seeded random.Random: a measurement, not a golden grid): stimuli and
+    references across eight decades, Fitts distances and widths in pixels, intercepts and slopes in seconds."""
+    import random
+    g = random.Random(0x70C1)
+
+    def lu(lo, hi):
+        return 10.0 ** g.uniform(lo, hi)
+
+    n = 20000
+    return {
+        "weber_fechner": [((lu(-2, 6), lu(-2, 6), g.uniform(0.1, 30.0)), None) for _ in range(n)],
+        "stevens_power_law": [((lu(-3, 5), g.uniform(0.1, 10.0), g.uniform(0.3, 3.5)), None) for _ in range(n)],
+        "fitts_law": [((lu(0, 3.3), lu(0, 2.3)), None) for _ in range(n)],
+        "fitts_law_shannon": [((lu(-0.3, 3.3), lu(0, 2.3)), None) for _ in range(n)],
+        "fitts_law_full": [((lu(0, 3.3), lu(0, 2.3), g.uniform(0.0, 0.5), g.uniform(0.05, 0.3)), None)
+                           for _ in range(n)],
+        "fitts_law_shannon_full": [((lu(-0.3, 3.3), lu(0, 2.3), g.uniform(0.0, 0.5), g.uniform(0.05, 0.3)), None)
+                                   for _ in range(n)],
+        "hicks_law": [((g.randint(1, 64), g.uniform(0.05, 0.3)), None) for _ in range(n)],
+        "hicks_law_full": [((g.randint(1, 64), g.uniform(0.1, 0.5), g.uniform(0.05, 0.3)), None) for _ in range(n)],
+    }
+
+
+def near_one(k):
+    """1 + j·2^-k for small j: a ratio whose log nears 0."""
+    return [1.0 + j * 2.0 ** -k for j in (1, 3, -1, 7)] if k < 53 else [1.0]
+
+
+def sweeps_psychophysics():
+    """Where a result nears 0, the quotient's rounding before the log dominates: S / S0, 2D / W and D / W + 1 near 1."""
+    wf, fl, sh, shf = [], [], [], []
+    for k in range(1, 53):
+        for x in near_one(k):
+            wf.append(((x * 3.0, 3.0, 1.0), None))
+            wf.append(((x, 1.0, 1.0), None))
+            fl.append(((x * 5.0, 10.0), None))
+    for k in range(1, 70):
+        for w in (1.0, 3.0, 10.0):
+            sh.append(((w * 2.0 ** -k, w), None))
+            shf.append(((w * 2.0 ** -k, w, 0.1, 0.05), None))
+    return {"weber_fechner": wf, "fitts_law": fl, "fitts_law_shannon": sh, "fitts_law_shannon_full": shf}
+
+
+MODEL = {
+    "weber_fechner": (PSY.weber_fechner, t_weber_fechner),
+    "stevens_power_law": (PSY.stevens_power_law, t_stevens),
+    "fitts_law": (PSY.fitts_law, lambda d, w: t_fitts(d, w)),
+    "fitts_law_shannon": (PSY.fitts_law_shannon, lambda d, w: t_fitts(d, w, True)),
+    "fitts_law_full": (PSY.fitts_law_full, lambda d, w, a, b: t_fitts_full(d, w, a, b)),
+    "fitts_law_shannon_full": (PSY.fitts_law_shannon_full, lambda d, w, a, b: t_fitts_full(d, w, a, b, True)),
+    "hicks_law": (PSY.hicks_law, lambda n, b: t_hicks(n, b)),
+    "hicks_law_full": (PSY.hicks_law_full, lambda n, a, b: t_hicks(n, b, a)),
+}
+
+
+def measure(name, cases):
+    model, truth = MODEL[name]
+    errs, zero_truth = [], 0
+    with W:
+        for args, y in cases:
+            if y is None:
+                try:
+                    y = model(*args)
+                except PSY.Refusal:
+                    continue
+                if not math.isfinite(y):
+                    continue
+            truth(*args)
+            err, t = W.ulps(0, y)
+            if err is None:
+                zero_truth += (t == 0.0 and y != 0.0)
+                continue
+            errs.append((abs(err), args, y, t))
+    return errs, zero_truth
+
+
+def report(name, tag, errs, zero_truth):
+    if not errs:
+        print(f"  {name:24} {tag:28} no finite non-zero results")
+        return 0.0
+    errs.sort(key=lambda e: e[0])
+    n = len(errs)
+    cr = sum(1 for e in errs if e[0] <= 0.5)
+    le1 = sum(1 for e in errs if e[0] <= 1.0)
+    le2 = sum(1 for e in errs if e[0] <= 2.0)
+    mx = errs[-1]
+    big = f"{mx[0]:.3g}" if mx[0] < 1e6 else f"{mx[0]:.2e}"
+    zt = f"; {zero_truth} with a true 0 and a non-zero result" if zero_truth else ""
+    print(f"  {name:24} {tag:28} {n:6}: max {big} ulp at {mx[1]!r}; correctly rounded {100 * cr / n:.1f} %, "
+          f"<= 1 ulp {100 * le1 / n:.1f} %, <= 2 ulp {100 * le2 / n:.1f} %{zt}")
+    return mx[0]
+
+
+def psychophysics():
+    rows = golden("psychophysics")
+    study = study_range()
+    sweeps = sweeps_psychophysics()
+    for name in MODEL:
+        errs, zt = measure(name, study[name])
+        report(name, "a study's range", errs, zt)
+        errs, zt = measure(name, rows.get(name, []))
+        report(name, "golden rows (full range)", errs, zt)
+        if name in sweeps:
+            errs, zt = measure(name, sweeps[name])
+            report(name, "result near 0 (sweep)", errs, zt)
+
+
+MODULES = {"psychophysics": psychophysics}
+
+
+def main(argv):
+    which = argv[1:] or list(MODULES)
+    print(f"P7: 1.1.0's closed forms on correctly rounded primitives, against the formula at {PREC} bits "
+          f"(MPFR {mpfr_ref.VERSION})")
+    for m in which:
+        print(f"== {m}")
+        MODULES[m]()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

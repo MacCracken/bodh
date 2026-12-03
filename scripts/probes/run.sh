@@ -2,7 +2,8 @@
 # The M0 probes (port plan §5 step 9), every target, one at a time (never two wine or qemu processes at once). Written
 # up in docs/development/port-parity.md §3. P4 (Rust's f64 semantics) is the parity harness's math module and P5 (the
 # correctly rounded primitives) is scripts/golden/cr_verify.py; both run from scripts/gates.sh. P6 (JSON) moves to M1
-# with the printer. P7 (the probit's accuracy) is a five-minute measurement, run with --all.
+# with the printer. P7 (the probit's accuracy, and from M2 each closed form's) is a five-minute measurement, run with
+# --all.
 #
 #   bash scripts/probes/run.sh            # P1, the small-struct Result repro, P2, P3, P8
 #   bash scripts/probes/run.sh --all      # and P7
@@ -63,9 +64,11 @@ rc=$?
 echo "$res" | grep -E '^p8 '
 if [ "$rc" -eq 0 ]; then echo "probe p8: ok"; else echo "$res" | tail -3; echo "probe p8: FAIL"; fails=$((fails + 1)); fi
 
-# P7: the probit's accuracy against Φ⁻¹ at 256 bits (a measurement; never fails the run).
+# P7: the probit's accuracy against Φ⁻¹ at 256 bits, and each M2 closed form's against its formula (measurements; they
+# never fail the run). p7_closed_forms.py reads tests/golden/, so generate the corpus first.
 if [ "${1:-}" = "--all" ]; then
     python3 -I -B scripts/probes/p7_probit.py | sed 's/^/probe p7: /'
+    python3 -I -B scripts/probes/p7_closed_forms.py | sed 's/^/probe p7: /'
 fi
 
 if [ "$fails" -eq 0 ]; then echo "probes: ok"; else echo "probes: FAIL ($fails)"; fi

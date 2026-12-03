@@ -1,5 +1,6 @@
 # bodh.fcyr — the fuzz harness for the JSON readers (M1 part 3b): src/json.cyr's readers for each kind bodh 1.1.0's
-# types hold (f64, f32, usize, Vec<f64>, a struct of all four, a unit-variant enum) and bdh_err_from_json, on documents
+# types hold (f64, f32, usize, Vec<f64>, a struct of all four, a unit-variant enum), bdh_err_from_json, and each
+# science type's reader as its module lands (M2 part 1: StevensExponent), on documents
 # mutated from a valid one by a seeded xorshift (a bit flipped, a byte dropped or inserted from JSON's alphabet, a span
 # doubled, the text cut, another seed spliced in, deep nesting). pramana 2.0.1's tests/pramana.fcyr, cut to bodh's
 # readers.
@@ -15,7 +16,7 @@
 
 include "tests/lib.cyr"
 
-var FZ_KINDS = 7;
+var FZ_KINDS = 8;
 var FZ_OUT = 768;
 var fz_x = 88172645463325252;
 var fz_fail = 0;
@@ -91,6 +92,12 @@ fn fz_dec(k, buf, n, out): i64 {
     if (k == 3) { return _bdh_json_decode(buf, n, &fz_cb_vec, out); }
     if (k == 4) { return _bdh_json_decode(buf, n, &fz_cb_probe, out); }
     if (k == 5) { return _bdh_json_decode(buf, n, &fz_cb_level, out); }
+    if (k == 7) {
+        var st, sv = bdh_stevens_exponent_from_json(buf, n);
+        if (is_ok(st) == 0) { return sv; }
+        store64(out, sv);
+        return BDH_ERR_NONE;
+    }
     var t, c = bdh_err_from_json(buf, n);
     if (is_ok(t) == 0) { return c; }
     store64(out, c);
@@ -129,6 +136,7 @@ fn fz_enc(k, out, sb): i64 {
         return e;
     }
     if (k == 5) { return _bdh_json_w_unit_variant(sb, fz_level_name(load64(out))); }
+    if (k == 7) { return bdh_stevens_exponent_to_json(load64(out), sb); }
     return bdh_err_to_json(load64(out), sb);
 }
 
@@ -141,6 +149,7 @@ fn fz_seed(k): i64 {
     if (k == 3) { return "[1.5,-0.0,2e300,5e-324,  7]"; }
     if (k == 4) { return "{\"a\":0.5,\"b\":0.1,\"n\":7,\"v\":[1,2.5],\"zz\":{\"k\":[true,null,\"\\u00e9\"]}}"; }
     if (k == 5) { return "{\"High\":null}"; }
+    if (k == 7) { return "{ \"ElectricShock\" : null }"; }
     return "{\"ComputationError\":\"overflow \\u00e9 \\ud83d\\ude00\"}";
 }
 

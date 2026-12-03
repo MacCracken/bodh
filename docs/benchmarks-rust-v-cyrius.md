@@ -1,0 +1,74 @@
+# bodh: Rust 1.1.0 against the Cyrius port, benchmark by benchmark
+
+Every one of 1.1.0's 48 criterion benches (`rust-old/benches/benchmarks.rs`) gets a Cyrius twin with the same name and
+arguments, in its module's milestone (port plan §4.1, §9). Speed is **measured, not gated**: the port runs every
+transcendental through a correctly rounded primitive (ADR 0003), where Rust calls glibc's, so the closed forms land at
+several times Rust's time. A slow row is a finding, filed with its numbers; the shared answer is a faster correctly
+rounded tier upstream (ganita, ledger L1).
+
+**The Rust column** is 1.1.0's sources (`rust-old/bench-history.csv`): per benchmark, the faster of the run labelled
+`8a18564` (2026-12-02, taken under machine load) and the run labelled `a3192c6-dirty` at 2026-12-01T23:07:05Z, the
+same sources before the 1.1.0 commit (`state.md`, M0 step 0). criterion's point estimate, rustc 1.100.0, x86_64.
+
+**The Cyrius column** is `cyrius bench tests/<module>.bcyr` on the same machine: the mean of 10⁶ calls in one timed
+batch, x86_64 ELF, Cyrius 6.7.18. Each twin keeps its result live (the Rust bench's `black_box`). Ratios are Cyrius ÷
+Rust.
+
+| Benchmark | Milestone | Rust (ns) | Cyrius (ns) | Ratio |
+|---|---|---|---|---|
+| `attention/attentional_blink` | M3 | 7.02 | — | — |
+| `attention/posner_cueing_rt` | M3 | 3.26 | — | — |
+| `attention/visual_search_rt` | M3 | 3.49 | — | — |
+| `bayesian/bayes_posterior` | M4 | 6.19 | — | — |
+| `bayesian/conservative_updating` | M4 | 27.84 | — | — |
+| `bayesian/sequential_update` | M4 | 23.46 | — | — |
+| `bridge/t_statistic_to_d_prime` | M2 | 3.31 | — | — |
+| `bridge/z_score_to_valence` | M2 | 12.12 | — | — |
+| `cognition/attention_bottleneck` | M3 | 42.15 | — | — |
+| `cognition/cognitive_load` | M3 | 11.63 | — | — |
+| `cognition/nback_accuracy` | M3 | 7.30 | — | — |
+| `decision/expected_utility` | M2 | 10.97 | — | — |
+| `decision/probability_weighting` | M2 | 48.21 | — | — |
+| `decision/prospect_theory_value` | M2 | 15.53 | — | — |
+| `emotion/appraise` | M5 | 6.44 | — | — |
+| `emotion/classify_emotion` | M5 | 13.46 | — | — |
+| `emotion/yerkes_dodson` | M5 | 2.78 | — | — |
+| `irt/item_information_2pl` | M2 | 5.37 | — | — |
+| `irt/item_information_3pl` | M2 | 16.96 | — | — |
+| `irt/rasch_probability` | M2 | 6.13 | — | — |
+| `irt/test_information_2pl` | M2 | 39.10 | — | — |
+| `irt/three_pl_probability` | M2 | 12.02 | — | — |
+| `learning/ebbinghaus_forgetting` | M2 | 5.76 | — | — |
+| `learning/power_law_of_practice` | M2 | 14.19 | — | — |
+| `learning/rescorla_wagner` | M2 | 2.88 | — | — |
+| `memory/base_level_activation` | M3 | 76.35 | — | — |
+| `memory/encoding_strength` | M3 | 2.23 | — | — |
+| `memory/retrieval_latency` | M3 | 6.67 | — | — |
+| `memory/retrieval_probability` | M3 | 7.57 | — | — |
+| `memory/spreading_activation` | M3 | 9.51 | — | — |
+| `motivation/flow_state` | M5 | 2.39 | — | — |
+| `motivation/goal_gradient` | M5 | 3.23 | — | — |
+| `perception/criterion_c` | M4 | 17.73 | — | — |
+| `perception/d_prime` | M4 | 14.68 | — | — |
+| `psychometrics/cronbachs_alpha` | M4 | 118.70 | — | — |
+| `psychometrics/profile_distance` | M4 | 2.17 | — | — |
+| `psychometrics/split_half_reliability_10x50` | M4 | 255.07 | — | — |
+| `psychophysics/fitts_law` | M2 | 5.59 | 35 | 6.3× |
+| `psychophysics/fitts_law_shannon` | M2 | 5.67 | 130 | 22.9× |
+| `psychophysics/hicks_law` | M2 | 5.75 | 29 | 5.0× |
+| `psychophysics/stevens_power_law` | M2 | 14.44 | 166 | 11.5× |
+| `psychophysics/weber_fechner` | M2 | 8.23 | 103 | 12.5× |
+| `social/asch_conformity` | M5 | 8.80 | — | — |
+| `social/social_impact` | M5 | 15.04 | — | — |
+| `social/social_impact_diffusion` | M5 | 14.93 | — | — |
+| `stress/burnout_risk` | M5 | 7.46 | — | — |
+| `stress/resource_depletion` | M5 | 7.84 | — | — |
+| `stress/stress_intensity` | M5 | 2.48 | — | — |
+
+## Notes by part
+
+- **M2 part 1, psychophysics** (2026-12-02): 5 of 5 twins, 5.1–22.9× Rust. Each function is a few nanoseconds of
+  arithmetic around one primitive, so the ratio is the primitive's: `fitts_law(256, 4)` is log2 of an exact power of
+  two (the primitive's fast path, 35 ns), while `fitts_law_shannon(256, 4)` is log2(65) through the full path (130 ns);
+  `weber_fechner` is one ln (103 ns) and `stevens_power_law` one pow (166 ns). The primitives alone are in
+  `tests/foundation.bcyr` (`port-parity.md` §4a).
