@@ -38,7 +38,12 @@ Milestones (plan §7):
     Q = 1 − P from the logistic of −x, and P·Q from e^−x / (1 + e^−x)²;
   - ACT-R memory near a zero result. `base_level_activation` takes ln of a rounded sum, up to 3·10⁴ ulp where the
     sum is near 1 (B near 0); `spreading_activation`'s B + Σ W·S cancels when B is negative, up to 2,010 ulp; and
-    `retrieval_probability` carries its exponent's rounding through exp, up to 16 ulp.
+    `retrieval_probability` carries its exponent's rounding through exp, up to 16 ulp;
+  - inhibition of return at its crossover. `benefit · (1 − 2σ)` cancels where σ nears ½: up to 4·10⁴ ulp in a
+    study's range, and every bit lost within 2⁻²⁰ of the crossover. The same function is `−benefit · tanh(y / 2)`
+    for y = (soa − crossover) / scale, which a correctly rounded tanh evaluates to within 2 ulp. (The attentional
+    blink near its floor, `baseline − depth · curve` near 0, also loses bits, but there the function itself is
+    ill-conditioned in its inputs: a fused multiply-add would leave exp's rounding.)
 - **Later:** the candidate additions below, each on the oracle from day one.
 
 ## v1.0 Criteria (met)

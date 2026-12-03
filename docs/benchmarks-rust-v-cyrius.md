@@ -16,9 +16,9 @@ Rust.
 
 | Benchmark | Milestone | Rust (ns) | Cyrius (ns) | Ratio |
 |---|---|---|---|---|
-| `attention/attentional_blink` | M3 | 7.02 | — | — |
-| `attention/posner_cueing_rt` | M3 | 3.26 | — | — |
-| `attention/visual_search_rt` | M3 | 3.49 | — | — |
+| `attention/attentional_blink` | M3 | 7.02 | 38 | 5.4× |
+| `attention/posner_cueing_rt` | M3 | 3.26 | 22 | 6.7× |
+| `attention/visual_search_rt` | M3 | 3.49 | 24 | 6.9× |
 | `bayesian/bayes_posterior` | M4 | 6.19 | — | — |
 | `bayesian/conservative_updating` | M4 | 27.84 | — | — |
 | `bayesian/sequential_update` | M4 | 23.46 | — | — |
@@ -104,3 +104,8 @@ Rust.
   sort brings it to 130 ns (3.1×), with the same golden rows passing.
 - **M3 part 2, memory** (2026-12-02): 5 of 5 twins, 3.9–12.5× Rust. `base_level_activation` (853 ns) is five correctly
   rounded `pow(t, −0.5)` and one `ln`.
+- **M3 part 3, attention** (2026-12-02): 3 of 3 twins, 5.4–6.9× Rust. `posner_cueing_rt` (22 ns) and
+  `visual_search_rt` (24 ns) call no primitive: their time is the call, the enum check, the validators and the Result.
+  `attentional_blink` (38 ns) is one correctly rounded `exp`; its square is the product. A range check in place of the
+  generated name function saved 2 ns on posner_cueing_rt alone and was not taken, so every module keeps one membership
+  rule. **M3 is complete: 11 of 11 twins, 3.1–12.5× Rust; 29 of 48 twins so far.**

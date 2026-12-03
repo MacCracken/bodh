@@ -31,7 +31,11 @@ Written apart from gen.py on purpose, with other methods wherever there is a cho
   by SerdeModel.struct. memory's base_level_activation takes both of 1.1.0's paths as written: the direct sum from +0.0
   under its `MIN_POSITIVE` guard, else the log-space fold (f64::max, accumulator first) and the −0.0-seeded sum through
   finite_result; ProcessingLevel's table, ChunkHistory's Vec<f64> field, the guard's constant and partial_matching's
-  similarity bounds are read with the token scanner, ChunkHistory's text proved element by element.
+  similarity bounds are read with the token scanner, ChunkHistory's text proved element by element. attention's fns
+  are matched against rust-old/src token by token (each signature, the validator calls that open its body in their
+  order, every statement modelled) and CueValidity's and SearchType's variants read likewise; its usizes are the rows'
+  u64s, attentional_blink's `math::powi(x, 2)` the correctly rounded pow(x, 2) and its `.max(0.0)` rust_maxmin_safe
+  (a −0.0 accuracy gives +0.0).
 
 Every module's rows are also checked for format: header, row count, classes, and the class each fn must have."""
 import math
@@ -45,7 +49,7 @@ sys.path.insert(0, str(HERE))
 import mpfr_ref  # noqa: E402
 
 MODULES = ["constants", "math", "error", "json", "psychophysics", "learning", "decision", "irt", "bridge",
-           "cognition", "memory"]
+           "cognition", "memory", "attention"]
 U64 = (1 << 64) - 1
 
 # ── tokens ──
@@ -3760,6 +3764,469 @@ def check_memory(root, rows, notes):
     return fails, read
 
 
+# attention.rs, one fn each, in the same manner: comparisons by f_cmp, `-x` by neg (−0.0 for +0.0), every `+ − × ÷`
+# exact and rounded once, exp MPFR's and `math::powi(x, 2)` the correctly rounded pow(x, 2) (D5). `f64::max` / `min`
+# are rust_maxmin_safe (equal operands give the second, so `(-0.0).max(0.0)` is +0.0). A usize is the row's i64 token
+# read as its u64 (`as f64` by usize_as_f64), a bool the row's `i:0` / `i:1`. attention_from_source reads, with lex:
+# the pub fns, the enums (no struct) and their variants, and for each fn its signature, the validator calls that open
+# its body, and each statement the model transcribes, every one found once and in this order.
+
+AT = "attention::"
+AT_ENUM = {"c": "CueValidity", "s": "SearchType"}       # a shape letter → the fieldless enum it takes
+AT_SOURCE = {  # fn: (its signature, the validator calls that open its body, the statements modelled, in source order)
+    "posner_cueing_rt": (
+        "pub fn posner_cueing_rt(base_rt: f64, validity: CueValidity, benefit: f64, cost: f64,) -> Result<f64> {",
+        'validate_positive(base_rt, "")?; validate_non_negative(benefit, "")?; validate_non_negative(cost, "")?;',
+        ["CueValidity::Valid => -benefit,", "CueValidity::Neutral => 0.0,", "CueValidity::Invalid => cost,",
+         "let rt = base_rt + effect;", "if rt <= 0.0 { return Err(BodhError::InvalidParameter(",
+         'finite_result(rt, "")']),
+    "orienting_effect": ("pub fn orienting_effect(benefit: f64, cost: f64) -> f64 {", "", ["{ cost + benefit }"]),
+    "inhibition_of_return": (
+        "pub fn inhibition_of_return(soa_ms: f64, benefit: f64, crossover_ms: f64, scale: f64,) -> Result<f64> {",
+        'validate_finite(soa_ms, "")?; validate_finite(benefit, "")?; validate_finite(crossover_ms, "")?; '
+        'validate_positive(scale, "")?;',
+        ["let sigmoid = 1.0 / (1.0 + math::exp(-((soa_ms - crossover_ms) / scale)));",
+         "Ok(benefit * (1.0 - 2.0 * sigmoid))"]),
+    "visual_search_rt": (
+        "pub fn visual_search_rt(search_type: SearchType, set_size: usize, base_rt: f64, per_item_ms: f64, "
+        "target_present: bool,) -> Result<f64> {",
+        'validate_non_negative(base_rt, "")?; validate_non_negative(per_item_ms, "")?;',
+        ["if set_size == 0 { return Err(BodhError::InvalidParameter(", "match search_type {",
+         "SearchType::Feature => Ok(base_rt),", "SearchType::Conjunction => {",
+         "let slope = if target_present { per_item_ms } else { per_item_ms * 2.0 };",
+         'finite_result(base_rt + slope * set_size as f64, "")']),
+    "search_slope": (
+        "pub fn search_slope(rt1: f64, set_size1: usize, rt2: f64, set_size2: usize) -> Result<f64> {",
+        'validate_finite(rt1, "")?; validate_finite(rt2, "")?;',
+        ["if set_size1 == set_size2 { return Err(BodhError::InvalidParameter(",
+         'finite_result((rt2 - rt1) / (set_size2 as f64 - set_size1 as f64), ""']),
+    "attentional_blink": (
+        "pub fn attentional_blink(lag: usize, baseline_accuracy: f64, depth: f64, blink_center: f64, spread: f64,) "
+        "-> Result<f64> {",
+        'validate_unit(baseline_accuracy, "")?; validate_non_negative(depth, "")?; validate_finite(blink_center, "")?; '
+        'validate_positive(spread, "")?;',
+        ["if lag == 0 { return Err(BodhError::InvalidParameter(", "if lag == 1 { return Ok(baseline_accuracy); }",
+         "let deviation = lag as f64 - blink_center;",
+         "let blink_curve = math::exp(-0.5 * math::powi(deviation / spread, 2));",
+         "let accuracy = baseline_accuracy - depth * blink_curve;", "Ok(accuracy.max(0.0))"]),
+    "capacity_throughput": (
+        "pub fn capacity_throughput(demand: f64, capacity: f64) -> Result<f64> {",
+        'validate_positive(demand, "")?; validate_positive(capacity, "")?;', ["Ok((capacity / demand).min(1.0))"]),
+}
+
+
+def attention_from_source(root):
+    """From rust-old/src/attention.rs's library code, with lex: the pub fns, the structs and enums by name, each enum's
+    variants (unit_enum_from_source), and each AT_SOURCE fn's signature at its `pub fn` (its parameters' types giving
+    the row's shape: f64 `f`, usize `u`, bool `b`, an enum its AT_ENUM letter), its validator calls as the first tokens
+    of its body, and its statements, each found once in the body, in order."""
+    toks = library_tokens(root, "attention")
+    pub = pub_fns(toks)
+    structs = [toks[k + 1][1] for k in range(len(toks) - 1) if toks[k] == ("id", "struct")]
+    enums = [toks[k + 1][1] for k in range(len(toks) - 1) if toks[k] == ("id", "enum")]
+    variants = {e: unit_enum_from_source(root, "attention", e, None)[0] for e in enums}
+    letter = {"f64": "f", "usize": "u", "bool": "b"} | {e: c for c, e in AT_ENUM.items()}
+    shapes = {}
+    for name, (sig, checks, stmts) in AT_SOURCE.items():
+        assert name in pub, f"no pub fn {name}"
+        k = pub[name] - 1
+        want = lex(sig)
+        assert toks[k:k + len(want)] == want, f"{name}'s signature: {' '.join(v for _t, v in toks[k:k + len(want)])}"
+        params = want[want.index(("p", "(")):want.index(("p", ")"))]
+        shapes[name] = "".join(letter[params[j + 1][1]] for j in range(len(params)) if params[j] == ("p", ":"))
+        span = fn_body(toks, name)
+        assert span[0] == k + len(want) - 1, f"{name}'s body does not follow its signature"
+        want = lex(checks)
+        assert toks[span[0] + 1:span[0] + 1 + len(want)] == want, f"{name}'s validators differ from {checks!r}"
+        at = span[0]
+        for s in stmts:
+            nxt = find_once(toks, span, lex(s), name)
+            assert nxt > at, f"{name}: `{s}` is out of order"
+            at = nxt
+    return pub, structs, enums, variants, shapes
+
+
+def at_posner_cueing_rt(base_rt, validity, benefit, cost, info):
+    v_positive(base_rt)
+    v_non_negative(benefit)
+    v_non_negative(cost)
+    info["checked"] = True
+    effect = neg(benefit) if validity == "Valid" else 0.0 if validity == "Neutral" else cost
+    rt = ieee_add(base_rt, effect, F64)                 # `base_rt + effect`
+    info["rt"] = rt
+    if f_cmp(rt, "<=", 0.0):                            # +0.0 (benefit == base_rt) is refused too
+        raise Refusal(IP)
+    return finite_result(rt)
+
+
+def at_orienting_effect(benefit, cost, info):
+    return ieee_add(cost, benefit, F64)                 # `cost + benefit`; no validation, no Result
+
+
+def at_inhibition_of_return(soa, benefit, crossover, scale, info):
+    v_finite(soa)
+    v_finite(benefit)
+    v_finite(crossover)
+    v_positive(scale)
+    info["checked"] = True
+    arg = neg(ieee_div(ieee_sub(soa, crossover), scale))          # `-((soa_ms - crossover_ms) / scale)`
+    e = exp(arg)
+    sigmoid = ieee_div(1.0, ieee_add(1.0, e, F64))
+    info.update(arg=arg, e=e, sigmoid=sigmoid)
+    return ieee_mul(benefit, ieee_sub(1.0, ieee_mul(2.0, sigmoid)))   # `benefit * (1.0 - 2.0 * sigmoid)`, no check
+
+
+def at_visual_search_rt(search_type, set_size, base_rt, per_item, present, info):
+    v_non_negative(base_rt)
+    v_non_negative(per_item)
+    info["checked"] = True
+    if set_size == 0:
+        raise Refusal(IP)
+    if search_type == "Feature":
+        return base_rt                                  # `Ok(base_rt)`, −0.0 kept
+    slope = per_item if present else ieee_mul(per_item, 2.0)
+    info["slope"] = slope
+    # `base_rt + slope * set_size as f64`: `as` binds first, then `*`, then `+`
+    return finite_result(ieee_add(base_rt, ieee_mul(slope, usize_as_f64(set_size)), F64))
+
+
+def at_search_slope(rt1, s1, rt2, s2, info):
+    v_finite(rt1)
+    v_finite(rt2)
+    info["checked"] = True
+    if s1 == s2:                                        # the usizes compared, not their f64s
+        raise Refusal(IP)
+    num = ieee_sub(rt2, rt1)
+    den = ieee_sub(usize_as_f64(s2), usize_as_f64(s1))
+    info.update(num=num, den=den)
+    return finite_result(ieee_div(num, den))
+
+
+def at_attentional_blink(lag, baseline, depth, center, spread, info):
+    v_unit(baseline)
+    v_non_negative(depth)
+    v_finite(center)
+    v_positive(spread)
+    info["checked"] = True
+    if lag == 0:
+        raise Refusal(IP)
+    if lag == 1:
+        return baseline                                 # lag-1 sparing: −0.0 kept
+    deviation = ieee_sub(usize_as_f64(lag), center)
+    q = ieee_div(deviation, spread)
+    arg = ieee_mul(neg(0.5), powi(q, 2))                # `-0.5 * math::powi(deviation / spread, 2)`
+    curve = exp(arg)
+    accuracy = ieee_sub(baseline, ieee_mul(depth, curve))
+    info.update(q=q, arg=arg, curve=curve, accuracy=accuracy)
+    return rust_maxmin_safe(True, accuracy, 0.0)        # `accuracy.max(0.0)`
+
+
+def at_capacity_throughput(demand, capacity, info):
+    v_positive(demand)
+    v_positive(capacity)
+    q = ieee_div(capacity, demand)
+    info["q"] = q
+    return rust_maxmin_safe(False, q, 1.0)              # `.min(1.0)`
+
+
+AT_FNS = {  # fn: (class, input shape, model, the error variants it can return)
+    AT + "posner_cueing_rt": ("B", "fcff", at_posner_cueing_rt, {IP, CE}),
+    AT + "orienting_effect": ("B", "ff", at_orienting_effect, set()),
+    AT + "inhibition_of_return": ("C", "ffff", at_inhibition_of_return, {IP}),
+    AT + "visual_search_rt": ("B", "suffb", at_visual_search_rt, {IP, CE}),
+    AT + "search_slope": ("B", "fufu", at_search_slope, {IP, CE}),
+    AT + "attentional_blink": ("C", "uffff", at_attentional_blink, {IP}),
+    AT + "capacity_throughput": ("B", "ff", at_capacity_throughput, {IP}),
+}
+AT_JSON = {AT + f"{e}::{m}": "A" for e in AT_ENUM.values() for m in ("to_json", "from_json")}
+AT_EDGES = {  # fn: the branch points and check-order cases the rows must reach (at_edges' names)
+    "posner_cueing_rt": ["Ok Valid", "Ok Neutral", "Ok Invalid", "rt == +0.0 refused", "rt < 0 refused",
+                         "Ok Valid, rt one ulp of base_rt", "Ok Valid, rt the least subnormal",
+                         "Ok Invalid, rt rounded down to f64::MAX", "an overflow (ComputationError)",
+                         "a validator refusal before an overflow"],
+    "orienting_effect": ["inf - inf gives NaN", "-0.0 + -0.0 gives -0.0", "finite operands overflow to inf",
+                         "a NaN operand"],
+    "inhibition_of_return": ["exp overflows (sigmoid 0, the result benefit)",
+                             "exp underflows to 0 (sigmoid 1, the result -benefit)",
+                             "sigmoid 1 from a subnormal exp", "the exact crossover, benefit > 0 (+0.0)",
+                             "the exact crossover, benefit < 0 (-0.0)", "exp rounds to 1 off the crossover (±0.0)",
+                             "soa_ms - crossover_ms overflows", "an exponent of -inf (sigmoid 1)",
+                             "an exponent of +inf (sigmoid 0)"],
+    "visual_search_rt": ["Ok Feature present", "Ok Feature absent", "Ok Conjunction present", "Ok Conjunction absent",
+                         "Feature keeps base_rt -0.0", "a Conjunction -0.0 result", "an inexact `set_size as f64`",
+                         "an overflow (ComputationError), target present",
+                         "an overflow (ComputationError), target absent", "per_item_ms * 2.0 overflows",
+                         "Feature refuses set_size 0", "Conjunction refuses set_size 0",
+                         "Feature refuses a bad per_item_ms", "a validator refusal before an overflow"],
+    "search_slope": ["equal sizes refused", "sizes that differ convert to one f64", "0 / 0 from sizes that differ",
+                     "rt2 - rt1 overflows", "Ok, set_size1 > set_size2", "Ok, an inexact `as f64`", "a -0.0 slope",
+                     "a non-finite rt refused, the sizes differ"],
+    "attentional_blink": ["lag 0 refused", "lag 1 sparing", "lag 1 sparing keeps baseline -0.0",
+                          "a validator refusal at lag 1", "accuracy < 0 floored to +0.0", "accuracy exactly +0.0",
+                          "accuracy -0.0 made +0.0 by max", "exp underflows to 0 (the Gaussian)",
+                          "an exp result below 1 (a blink)", "lag == blink_center (exp 1)", "depth 0 (no blink)",
+                          "an inexact `lag as f64`", "deviation / spread overflows"],
+    "capacity_throughput": ["capacity / demand exactly 1", "capacity / demand 1 - 2^-53",
+                            "capacity / demand 1 + 2^-52", "capacity / demand overflows (min gives 1)",
+                            "capacity / demand subnormal", "capacity / demand underflows to 0"],
+}
+
+
+def at_args(fn, ins):
+    """The row's inputs as the model's arguments, or None when they are not the fn's shape: `f` an f64, `u` a usize (an
+    i64 token, read as its u64), `b` a bool (`i:0` / `i:1`), `c` / `s` a CueValidity / SearchType variant read from
+    rust-old/src (UNIT_ENUMS)."""
+    shape = AT_FNS[fn][1]
+    if len(ins) != len(shape):
+        return None
+    args = []
+    for c, x in zip(shape, ins):
+        if c == "f" and isinstance(x, float):
+            args.append(x)
+        elif c == "u" and type(x) is int and -(1 << 63) <= x < 1 << 63:
+            args.append(x & U64)
+        elif c == "b" and type(x) is int and x in (0, 1):
+            args.append(x == 1)
+        elif c in AT_ENUM and isinstance(x, str) and x.startswith(f"e:{AT_ENUM[c]}.") \
+                and x[len(AT_ENUM[c]) + 3:] in UNIT_ENUMS[AT_ENUM[c]]:
+            args.append(x[len(AT_ENUM[c]) + 3:])
+        else:
+            return None
+    return args
+
+
+def at_edges(name, args, outcome, want, info):
+    """The AT_EDGES names one row reaches. `checked` is set once a fn's validators pass, so a refusal without it is a
+    validator's, and the check-order cases are the rows where a later check would also have fired."""
+    e, checked, ok = set(), info.get("checked", False), outcome == "ok"
+    one = bits(1.0)
+    if name == "posner_cueing_rt":
+        base_rt, validity, benefit, cost = args
+        if ok:
+            e.add(f"Ok {validity}")
+            if validity == "Valid" and 0.0 < benefit < base_rt and bits(base_rt) - bits(benefit) == 1:
+                e.add("Ok Valid, rt one ulp of base_rt")
+            if validity == "Valid" and bits(want) == 1:
+                e.add("Ok Valid, rt the least subnormal")
+            if validity == "Invalid" and want == sys.float_info.max \
+                    and Fraction(base_rt) + Fraction(cost) > Fraction(want):
+                e.add("Ok Invalid, rt rounded down to f64::MAX")
+        elif outcome == IP and checked:
+            e.add("rt == +0.0 refused" if bits(info["rt"]) == 0 else "rt < 0 refused")
+        elif outcome == CE:
+            e.add("an overflow (ComputationError)")
+        elif validity == "Invalid" and is_finite_b(bits(base_rt)) and is_finite_b(bits(cost)) \
+                and math.isinf(ieee_add(base_rt, cost, F64)):
+            e.add("a validator refusal before an overflow")
+    elif name == "orienting_effect":
+        benefit, cost = args
+        if want != want and math.isinf(benefit) and math.isinf(cost):
+            e.add("inf - inf gives NaN")
+        if bits(want) == SIGN:
+            e.add("-0.0 + -0.0 gives -0.0")
+        if math.isinf(want) and math.isfinite(benefit) and math.isfinite(cost):
+            e.add("finite operands overflow to inf")
+        if benefit != benefit or cost != cost:
+            e.add("a NaN operand")
+    elif name == "inhibition_of_return" and ok:
+        soa, benefit, crossover, _scale = args
+        arg, ex, sig = info["arg"], info["e"], info["sigmoid"]
+        if math.isinf(arg):
+            e.add(f"an exponent of {'-inf (sigmoid 1)' if arg < 0 else '+inf (sigmoid 0)'}")
+            if math.isinf(ieee_sub(soa, crossover)):
+                e.add("soa_ms - crossover_ms overflows")
+        elif math.isinf(ex) and sig == 0.0 and same(want, benefit):
+            e.add("exp overflows (sigmoid 0, the result benefit)")
+        elif ex == 0.0 and sig == 1.0 and same(want, neg(benefit)):
+            e.add("exp underflows to 0 (sigmoid 1, the result -benefit)")
+        elif 0 < bits(ex) < 1 << 52 and sig == 1.0:
+            e.add("sigmoid 1 from a subnormal exp")
+        if sig == 0.5 and benefit != 0.0 and Fraction(soa) == Fraction(crossover):
+            e.add(f"the exact crossover, benefit {'> 0 (+0.0)' if bits(want) == 0 else '< 0 (-0.0)'}")
+        elif sig == 0.5 and benefit != 0.0:
+            e.add("exp rounds to 1 off the crossover (±0.0)")
+    elif name == "visual_search_rt":
+        search_type, set_size, base_rt, per_item, present = args
+        where = "present" if present else "absent"
+        if ok:
+            e.add(f"Ok {search_type} {where}")
+            if bits(want) == SIGN:
+                e.add("Feature keeps base_rt -0.0" if search_type == "Feature" else "a Conjunction -0.0 result")
+            if search_type == "Conjunction" and Fraction(usize_as_f64(set_size)) != set_size:
+                e.add("an inexact `set_size as f64`")
+        elif outcome == CE:
+            e.add(f"an overflow (ComputationError), target {where}")
+            if math.isinf(info["slope"]):
+                e.add("per_item_ms * 2.0 overflows")
+        elif checked:
+            e.add(f"{search_type} refuses set_size 0")
+        elif search_type == "Feature" and is_finite_b(bits(base_rt)) and f_cmp(base_rt, ">=", 0.0):
+            e.add("Feature refuses a bad per_item_ms")             # Feature never reads it, but its check runs first
+        elif search_type == "Conjunction" and set_size and is_finite_b(bits(base_rt)) \
+                and is_finite_b(bits(per_item)):
+            slope = per_item if present else ieee_mul(per_item, 2.0)
+            if math.isinf(ieee_add(base_rt, ieee_mul(slope, usize_as_f64(set_size)), F64)):
+                e.add("a validator refusal before an overflow")
+    elif name == "search_slope":
+        _rt1, s1, _rt2, s2 = args
+        if outcome == IP:
+            e.add("equal sizes refused" if checked else "a non-finite rt refused, the sizes differ" if s1 != s2
+                  else "")
+        elif outcome == CE:
+            num, den = info["num"], info["den"]
+            if den == 0.0:
+                e.add("sizes that differ convert to one f64")
+                if num == 0.0:
+                    e.add("0 / 0 from sizes that differ")
+            if math.isinf(num):
+                e.add("rt2 - rt1 overflows")
+        else:
+            if s1 > s2:
+                e.add("Ok, set_size1 > set_size2")
+            if Fraction(usize_as_f64(s1)) != s1 or Fraction(usize_as_f64(s2)) != s2:
+                e.add("Ok, an inexact `as f64`")
+            if bits(want) == SIGN:
+                e.add("a -0.0 slope")
+    elif name == "attentional_blink":
+        lag, baseline = args[0], args[1]
+        if outcome == IP:
+            e.add("lag 0 refused" if checked else "a validator refusal at lag 1" if lag == 1 else "")
+        elif lag == 1:
+            e.add("lag 1 sparing")
+            if bits(want) == SIGN:
+                e.add("lag 1 sparing keeps baseline -0.0")
+        else:
+            acc, curve = info["accuracy"], info["curve"]
+            if f_cmp(acc, "<", 0.0):
+                e.add("accuracy < 0 floored to +0.0")
+            elif bits(acc) == 0 and baseline != 0.0:
+                e.add("accuracy exactly +0.0")
+            elif bits(acc) == SIGN and bits(want) == 0:
+                e.add("accuracy -0.0 made +0.0 by max")
+            if curve == 0.0 and math.isfinite(info["arg"]):
+                e.add("exp underflows to 0 (the Gaussian)")
+            if 0.0 < curve < 1.0:
+                e.add("an exp result below 1 (a blink)")
+            if curve == 1.0 and Fraction(usize_as_f64(lag)) == Fraction(args[3]):
+                e.add("lag == blink_center (exp 1)")
+            if args[2] == 0.0:
+                e.add("depth 0 (no blink)")
+            if Fraction(usize_as_f64(lag)) != lag:
+                e.add("an inexact `lag as f64`")
+            if math.isinf(info["q"]):
+                e.add("deviation / spread overflows")
+    elif name == "capacity_throughput" and ok:
+        w = bits(info["q"])
+        e.add({one: "capacity / demand exactly 1", one - 1: "capacity / demand 1 - 2^-53",
+               one + 1: "capacity / demand 1 + 2^-52", bits(math.inf): "capacity / demand overflows (min gives 1)",
+               0: "capacity / demand underflows to 0"}.get(w, "capacity / demand subnormal" if 0 < w < 1 << 52 else ""))
+    e.discard("")
+    return e
+
+
+def check_attention(root, rows, notes):
+    """Every attention row re-derived, the ADR 0002 row 8 and row 16 notes placed exactly, and the grid's coverage.
+    Returns (fails, the source read and the edges reached: a description)."""
+    fails = []
+    try:
+        pub, structs, enums, variants, shapes = attention_from_source(root)
+    except AssertionError as exc:
+        return [f"attention.rs differs from the transcription: {exc}"], "-"
+    if structs or sorted(enums) != sorted(AT_ENUM.values()):
+        return [f"attention.rs's structs {structs} and enums {enums} differ from the modelled none and "
+                f"{sorted(AT_ENUM.values())}"], "-"
+    if variants["CueValidity"] != ["Valid", "Neutral", "Invalid"] or variants["SearchType"] != ["Feature",
+                                                                                                "Conjunction"]:
+        return [f"attention.rs's variants {variants} differ from the modelled match arms"], "-"
+    if set(pub) != {fn[len(AT):] for fn in AT_FNS}:
+        fails.append(f"attention.rs's pub fns {sorted(pub)} differ from the modelled {sorted(AT_SOURCE)}")
+    for fn, (_c, shape, _m, _e) in AT_FNS.items():
+        if shapes.get(fn[len(AT):]) != shape:
+            fails.append(f"{fn}'s parameters read as {shapes.get(fn[len(AT):])}, the model takes {shape}")
+    vnames = [n for n, _ in error_variants(root)]
+    for code in (IP, CE):
+        if code[2:] not in vnames:
+            fails.append(f"{code[2:]} is no BodhError variant in rust-old/src/error.rs")
+    enum_rows = {e: UnitEnumRows(AT, e, variants[e], {}, None) for e in AT_ENUM.values()}
+    seen = {}                         # fn → its outcomes ("ok" or an E: token; "row" for an enum's)
+    edges = {}                        # fn's short name → the AT_EDGES names reached
+    big8 = set()                      # (fn, argument index) with a usize at or past 2^63
+    adr8 = 0
+    for k, fn, cls, ins, outs in rows:
+        note = notes[k]
+        if fn in AT_FNS:
+            want_cls = AT_FNS[fn][0]
+        elif fn in AT_JSON:
+            want_cls = AT_JSON[fn]
+        else:
+            fails.append(f"line {k}: {fn} is not an attention fn")
+            continue
+        if cls != want_cls:
+            fails.append(f"line {k}: {fn} is class {cls}, must be {want_cls}")
+        if len(outs) != 1:
+            fails.append(f"line {k}: {fn} has {len(outs)} outputs")
+            continue
+        seen.setdefault(fn, set())
+        if fn in AT_JSON:
+            seen[fn].add("row")
+            if note.startswith("ADR 0002 row 8"):
+                fails.append(f"line {k}: an ADR 0002 row 8 note on {fn}")
+            fails += enum_rows[fn[len(AT):].split("::")[0]].check(k, fn, ins, outs, note)
+            continue
+        if note.startswith("ADR 0002 row 16"):
+            fails.append(f"line {k}: an ADR 0002 row 16 note on {fn}")
+        args = at_args(fn, ins)
+        if args is None:
+            fails.append(f"line {k}: {fn}: the inputs {ins} are not its shape {AT_FNS[fn][1]}")
+            continue
+        # ADR 0002 row 8: exactly the rows with a usize argument at or past 2^63 (1.1.0's value kept).
+        big = [j for j, c in enumerate(AT_FNS[fn][1]) if c == "u" and args[j] >= 1 << 63]
+        if bool(big) != note.startswith("ADR 0002 row 8"):
+            fails.append(f"line {k}: {fn}{tuple(ins)}: a usize ≥ 2^63 is {bool(big)}, the note {note[:40]!r}")
+        adr8 += bool(big)
+        big8 |= {(fn, j) for j in big}
+        info = {}
+        try:
+            want = AT_FNS[fn][2](*args, info)
+            outcome = "ok"
+        except Refusal as r:
+            want = outcome = str(r)
+        if not dc_same(want, outs[0]):
+            fails.append(f"line {k}: {fn}{tuple(ins)} = {outs[0]!r}, the model gives {want!r}")
+        seen[fn].add(outcome)
+        edges.setdefault(fn[len(AT):], set()).update(at_edges(fn[len(AT):], args, outcome, want, info))
+    # Coverage: every fn, each outcome it can have, the edges of AT_EDGES, and row 8 at every usize argument.
+    for fn in list(AT_FNS) + list(AT_JSON):
+        if fn not in seen:
+            fails.append(f"coverage: no {fn} row")
+    for fn, (_c, _s, _m, errs) in AT_FNS.items():
+        missing = ({"ok"} | errs) - seen.get(fn, set())
+        extra = seen.get(fn, set()) - ({"ok"} | errs)
+        if missing:
+            fails.append(f"coverage: {fn} has no row for {sorted(missing)}")
+        if extra:
+            fails.append(f"coverage: {fn} returns {sorted(extra)}, which rust-old/src's code cannot")
+    for name, whats in AT_EDGES.items():
+        for what in whats:
+            if what not in edges.get(name, set()):
+                fails.append(f"coverage: no {name} row with {what}")
+    for fn, (_c, shape, _m, _e) in AT_FNS.items():
+        for j in (j for j, c in enumerate(shape) if c == "u"):
+            if (fn, j) not in big8:
+                fails.append(f"coverage: no {fn} row with argument {j} a usize at or past 2^63")
+    for r in enum_rows.values():
+        fails += r.coverage()
+    reads = sum(r.reads for r in enum_rows.values())
+    mapped = sum(r.mapped for r in enum_rows.values())
+    shown = "; ".join(f"{e} ({', '.join(variants[e])})" for e in AT_ENUM.values())
+    reached = sum(len(set(w) & edges.get(n, set())) for n, w in AT_EDGES.items())
+    read = (f"the pub fns, their signatures, validators and modelled statements, {shown} read independently; "
+            f"{reached} of {sum(len(w) for w in AT_EDGES.values())} branch points and check-order cases reached; "
+            f"{reads} documents re-read by model 2, {mapped} of them bayan's whole-document refusals; {adr8} usize "
+            f"rows past 2^63 noted as ADR 0002 row 8")
+    return fails, read
+
+
 STD_F64_NAMES = {name for head, name in STD if head == "f64"}
 
 
@@ -3832,6 +4299,11 @@ def main(argv):
             notes = {}
             rows = read_corpus(gold / f"{module}.tsv", module, notes)
             fails, read = check_memory(root, rows, notes)
+            detail = f"{len(rows)} rows re-derived ({read})"
+        elif module == "attention":
+            notes = {}
+            rows = read_corpus(gold / f"{module}.tsv", module, notes)
+            fails, read = check_attention(root, rows, notes)
             detail = f"{len(rows)} rows re-derived ({read})"
         elif module == "error":
             fails = check_error(root, rows)

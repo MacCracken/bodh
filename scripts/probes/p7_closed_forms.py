@@ -10,7 +10,8 @@ worse than a few ulp is a 2.1 candidate.
 
     python3 -I -B scripts/probes/p7_closed_forms.py [module ...]     # default: every module listed below
 
-M2 part 1: psychophysics; part 2: learning; part 3: decision; part 4: irt; part 5: bridge. M3 part 1: cognition; part 2: memory. Each later part adds its module's truths."""
+M2 part 1: psychophysics; part 2: learning; part 3: decision; part 4: irt; part 5: bridge. M3 part 1: cognition;
+part 2: memory; part 3: attention. Each later part adds its module's truths."""
 import ctypes
 import math
 import struct
@@ -21,7 +22,8 @@ sys.dont_write_bytecode = True
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts" / "golden"))
 import mpfr_ref  # noqa: E402
-from emit import m_bridge as BRG  # noqa: E402  (the models: 1.1.0's order, MPFR primitives)
+from emit import m_attention as ATT  # noqa: E402  (the models: 1.1.0's order, MPFR primitives)
+from emit import m_bridge as BRG  # noqa: E402
 from emit import m_cognition as COG  # noqa: E402
 from emit import m_decision as DEC  # noqa: E402
 from emit import m_irt as IRT  # noqa: E402
@@ -382,6 +384,56 @@ def t_specificity(b, cm, sp):                    # b · clamp(cm)^sp (the outer 
     cm = min(max(cm, 0.0), 1.0)
     W.d(1, cm); W.d(2, sp); W.op("pow", 1, 1, 2)
     W.d(2, b); W.op("mul", 0, 1, 2)
+
+
+def t_posner(b, validity, n, c):                # base_rt − benefit, base_rt, or base_rt + cost
+    W.d(0, b)
+    if validity == "Valid":
+        W.d(1, n); W.op("sub", 0, 0, 1)
+    elif validity == "Invalid":
+        W.d(1, c); W.op("add", 0, 0, 1)
+
+
+def t_orienting(n, c):                           # cost + benefit
+    W.d(0, c); W.d(1, n); W.op("add", 0, 0, 1)
+
+
+def t_ior(soa, b, c, k):                         # b · (1 − 2 / (1 + e^(−(soa − c) / k)))
+    W.d(1, soa); W.d(2, c); W.op("sub", 1, 1, 2); W.d(2, k); W.op("div", 1, 1, 2); W.op("neg", 1, 1)
+    W.op("exp", 1, 1); _m.mpfr_set_ui(B(_REGS[2]), 1, R); W.op("add", 1, 1, 2); W.op("div", 1, 2, 1)
+    W.op("add", 3, 1, 1); W.op("sub", 3, 2, 3); W.d(4, b); W.op("mul", 0, 4, 3)
+
+
+def t_search(kind, n, b, p, present):            # b, or b + slope · n with the slope p or 2p
+    W.d(0, b)
+    if kind == "Conjunction":
+        W.d(1, p)
+        if not present:
+            W.op("add", 1, 1, 1)
+        W.u(2, n); W.op("mul", 1, 1, 2); W.op("add", 0, 0, 1)
+
+
+def t_slope(r1, n1, r2, n2):                     # (r2 − r1) / (n2 − n1), the sizes' difference exact
+    W.d(1, r2); W.d(2, r1); W.op("sub", 1, 1, 2); W.u(2, n2 - n1); W.op("div", 0, 1, 2)
+
+
+def t_blink(lag, b, d, c, s):                    # b at lag 1, else b − d · e^(−½ ((lag − c) / s)²); the floor at 0
+    if lag == 1:
+        W.d(0, b)
+        return None
+    W.u(1, lag); W.d(2, c); W.op("sub", 1, 1, 2); W.d(2, s); W.op("div", 1, 1, 2); W.op("mul", 1, 1, 1)
+    _m.mpfr_mul_2si(B(_REGS[1]), B(_REGS[1]), -1, R); W.op("neg", 1, 1); W.op("exp", 1, 1)
+    W.d(2, d); W.op("mul", 1, 1, 2); W.d(0, b); W.op("sub", 0, 0, 1)
+    if _m.mpfr_sgn(B(_REGS[0])) <= 0:
+        return SKIP                              # 1.1.0's floor gives 0: no formula to measure
+    return None
+
+
+def t_throughput(d, c):                          # min(c / d, 1)
+    W.d(1, c); W.d(2, d); W.op("div", 0, 1, 2)
+    _m.mpfr_set_ui(B(_REGS[1]), 1, R)
+    if _m.mpfr_cmp(B(_REGS[0]), B(_REGS[1])) > 0:
+        _m.mpfr_set_ui(B(_REGS[0]), 1, R)
 
 
 W = Wide()
@@ -749,8 +801,68 @@ def memory():
         report(name, "a study's range", errs, zt)
 
 
+MODEL_ATTENTION = {
+    "posner_cueing_rt": (ATT.posner_cueing_rt, t_posner),
+    "orienting_effect": (ATT.orienting_effect, t_orienting),
+    "inhibition_of_return": (ATT.inhibition_of_return, t_ior),
+    "visual_search_rt": (ATT.visual_search_rt, t_search),
+    "search_slope": (ATT.search_slope, t_slope),
+    "attentional_blink": (ATT.attentional_blink, t_blink),
+    "capacity_throughput": (ATT.capacity_throughput, t_throughput),
+}
+
+
+def attention():
+    import random
+    g = random.Random(0x70C8)
+    n = 20000
+
+    def sizes():
+        a = g.randint(1, 32)
+        b = g.randint(1, 31)
+        return a, (b if b < a else b + 1)
+
+    def slope_case():
+        a, b = sizes()
+        return (g.uniform(300.0, 1500.0), a, g.uniform(300.0, 1500.0), b), None
+
+    study = {
+        "posner_cueing_rt": [((g.uniform(200.0, 600.0), g.choice(ATT.VALIDITIES), g.uniform(20.0, 50.0),
+                               g.uniform(30.0, 80.0)), None) for _ in range(n)],
+        "orienting_effect": [((g.uniform(20.0, 50.0), g.uniform(30.0, 80.0)), None) for _ in range(n)],
+        "inhibition_of_return": [((g.uniform(0.0, 1000.0), g.uniform(10.0, 50.0), g.uniform(200.0, 400.0),
+                                   g.uniform(20.0, 100.0)), None) for _ in range(n)],
+        "visual_search_rt": [((g.choice(ATT.SEARCHES), g.randint(1, 32), g.uniform(300.0, 700.0),
+                               g.uniform(5.0, 60.0), g.randint(0, 1)), None) for _ in range(n)],
+        "search_slope": [slope_case() for _ in range(n)],
+        "attentional_blink": [((g.randint(1, 10), g.uniform(0.8, 1.0), g.uniform(0.2, 0.6), g.uniform(2.0, 4.0),
+                                g.uniform(1.0, 2.0)), None) for _ in range(n)],
+        "capacity_throughput": [((g.uniform(1.0, 12.0), g.uniform(4.0, 9.0)), None) for _ in range(n)],
+    }
+    rows = golden("attention")
+    for name in MODEL_ATTENTION:
+        errs, zt = measure(name, study[name], MODEL_ATTENTION)
+        report(name, "a study's range", errs, zt)
+        if name in rows:
+            errs, zt = measure(name, rows[name], MODEL_ATTENTION)
+            report(name, "golden rows", errs, zt)
+    # Near the crossover 1 − 2σ cancels: σ's rounding near ½ is left in a result near 0.
+    near = [((300.0 + j * 2.0 ** -k, 30.0, 300.0, 50.0), None) for k in range(1, 45) for j in (1, 3, -1, -5)]
+    errs, zt = measure("inhibition_of_return", near, MODEL_ATTENTION)
+    report("inhibition_of_return", "soa = crossover + j·2^-k", errs, zt)
+    # Near the floor the subtraction cancels: the product depth · curve's rounding is left in a result near 0.
+    floor = []
+    for lag, c in ((3, 2.0), (5, 3.0), (2, 4.0)):
+        curve = ATT.exp(-0.5 * ATT.powi((float(lag) - c) / 1.5, 2))
+        for k in range(1, 50):
+            for j in (1, 3, 7):
+                floor.append(((lag, 0.4 * curve * (1.0 + j * 2.0 ** -k), 0.4, c, 1.5), None))
+    errs, zt = measure("attentional_blink", floor, MODEL_ATTENTION)
+    report("attentional_blink", "baseline = depth·curve·(1 + j·2^-k)", errs, zt)
+
+
 MODULES = {"psychophysics": psychophysics, "learning": learning, "decision": decision, "irt": irt, "bridge": bridge,
-           "cognition": cognition, "memory": memory}
+           "cognition": cognition, "memory": memory, "attention": attention}
 
 
 def main(argv):

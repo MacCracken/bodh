@@ -4,13 +4,13 @@
 > (`rust-old/`), and where 2.0 carries it.
 
 1.1.0 has **422** tests: the `#[test]`s of `rust-old/src` and `rust-old/tests`, and the crate docs'
-doc tests. **180** are carried over as test groups named `<module>::<Rust name>`, **1** retired, **0** deferred to a named later part, and **241** are due with their modules' milestones. Beyond them, every value 1.1.0 computes is a
+doc tests. **206** are carried over as test groups named `<module>::<Rust name>`, **1** retired, **0** deferred to a named later part, and **215** are due with their modules' milestones. Beyond them, every value 1.1.0 computes is a
 golden row replayed against the port (`tests/parity.tcyr`), so the carried tests are a second, independent
 check.
 
 | Rust file | Tests | Carried | Retired | Deferred | Due |
 |---|---|---|---|---|---|
-| `attention` | 26 | 0 | 0 | 0 | 26 (M3) |
+| `attention` | 26 | 26 | 0 | 0 | 0 |
 | `bayesian` | 29 | 0 | 0 | 0 | 29 (M4) |
 | `bridge` | 20 | 19 | 1 | 0 | 0 |
 | `cognition` | 27 | 27 | 0 | 0 | 0 |

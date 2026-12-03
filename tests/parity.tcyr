@@ -49,7 +49,9 @@
 #   attention_bottleneck's indices, the Defaults, the structs' JSON); the structs built from the row's field tokens, an
 #   f32 narrowed from its exact widening;
 # - `memory` rows (M3 part 2): src/memory.cyr, class C at 0 ulp (exp, ln, pow), B at 0 ulp, A (ProcessingLevel's table
-#   and JSON, ChunkHistory's JSON); a ChunkHistory is a view of the row's ages.
+#   and JSON, ChunkHistory's JSON); a ChunkHistory is a view of the row's ages;
+# - `attention` rows (M3 part 3): src/attention.cyr, class C at 0 ulp (inhibition_of_return, attentional_blink), B at
+#   0 ulp, A (CueValidity's and SearchType's JSON).
 
 include "tests/ulp.cyr"
 include "src/constants.cyr"
@@ -74,6 +76,8 @@ include "src/cognition_data.cyr"
 include "src/cognition.cyr"
 include "src/memory_data.cyr"
 include "src/memory.cyr"
+include "src/attention_data.cyr"
+include "src/attention.cyr"
 
 alloc_init();
 
@@ -1132,6 +1136,74 @@ fn _par_memory(fp, fl): i64 {
     return 0;
 }
 
+# ── attention ───────────────────────────────────────────────────────────────────────
+# `attention` rows (M3 part 3): src/attention.cyr against 1.1.0's attention.rs.
+
+fn _par_attention(fp, fl): i64 {
+    var er = _par_enum_rows(fp, fl, "attention::CueValidity::", "CueValidity", &bdh_cue_validity_name,
+      _BDH_CUE_VALIDITY_COUNT, 0, 0);
+    if (er != 0) { return er; }
+    er = _par_enum_rows(fp, fl, "attention::SearchType::", "SearchType", &bdh_search_type_name,
+      _BDH_SEARCH_TYPE_COUNT, 0, 0);
+    if (er != 0) { return er; }
+    if (_par_eq(fp, fl, "attention::posner_cueing_rt") == 1) {
+        var cv = _par_in_enum(1, "CueValidity", &bdh_cue_validity_name, _BDH_CUE_VALIDITY_COUNT);
+        if (cv < 0) { return 0 - 1; }
+        var pb: f64 = _par_in(0);
+        var pn: f64 = _par_in(2);
+        var pc: f64 = _par_in(3);
+        var t1, v1 = bdh_posner_cueing_rt(pb, cv, pn, pc);
+        _par_got_result(t1, v1);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "attention::visual_search_rt") == 1) {
+        var st = _par_in_enum(0, "SearchType", &bdh_search_type_name, _BDH_SEARCH_TYPE_COUNT);
+        if (st < 0) { return 0 - 1; }
+        var vb: f64 = _par_in(2);
+        var vp: f64 = _par_in(3);
+        var t2, v2 = bdh_visual_search_rt(st, _par_in(1), vb, vp, _par_in(4));
+        _par_got_result(t2, v2);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "attention::search_slope") == 1) {
+        var r1: f64 = _par_in(0);
+        var r2: f64 = _par_in(2);
+        var t3, v3 = bdh_search_slope(r1, _par_in(1), r2, _par_in(3));
+        _par_got_result(t3, v3);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "attention::attentional_blink") == 1) {
+        var bb: f64 = _par_in(1);
+        var bd: f64 = _par_in(2);
+        var bc: f64 = _par_in(3);
+        var bs: f64 = _par_in(4);
+        var t4, v4 = bdh_attentional_blink(_par_in(0), bb, bd, bc, bs);
+        _par_got_result(t4, v4);
+        return 1;
+    }
+    if (_par_in_n < 2) { return 0; }
+    var x: f64 = _par_in(0);
+    var y: f64 = _par_in(1);
+    if (_par_eq(fp, fl, "attention::orienting_effect") == 1) {
+        var o: f64 = bdh_orienting_effect(x, y);
+        _par_got_f(o);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "attention::capacity_throughput") == 1) {
+        var t5, v5 = bdh_capacity_throughput(x, y);
+        _par_got_result(t5, v5);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "attention::inhibition_of_return") == 1) {
+        var z: f64 = _par_in(2);
+        var w: f64 = _par_in(3);
+        var t6, v6 = bdh_inhibition_of_return(x, y, z, w);
+        _par_got_result(t6, v6);
+        return 1;
+    }
+    return 0;
+}
+
 # ── routing and hooks ───────────────────────────────────────────────────────────────
 
 # Routes a row to its module's dispatcher. 0 (pending) for a module or function with no Cyrius code yet: the science
@@ -1149,6 +1221,7 @@ fn _par_dispatch(mp, ml, fp, fl): i64 {
     if (_par_eq(mp, ml, "bridge") == 1) { return _par_bridge(fp, fl); }
     if (_par_eq(mp, ml, "cognition") == 1) { return _par_cognition(fp, fl); }
     if (_par_eq(mp, ml, "memory") == 1) { return _par_memory(fp, fl); }
+    if (_par_eq(mp, ml, "attention") == 1) { return _par_attention(fp, fl); }
     return 0;
 }
 
@@ -1294,6 +1367,7 @@ fn _par_c_bound(fp, fl): i64 {
     if (fl > 8 && memeq(fp, "bridge::", 8) == 1) { return 0; }
     if (fl > 11 && memeq(fp, "cognition::", 11) == 1) { return 0; }
     if (fl > 8 && memeq(fp, "memory::", 8) == 1) { return 0; }
+    if (fl > 11 && memeq(fp, "attention::", 11) == 1) { return 0; }
     return 0 - 1;
 }
 

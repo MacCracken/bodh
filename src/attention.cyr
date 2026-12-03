@@ -1,0 +1,202 @@
+# attention.cyr — spatial, feature-based and temporal attention (port of Rust 1.1.0's src/attention.rs): Posner cueing
+# and its orienting effect, inhibition of return, Feature Integration Theory's visual search and its slope, the
+# attentional blink, and Broadbent's capacity throughput.
+#
+# Each function is 1.1.0's, in its operation order and check order, on the correctly rounded exp (src/crmath.cyr; ADR
+# 0003): the transcendental ones' golden rows are class C at 0 ulp, the arithmetic ones class B at 0 ulp. A fallible
+# function returns a value-form Result (ADR 0002 row 1). A usize parameter at or past 2^63 is refused with
+# InvalidParameter before any work (ADR 0002 row 8), as is an enum value that is no member (row 17). A bool is a word:
+# 0 is false, any other value true (row 21).
+#
+# CueValidity's and SearchType's members and names are generated into src/attention_data.cyr.
+
+# Rust's `posner_cueing_rt` (Posner 1980): `RT = base_rt + effect`, the effect −benefit for a valid cue, 0 for a neutral
+# one and +cost for an invalid one. InvalidParameter for a validity that is no CueValidity (ADR 0002 row 17), then if
+# base_rt is not positive and finite, or the benefit or the cost is negative or not finite (in that order), then if the
+# RT is not positive (a benefit as large as base_rt); ComputationError if it overflows.
+#must_use
+#pure
+fn bdh_posner_cueing_rt(base_rt: f64, validity, benefit: f64, cost: f64): Result {
+    if (bdh_cue_validity_name(validity) == 0) { return Err(BDH_ERR_INVALID_PARAMETER); }
+    var e = _bdh_validate_positive(base_rt);
+    if (e != BDH_ERR_NONE) { return Err(e); }
+    e = _bdh_validate_non_negative(benefit);
+    if (e != BDH_ERR_NONE) { return Err(e); }
+    e = _bdh_validate_non_negative(cost);
+    if (e != BDH_ERR_NONE) { return Err(e); }
+    var effect: f64 = cost;
+    if (validity == BDH_CUE_VALIDITY_VALID) { effect = -benefit; }
+    if (validity == BDH_CUE_VALIDITY_NEUTRAL) { effect = 0.0; }
+    var rt: f64 = base_rt + effect;
+    if (rt <= 0.0) { return Err(BDH_ERR_INVALID_PARAMETER); }
+    e = _bdh_finite_result(rt);
+    if (e != BDH_ERR_NONE) { return Err(e); }
+    return Ok(rt);
+}
+
+# Rust's `orienting_effect`: the cue-validity effect `RT_invalid − RT_valid`, computed as `cost + benefit` (typically
+# 50–130 ms for endogenous cues). Infallible: no check, NaN and ±∞ propagate.
+#must_use
+#pure
+fn bdh_orienting_effect(benefit: f64, cost: f64): f64 {
+    var r: f64 = cost + benefit;
+    return r;
+}
+
+# Rust's `inhibition_of_return`: the cueing effect as it turns from facilitation to inhibition with the SOA,
+# `benefit · (1 − 2 · σ)` with `σ = 1 / (1 + e^(−(soa − crossover) / scale))`: +benefit at short SOAs, −benefit at long
+# ones, 0 at the crossover. InvalidParameter if the SOA, the benefit or the crossover is not finite, or the scale is not
+# positive and finite (in that order). 1.1.0 has no finite_result here: σ is in [0, 1], so the effect stays finite.
+#must_use
+#pure
+fn bdh_inhibition_of_return(soa_ms: f64, benefit: f64, crossover_ms: f64, scale: f64): Result {
+    var e = _bdh_validate_finite(soa_ms);
+    if (e != BDH_ERR_NONE) { return Err(e); }
+    e = _bdh_validate_finite(benefit);
+    if (e != BDH_ERR_NONE) { return Err(e); }
+    e = _bdh_validate_finite(crossover_ms);
+    if (e != BDH_ERR_NONE) { return Err(e); }
+    e = _bdh_validate_positive(scale);
+    if (e != BDH_ERR_NONE) { return Err(e); }
+    var d: f64 = soa_ms - crossover_ms;
+    var q: f64 = d / scale;
+    var x: f64 = -q;
+    var ex: f64 = _bdh_cr_exp(x);
+    var den: f64 = 1.0 + ex;
+    var sigmoid: f64 = 1.0 / den;
+    var two: f64 = 2.0 * sigmoid;
+    var w: f64 = 1.0 - two;
+    var r: f64 = benefit * w;
+    return Ok(r);
+}
+
+# Rust's `visual_search_rt` (Treisman & Gelade 1980): a feature search is flat, `RT = base_rt`; a conjunction search is
+# linear, `RT = base_rt + slope · set_size`, the slope per_item_ms on target-present trials and twice it on
+# target-absent ones (exhaustive search). `target_present` is a bool word (row 21). InvalidParameter for a type that is
+# no SearchType (row 17) or a set_size at or past 2^63 (row 8), then if base_rt or per_item_ms is negative or not finite
+# (in that order), then for a set_size of 0; ComputationError if the RT overflows.
+#must_use
+#pure
+fn bdh_visual_search_rt(search_type, set_size, base_rt: f64, per_item_ms: f64, target_present): Result {
+    if (bdh_search_type_name(search_type) == 0 || set_size < 0) { return Err(BDH_ERR_INVALID_PARAMETER); }
+    var e = _bdh_validate_non_negative(base_rt);
+    if (e != BDH_ERR_NONE) { return Err(e); }
+    e = _bdh_validate_non_negative(per_item_ms);
+    if (e != BDH_ERR_NONE) { return Err(e); }
+    if (set_size == 0) { return Err(BDH_ERR_INVALID_PARAMETER); }
+    if (search_type == BDH_SEARCH_TYPE_FEATURE) { return Ok(base_rt); }
+    var slope: f64 = per_item_ms;
+    if (target_present == 0) { slope = per_item_ms * 2.0; }
+    var nf: f64 = _bdh_u64_to_f64(set_size);
+    var items: f64 = slope * nf;
+    var rt: f64 = base_rt + items;
+    e = _bdh_finite_result(rt);
+    if (e != BDH_ERR_NONE) { return Err(e); }
+    return Ok(rt);
+}
+
+# Rust's `search_slope`: the RT × set-size slope in ms/item from two points, `(rt2 − rt1) / (n2 − n1)`, the sizes
+# converted to f64 first (efficient search: under 10 ms/item; inefficient: over 20). InvalidParameter for a size at or
+# past 2^63 (row 8), then if rt1 or rt2 is not finite (in that order), then for equal sizes; ComputationError if the
+# slope is not finite (an overflow, or two sizes that convert to the same f64).
+#must_use
+#pure
+fn bdh_search_slope(rt1: f64, set_size1, rt2: f64, set_size2): Result {
+    if (set_size1 < 0 || set_size2 < 0) { return Err(BDH_ERR_INVALID_PARAMETER); }
+    var e = _bdh_validate_finite(rt1);
+    if (e != BDH_ERR_NONE) { return Err(e); }
+    e = _bdh_validate_finite(rt2);
+    if (e != BDH_ERR_NONE) { return Err(e); }
+    if (set_size1 == set_size2) { return Err(BDH_ERR_INVALID_PARAMETER); }
+    var drt: f64 = rt2 - rt1;
+    var n1: f64 = _bdh_u64_to_f64(set_size1);
+    var n2: f64 = _bdh_u64_to_f64(set_size2);
+    var dn: f64 = n2 - n1;
+    var s: f64 = drt / dn;
+    e = _bdh_finite_result(s);
+    if (e != BDH_ERR_NONE) { return Err(e); }
+    return Ok(s);
+}
+
+# Rust's `attentional_blink` (Raymond, Shapiro & Arnell 1992): T2's detection accuracy at a lag after T1,
+# `max(baseline − depth · e^(−½ ((lag − center) / spread)²), 0)`, with lag-1 sparing (lag 1 is the baseline itself).
+# The square is the product, which is the correctly rounded pow(·, 2) that ADR 0002 row 11 reads `math::powi` as.
+# InvalidParameter for a lag at or past 2^63 (row 8), then if the baseline is outside [0, 1] or not finite, the depth is
+# negative or not finite, the center is not finite, or the spread is not positive and finite (in that order), then
+# for a lag of 0.
+#must_use
+#pure
+fn bdh_attentional_blink(lag, baseline_accuracy: f64, depth: f64, blink_center: f64, spread: f64): Result {
+    if (lag < 0) { return Err(BDH_ERR_INVALID_PARAMETER); }
+    var e = _bdh_validate_unit(baseline_accuracy);
+    if (e != BDH_ERR_NONE) { return Err(e); }
+    e = _bdh_validate_non_negative(depth);
+    if (e != BDH_ERR_NONE) { return Err(e); }
+    e = _bdh_validate_finite(blink_center);
+    if (e != BDH_ERR_NONE) { return Err(e); }
+    e = _bdh_validate_positive(spread);
+    if (e != BDH_ERR_NONE) { return Err(e); }
+    if (lag == 0) { return Err(BDH_ERR_INVALID_PARAMETER); }
+    if (lag == 1) { return Ok(baseline_accuracy); }
+    var lf: f64 = _bdh_u64_to_f64(lag);
+    var deviation: f64 = lf - blink_center;
+    var z: f64 = deviation / spread;
+    var sq: f64 = z * z;
+    var half: f64 = -0.5;
+    var x: f64 = half * sq;
+    var curve: f64 = _bdh_cr_exp(x);
+    var dip: f64 = depth * curve;
+    var acc: f64 = baseline_accuracy - dip;
+    var r: f64 = _bdh_max(acc, 0.0);
+    return Ok(r);
+}
+
+# Rust's `capacity_throughput` (Broadbent's filter): the fraction processed, `min(capacity / demand, 1)`.
+# InvalidParameter if the demand or the capacity is not positive and finite (in that order).
+#must_use
+#pure
+fn bdh_capacity_throughput(demand: f64, capacity: f64): Result {
+    var e = _bdh_validate_positive(demand);
+    if (e != BDH_ERR_NONE) { return Err(e); }
+    e = _bdh_validate_positive(capacity);
+    if (e != BDH_ERR_NONE) { return Err(e); }
+    var q: f64 = capacity / demand;
+    var r: f64 = _bdh_min(q, 1.0);
+    return Ok(r);
+}
+
+# ── JSON (ADR 0004) ─────────────────────────────────────────────────────────────────────────────
+
+# Appends a CueValidity's serde_json text, its unit variant `"Valid"`. BDH_ERR_NONE, BDH_ERR_OUT_OF_MEMORY, or
+# BDH_ERR_INVALID_PARAMETER for a value that is no member or a null builder (ADR 0002 row 17).
+#must_use
+fn bdh_cue_validity_to_json(v, sb): i64 {
+    return _bdh_json_w_enum(sb, bdh_cue_validity_name(v));
+}
+
+# Reads a CueValidity document, buf[0, len): Ok(the member) for `"Name"` or `{"Name":null}`, Err(BDH_ERR_DESERIALIZE)
+# for any document serde_json refuses, Err(BDH_ERR_OUT_OF_MEMORY), or Err(BDH_ERR_INVALID_PARAMETER) for a null buffer
+# with len > 0 or a negative len.
+#must_use
+fn bdh_cue_validity_from_json(buf, len): Result {
+    var t, v = _bdh_json_read_enum(buf, len, &bdh_cue_validity_name, _BDH_CUE_VALIDITY_COUNT);
+    if (is_ok(t) == 0) { return Err(v); }
+    return Ok(v);
+}
+
+# Appends a SearchType's serde_json text, its unit variant `"Conjunction"`. BDH_ERR_NONE, BDH_ERR_OUT_OF_MEMORY, or
+# BDH_ERR_INVALID_PARAMETER for a value that is no member or a null builder (ADR 0002 row 17).
+#must_use
+fn bdh_search_type_to_json(v, sb): i64 {
+    return _bdh_json_w_enum(sb, bdh_search_type_name(v));
+}
+
+# Reads a SearchType document, buf[0, len): Ok(the member) for `"Name"` or `{"Name":null}`, Err(BDH_ERR_DESERIALIZE)
+# for any document serde_json refuses, Err(BDH_ERR_OUT_OF_MEMORY), or Err(BDH_ERR_INVALID_PARAMETER) for a null buffer
+# with len > 0 or a negative len.
+#must_use
+fn bdh_search_type_from_json(buf, len): Result {
+    var t, v = _bdh_json_read_enum(buf, len, &bdh_search_type_name, _BDH_SEARCH_TYPE_COUNT);
+    if (is_ok(t) == 0) { return Err(v); }
+    return Ok(v);
+}

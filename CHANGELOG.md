@@ -169,6 +169,17 @@ functional spec, frozen in `rust-old/`; the oracle is Python with MPFR, and no R
   - **Tests:** all 33 of memory.rs's tests are carried in `tests/memory.tcyr`, and the fuzz harness reads ChunkHistory
     and ProcessingLevel.
   - **P7:** the base level's and the spread's sums near zero and the retrieval gate's exponent are 2.1 candidates.
+- M3 part 3: attention. **M3 is complete.**
+  - **Module:** `src/attention.cyr` ports Posner cueing and the orienting effect, inhibition of return, visual search
+    and its slope, the attentional blink and capacity throughput. `src/attention_data.cyr` holds `BdhCueValidity` and
+    `BdhSearchType`, generated, with their JSON codecs.
+  - **Divergence rows:** none new. [ADR 0002](docs/adr/0002-port-api-divergences.md) rows 8 (a usize at or past 2⁶³),
+    17 (an enum non-member) and 21 (a bool word) now name attention's functions.
+  - **Golden rows:** `attention.tsv`, 26,075 rows. The corpus is 173,137 rows ok and 843 accepted on three targets.
+  - **Tests:** all 26 of attention.rs's tests are carried in `tests/attention.tcyr`, and the fuzz harness reads
+    CueValidity and SearchType.
+  - **P7:** inhibition of return cancels at its crossover, up to 4·10⁴ ulp in a study's range; its tanh form is a 2.1
+    candidate.
 
 ### Fixed
 

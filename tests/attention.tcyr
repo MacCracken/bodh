@@ -1,0 +1,327 @@
+# attention.tcyr — Rust 1.1.0's src/attention.rs tests, carried over (port plan M3 part 3), and the port's own checks of
+# what Cyrius adds: an enum value that is no member (ADR 0002 row 17), a usize word at or past 2^63 (row 8), a bool
+# word (row 21), the signed zeros Rust's negation and max give, and the enums' JSON.
+#
+# Each 1.1.0 test is a group named `attention::<its Rust name>`, with its own reference values and tolerances. Where
+# 1.1.0 asserts `is_err()`, the group asserts the variant its doc comment names. The golden rows
+# (tests/golden/attention.tsv) pin every result's bits.
+
+include "tests/lib.cyr"
+include "tests/ulp.cyr"
+
+# 1 if |a - b| < tol.
+#must_use
+fn _t_close(a: f64, b: f64, tol: f64): i64 {
+    var d: f64 = a - b;
+    var ad: f64 = f64_abs(d);
+    if (ad < tol) { return 1; }
+    return 0;
+}
+
+# 1 when the Result is Err(code).
+#must_use
+fn _t_err(t, v, code): i64 {
+    if (is_ok(t) == 1) { return 0; }
+    if (v == code) { return 1; }
+    return 0;
+}
+
+# The Ok value of a Result known to succeed (NaN otherwise, which fails any comparison).
+#must_use
+fn _t_val(t, v): f64 {
+    if (is_ok(t) == 0) {
+        var nan: f64 = _BDH_F64_NAN;
+        return nan;
+    }
+    var x: f64 = v;
+    return x;
+}
+
+# The f64 with the given bits.
+#must_use
+fn _t_f(bits): f64 {
+    var x: f64 = 0.0;
+    store64(&x, bits);
+    return x;
+}
+
+# The bits of x.
+#must_use
+fn _t_bits(x: f64): i64 {
+    return load64(&x);
+}
+
+#must_use
+fn _t_posner(b: f64, validity, n: f64, c: f64): f64 {
+    var t, v = bdh_posner_cueing_rt(b, validity, n, c);
+    return _t_val(t, v);
+}
+
+#must_use
+fn _t_ior(s: f64, b: f64, c: f64, k: f64): f64 {
+    var t, v = bdh_inhibition_of_return(s, b, c, k);
+    return _t_val(t, v);
+}
+
+#must_use
+fn _t_vs(search_type, n, b: f64, p: f64, present): f64 {
+    var t, v = bdh_visual_search_rt(search_type, n, b, p, present);
+    return _t_val(t, v);
+}
+
+#must_use
+fn _t_slope(r1: f64, n1, r2: f64, n2): f64 {
+    var t, v = bdh_search_slope(r1, n1, r2, n2);
+    return _t_val(t, v);
+}
+
+#must_use
+fn _t_ab(lag, b: f64, d: f64, c: f64, s: f64): f64 {
+    var t, v = bdh_attentional_blink(lag, b, d, c, s);
+    return _t_val(t, v);
+}
+
+#must_use
+fn _t_cap(d: f64, c: f64): f64 {
+    var t, v = bdh_capacity_throughput(d, c);
+    return _t_val(t, v);
+}
+
+# 1 when a CueValidity survives its JSON text: written, read back, the same member.
+#must_use
+fn _t_cue_roundtrip(m, sb): i64 {
+    store64(sb + 8, 0);
+    if (bdh_cue_validity_to_json(m, sb) != BDH_ERR_NONE) { return 0; }
+    var t, v = bdh_cue_validity_from_json(load64(sb), load64(sb + 8));
+    if (is_ok(t) == 1 && v == m) { return 1; }
+    return 0;
+}
+
+# 1 when a SearchType survives its JSON text.
+#must_use
+fn _t_search_roundtrip(m, sb): i64 {
+    store64(sb + 8, 0);
+    if (bdh_search_type_to_json(m, sb) != BDH_ERR_NONE) { return 0; }
+    var t, v = bdh_search_type_from_json(load64(sb), load64(sb + 8));
+    if (is_ok(t) == 1 && v == m) { return 1; }
+    return 0;
+}
+
+# Runs 1.1.0's attention.rs tests on the port.
+fn main(): i64 {
+    alloc_init();
+    var t10: f64 = 0.0000000001;
+    var t12: f64 = 0.000000000001;
+    var t9: f64 = 0.000000001;
+    var bad = BDH_ERR_INVALID_PARAMETER;
+    var valid = BDH_CUE_VALIDITY_VALID;
+    var neutral = BDH_CUE_VALIDITY_NEUTRAL;
+    var invalid = BDH_CUE_VALIDITY_INVALID;
+    var feature = BDH_SEARCH_TYPE_FEATURE;
+    var conj = BDH_SEARCH_TYPE_CONJUNCTION;
+    var sb = str_builder_new();
+
+    test_group("attention::test_posner_valid_faster");
+    var pv: f64 = _t_posner(300.0, valid, 30.0, 50.0);
+    var pn: f64 = _t_posner(300.0, neutral, 30.0, 50.0);
+    var pinv: f64 = _t_posner(300.0, invalid, 30.0, 50.0);
+    assert(pv < pn, "valid is faster than neutral");
+    assert(pn < pinv, "neutral is faster than invalid");
+
+    test_group("attention::test_posner_known_values");
+    assert(_t_close(pv, 270.0, t10) == 1, "valid: 300 − 30 = 270");
+    assert(_t_close(pinv, 350.0, t10) == 1, "invalid: 300 + 50 = 350");
+
+    test_group("attention::test_orienting_effect");
+    var oe: f64 = bdh_orienting_effect(30.0, 50.0);
+    assert(_t_close(oe, 80.0, t10) == 1, "50 + 30 = 80");
+
+    test_group("attention::test_ior_facilitation_early");
+    var early: f64 = _t_ior(100.0, 30.0, 300.0, 50.0);
+    assert(early > 0.0, "a short SOA facilitates");
+
+    test_group("attention::test_ior_inhibition_late");
+    var late: f64 = _t_ior(500.0, 30.0, 300.0, 50.0);
+    assert(late < 0.0, "a long SOA inhibits");
+
+    test_group("attention::test_ior_crossover");
+    var cross: f64 = _t_ior(300.0, 30.0, 300.0, 50.0);
+    var ca: f64 = f64_abs(cross);
+    assert(ca < 1.0, "at the crossover the effect is about 0");
+
+    test_group("attention::test_feature_search_flat");
+    var f5: f64 = _t_vs(feature, 5, 400.0, 25.0, 1);
+    var f20: f64 = _t_vs(feature, 20, 400.0, 25.0, 1);
+    assert(_t_close(f5, f20, t10) == 1, "feature search is flat in set size");
+
+    test_group("attention::test_conjunction_search_linear");
+    var c5: f64 = _t_vs(conj, 5, 400.0, 25.0, 1);
+    var c20: f64 = _t_vs(conj, 20, 400.0, 25.0, 1);
+    assert(c20 > c5, "conjunction search grows with set size");
+
+    test_group("attention::test_conjunction_absent_slower");
+    var present: f64 = _t_vs(conj, 10, 400.0, 25.0, 1);
+    var absent: f64 = _t_vs(conj, 10, 400.0, 25.0, 0);
+    assert(absent > present, "target-absent search is exhaustive");
+
+    test_group("attention::test_conjunction_absent_2x_slope");
+    var p5: f64 = _t_vs(conj, 5, 400.0, 25.0, 1);
+    var p10: f64 = _t_vs(conj, 10, 400.0, 25.0, 1);
+    var a5: f64 = _t_vs(conj, 5, 400.0, 25.0, 0);
+    var a10: f64 = _t_vs(conj, 10, 400.0, 25.0, 0);
+    var dp: f64 = p10 - p5;
+    var da: f64 = a10 - a5;
+    var ps: f64 = dp / 5.0;
+    var asl: f64 = da / 5.0;
+    var ps2: f64 = 2.0 * ps;
+    assert(_t_close(asl, ps2, t10) == 1, "the absent slope is twice the present one");
+
+    test_group("attention::test_search_slope_basic");
+    var sl: f64 = _t_slope(400.0, 5, 650.0, 15);
+    assert(_t_close(sl, 25.0, t10) == 1, "(650 − 400) / (15 − 5) = 25");
+
+    test_group("attention::test_search_slope_equal_sizes");
+    var s1, s2 = bdh_search_slope(400.0, 5, 500.0, 5);
+    assert(_t_err(s1, s2, bad) == 1, "equal set sizes: InvalidParameter");
+
+    test_group("attention::test_ab_lag1_sparing");
+    var l1: f64 = _t_ab(1, 0.95, 0.4, 3.0, 1.5);
+    assert(_t_close(l1, 0.95, t10) == 1, "lag 1: no deficit");
+
+    test_group("attention::test_ab_deficit_at_lag3");
+    var l3: f64 = _t_ab(3, 0.95, 0.4, 3.0, 1.5);
+    assert(l3 < 0.95, "lag 3: a deficit");
+    assert(l3 < 0.6, "lag 3: a substantial deficit");
+
+    test_group("attention::test_ab_recovery_at_lag8");
+    var l8: f64 = _t_ab(8, 0.95, 0.4, 3.0, 1.5);
+    assert(l8 > l3, "lag 8 recovers");
+
+    test_group("attention::test_ab_invalid_lag");
+    var b1, b2 = bdh_attentional_blink(0, 0.95, 0.4, 3.0, 1.5);
+    assert(_t_err(b1, b2, bad) == 1, "lag 0: InvalidParameter");
+
+    test_group("attention::test_capacity_under_limit");
+    var cu: f64 = _t_cap(3.0, 7.0);
+    assert(_t_close(cu, 1.0, t10) == 1, "demand under capacity: all processed");
+
+    test_group("attention::test_capacity_over_limit");
+    var co: f64 = _t_cap(10.0, 7.0);
+    assert(_t_close(co, 0.7, t10) == 1, "demand 10, capacity 7: 0.7");
+
+    test_group("attention::test_capacity_at_limit");
+    var cl: f64 = _t_cap(7.0, 7.0);
+    assert(_t_close(cl, 1.0, t10) == 1, "demand at capacity: 1");
+
+    test_group("attention::test_cue_validity_serde_roundtrip");
+    var all = 1;
+    for (var m = 0; m < _BDH_CUE_VALIDITY_COUNT; m = m + 1) {
+        if (_t_cue_roundtrip(m, sb) == 0) { all = 0; }
+    }
+    assert(all == 1, "every CueValidity survives to_string and from_str");
+
+    test_group("attention::test_search_type_serde_roundtrip");
+    all = 1;
+    for (var q = 0; q < _BDH_SEARCH_TYPE_COUNT; q = q + 1) {
+        if (_t_search_roundtrip(q, sb) == 0) { all = 0; }
+    }
+    assert(all == 1, "every SearchType survives to_string and from_str");
+
+    test_group("attention::test_posner_rejects_negative_rt_and_effects");
+    var r1, r2 = bdh_posner_cueing_rt(10.0, valid, 50.0, 0.0);
+    assert(_t_err(r1, r2, bad) == 1, "a benefit past base_rt: InvalidParameter");
+    var r3, r4 = bdh_posner_cueing_rt(300.0, invalid, 30.0, -100.0);
+    assert(_t_err(r3, r4, bad) == 1, "a negative cost: InvalidParameter");
+    var r5, r6 = bdh_posner_cueing_rt(300.0, valid, -30.0, 50.0);
+    assert(_t_err(r5, r6, bad) == 1, "a negative benefit: InvalidParameter");
+
+    test_group("attention::test_orienting_effect_matches_posner_rt_difference");
+    var diff: f64 = pinv - pv;
+    assert(_t_close(oe, diff, t12) == 1, "cost + benefit = RT_invalid − RT_valid");
+
+    test_group("attention::test_visual_search_treisman_gelade_slopes");
+    var tp4: f64 = _t_vs(conj, 4, 500.0, 29.0, 1);
+    var tp16: f64 = _t_vs(conj, 16, 500.0, 29.0, 1);
+    var ta4: f64 = _t_vs(conj, 4, 500.0, 29.0, 0);
+    var ta16: f64 = _t_vs(conj, 16, 500.0, 29.0, 0);
+    var tps: f64 = _t_slope(tp4, 4, tp16, 16);
+    var tas: f64 = _t_slope(ta4, 4, ta16, 16);
+    assert(_t_close(tps, 29.0, t9) == 1, "T&G's present slope: 29 ms/item");
+    assert(_t_close(tas, 58.0, t9) == 1, "and absent: 58 ms/item");
+    var v1, v2 = bdh_visual_search_rt(conj, 4, -500.0, -10.0, 1);
+    assert(_t_err(v1, v2, bad) == 1, "a negative base RT and slope: InvalidParameter");
+
+    test_group("attention::test_search_slope_overflow_is_error");
+    var big: f64 = _t_f(0x7FE1CCF385EBC8A0);          # 1e308
+    var nbig: f64 = -big;
+    var o1, o2 = bdh_search_slope(nbig, 1, big, 2);
+    assert(_t_err(o1, o2, BDH_ERR_COMPUTATION_ERROR) == 1, "1e308 − −1e308 overflows: ComputationError");
+
+    test_group("attention::test_attentional_blink_validation");
+    var nd: f64 = _t_ab(3, 0.9, 0.0, 3.0, 1.5);
+    assert(nd == 0.9, "depth 0 is a no-blink control: exactly the baseline");
+    var b3, b4 = bdh_attentional_blink(3, 1.5, 0.4, 3.0, 1.5);
+    assert(_t_err(b3, b4, bad) == 1, "a baseline past 1: InvalidParameter");
+    var b5, b6 = bdh_attentional_blink(3, 0.9, -0.1, 3.0, 1.5);
+    assert(_t_err(b5, b6, bad) == 1, "a negative depth: InvalidParameter");
+
+    # ── the port's own checks ──
+
+    test_group("attention: enum members, usize and bool words (ADR 0002 rows 8, 17, 21)");
+    var x1, x2 = bdh_posner_cueing_rt(300.0, 3, 30.0, 50.0);
+    assert(_t_err(x1, x2, bad) == 1, "posner_cueing_rt: a validity that is no member");
+    var x3, x4 = bdh_posner_cueing_rt(300.0, 0 - 1, 30.0, 50.0);
+    assert(_t_err(x3, x4, bad) == 1, "posner_cueing_rt: a validity of −1");
+    var x5, x6 = bdh_visual_search_rt(2, 5, 400.0, 25.0, 1);
+    assert(_t_err(x5, x6, bad) == 1, "visual_search_rt: a type that is no member");
+    var x7, x8 = bdh_visual_search_rt(feature, 0 - 1, 400.0, 25.0, 1);
+    assert(_t_err(x7, x8, bad) == 1, "visual_search_rt: a set size at 2^64 − 1, refused (row 8)");
+    var x9, x10 = bdh_search_slope(400.0, 0 - 1, 650.0, 15);
+    assert(_t_err(x9, x10, bad) == 1, "search_slope: a first size past 2^63 (row 8)");
+    var x11, x12 = bdh_search_slope(400.0, 5, 650.0, 0 - 2);
+    assert(_t_err(x11, x12, bad) == 1, "search_slope: a second size past 2^63 (row 8)");
+    var x13, x14 = bdh_attentional_blink(0 - 1, 0.95, 0.4, 3.0, 1.5);
+    assert(_t_err(x13, x14, bad) == 1, "attentional_blink: a lag past 2^63 (row 8)");
+    var w7: f64 = _t_vs(conj, 10, 400.0, 25.0, 7);
+    assert(w7 == present, "a bool word of 7 is true");
+    store64(sb + 8, 0);
+    assert_eq(bdh_cue_validity_to_json(3, sb), bad, "to_json of a validity that is no member");
+    assert_eq(load64(sb + 8), 0, "and writes nothing");
+    assert_eq(bdh_search_type_to_json(feature, 0), bad, "to_json into a null builder");
+
+    test_group("attention: signed zeros and floors");
+    var z0: f64 = _t_posner(300.0, valid, 0.0, 0.0);
+    assert(_t_bits(z0) == _t_bits(300.0), "a zero benefit (−0 effect) leaves base_rt");
+    var zi: f64 = _t_ior(300.0, -30.0, 300.0, 50.0);
+    assert(_t_bits(zi) == (1 << 63), "the crossover with a negative benefit: −0");
+    var nz: f64 = -0.0;
+    var zb: f64 = _t_ab(1, nz, 0.4, 3.0, 1.5);
+    assert(_t_bits(zb) == (1 << 63), "lag-1 sparing returns the baseline −0 itself");
+    var zf: f64 = _t_ab(2, nz, 0.4, 2.0, 1.5);
+    assert(_t_bits(zf) == 0, "a negative accuracy floors at +0");
+    var ze: f64 = _t_ab(2, nz, 0.0, 2.0, 1.5);
+    assert(_t_bits(ze) == 0, "−0 − 0 is −0, and max(−0, 0) is the second operand, +0");
+    var tiny: f64 = _t_f(1);
+    var sat: f64 = _t_cap(tiny, 1.0);
+    assert(sat == 1.0, "a capacity / demand of +∞ is capped at 1");
+
+    test_group("attention: the enums' documents");
+    var d1 = "{\"Invalid\":null}";
+    var e1, e2 = bdh_cue_validity_from_json(d1, strlen(d1));
+    assert(is_ok(e1) == 1 && e2 == invalid, "the map form");
+    var d2 = "\"Conjunction\"";
+    var e3, e4 = bdh_search_type_from_json(d2, strlen(d2));
+    assert(is_ok(e3) == 1 && e4 == conj, "the string form");
+    var d3 = "\"conjunction\"";
+    var e5, e6 = bdh_search_type_from_json(d3, strlen(d3));
+    assert(_t_err(e5, e6, BDH_ERR_DESERIALIZE) == 1, "a name in the wrong case: Deserialize");
+    var e7, e8 = bdh_cue_validity_from_json(0, 0 - 1);
+    assert(_t_err(e7, e8, bad) == 1, "a negative length");
+    assert_eq(_bdh_scratch_claimed(), 0, "no work-table slot left claimed");
+
+    return assert_summary();
+}
+
+var exit_code = main();
+if (exit_code > 0) { exit_code = 1; }
+sys_exit_group(exit_code);

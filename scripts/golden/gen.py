@@ -23,7 +23,8 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
-MODULES = ["constants", "math", "error", "json", "psychophysics", "learning", "decision", "irt", "bridge", "cognition", "memory"]
+MODULES = ["constants", "math", "error", "json", "psychophysics", "learning", "decision", "irt", "bridge", "cognition",
+           "memory", "attention"]
 
 
 def emitter(name):

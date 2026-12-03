@@ -26,7 +26,7 @@ SRC = ROOT / "src"
 
 # The modules ported so far, in the plan's order. A milestone adds its modules here with their SURFACE entries.
 # math.rs has no public item (its shims are crate-private); it is listed so the table shows it.
-PORTED = ["error", "math", "psychophysics", "learning", "decision", "irt", "bridge", "cognition", "memory"]
+PORTED = ["error", "math", "psychophysics", "learning", "decision", "irt", "bridge", "cognition", "memory", "attention"]
 # Modules in progress, part by part: an item without a SURFACE entry is listed as pending, not failed, until the
 # module moves to PORTED at its milestone's gate.
 PARTIAL = {}
@@ -157,6 +157,27 @@ SURFACE = {
     "memory::generation_effect": ["fn bdh_generation_effect"],
     "memory::testing_effect": ["fn bdh_testing_effect"],
     "memory::encoding_specificity": ["fn bdh_encoding_specificity"],
+    # attention.rs (M3 part 3; CueValidity and SearchType generated into src/attention_data.cyr; ADR 0002 rows 8, 17,
+    # 21)
+    "attention::CueValidity": ["enum BdhCueValidity", "fn bdh_cue_validity_name"],
+    "attention::CueValidity#Debug": "plan D11: not carried; bdh_cue_validity_name gives the name",
+    "attention::CueValidity#Clone": "a member is a word: copying it clones it (Copy likewise)",
+    "attention::CueValidity#PartialEq": "members compare as integers (`==`; Eq likewise)",
+    "attention::CueValidity#Serialize": ["fn bdh_cue_validity_to_json"],
+    "attention::CueValidity#Deserialize": ["fn bdh_cue_validity_from_json"],
+    "attention::posner_cueing_rt": ["fn bdh_posner_cueing_rt"],
+    "attention::orienting_effect": ["fn bdh_orienting_effect"],
+    "attention::inhibition_of_return": ["fn bdh_inhibition_of_return"],
+    "attention::SearchType": ["enum BdhSearchType", "fn bdh_search_type_name"],
+    "attention::SearchType#Debug": "plan D11: not carried; bdh_search_type_name gives the name",
+    "attention::SearchType#Clone": "a member is a word: copying it clones it (Copy likewise)",
+    "attention::SearchType#PartialEq": "members compare as integers (`==`; Eq likewise)",
+    "attention::SearchType#Serialize": ["fn bdh_search_type_to_json"],
+    "attention::SearchType#Deserialize": ["fn bdh_search_type_from_json"],
+    "attention::visual_search_rt": ["fn bdh_visual_search_rt"],
+    "attention::search_slope": ["fn bdh_search_slope"],
+    "attention::attentional_blink": ["fn bdh_attentional_blink"],
+    "attention::capacity_throughput": ["fn bdh_capacity_throughput"],
 }
 
 DERIVES = {"Debug", "Clone", "PartialEq", "Serialize", "Deserialize", "Error"}

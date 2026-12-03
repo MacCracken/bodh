@@ -1272,3 +1272,165 @@ base_level_activation is five correctly rounded `pow(t, −0.5)` calls and one `
   its absolute error stays near an ulp of the sum.
 
 The last three are 2.1 candidates in the roadmap.
+
+### 6c. Part 3: attention (2026-12-02)
+
+**What ports.** `src/attention.cyr` holds 1.1.0's seven functions:
+- Posner cueing and its orienting effect, and inhibition of return;
+- Feature Integration Theory's visual search time and the search slope;
+- the attentional blink;
+- Broadbent's capacity throughput.
+
+CueValidity and SearchType, with their names, are generated into `src/attention_data.cyr`; their JSON codecs are the
+shared enum helpers.
+
+Details the rows pin:
+- the Posner effect: `-benefit` for a valid cue, so a zero benefit adds −0; the RT's `<= 0.0` refusal after the
+  validators, and `finite_result` after it;
+- inhibition of return's `1.0 / (1.0 + exp(−((soa − crossover) / scale)))`, then `benefit · (1 − 2σ)`, with no
+  `finite_result`;
+- visual search's slope doubled on target-absent trials before the multiplication, and a feature search's `Ok(base_rt)`
+  after the set-size check;
+- the search slope's sizes converted to f64 before their difference, so 2⁵³ and 2⁵³ + 1 give 0 / 0 or x / 0 and a
+  ComputationError;
+- the blink's lag-1 sparing (the baseline itself, −0 included), its square as the product (ADR 0002 row 11's
+  correctly rounded pow(·, 2) is that product), and `accuracy.max(0.0)`, which turns −0 into +0;
+- capacity throughput's `(capacity / demand).min(1.0)`.
+
+Three ADR 0002 rows apply, none new: row 8 (visual_search_rt's set_size, search_slope's sizes and the blink's lag at or
+past 2⁶³ are refused before any work), row 17 (a validity or search type that is no member) and row 21
+(target_present is a word). Rows 17 and 21 name the new functions.
+
+**Golden rows**, `attention.tsv`, 26,075 in all:
+
+| Function | Class | Rows | Ok | InvalidParameter | ComputationError | Row 8 |
+|---|---|---|---|---|---|---|
+| `posner_cueing_rt` | B | 12,731 | 2,450 | 10,266 | 15 | — |
+| `orienting_effect` | B | 558 | 558 | — | — | — |
+| `inhibition_of_return` | C | 5,059 | 2,076 | 2,983 | — | — |
+| `visual_search_rt` | B | 3,767 | 1,383 | 2,339 | 45 | 62 |
+| `search_slope` | B | 874 | 746 | 113 | 15 | 77 |
+| `attentional_blink` | C | 2,297 | 967 | 1,330 | — | 13 |
+| `capacity_throughput` | B | 661 | 469 | 192 | — | — |
+| `CueValidity::to_json` / `from_json` | A | 3 / 70 | 3 texts, 16 read | 54 `Deserialize` | — | — |
+| `SearchType::to_json` / `from_json` | A | 2 / 53 | 2 texts, 11 read | 42 `Deserialize` | — | — |
+
+The branch points, each ±1 ulp:
+- Posner's RT at 0 (a benefit equal to base_rt, from 2⁻¹⁰⁷⁴ to MAX) and at overflow (MAX + 2⁹⁷⁰, half an ulp of MAX,
+  which ties up to +∞);
+- the search time's overflow, with and without the doubled slope;
+- the slope's colliding sizes;
+- exp's overflow, last subnormal, underflow and the saturation of 1 + eˣ in IOR, and the same points of the blink's
+  Gaussian at √(2x);
+- the square's overflow;
+- the blink's floor at 0, a ulp either side, with −0 and +0 baselines;
+- the throughput's min at exactly 1.
+
+Of the 152 rows under row 8's note, 134 diverge (the port refuses where 1.1.0 computes) and are accepted; in the other
+18, 1.1.0 refuses too.
+
+**Two models.** Model 2 was written by a separate agent from the Rust source alone. With the token scanner it reads:
+- the pub fns, the two enums and their variants, and that attention.rs has no struct;
+- each fn's signature, from which it derives the row's shape;
+- the validator calls that open each body, in order, and every statement it transcribes, each once and in source
+  order.
+
+Its arithmetic is exact rationals rounded once per operation, with MPFR for exp and pow(·, 2). It agrees on every row
+and requires 64 branch points and check-order cases, all reached: among them each fn's outcomes, a row-8 row at every
+usize argument, IOR's ±0 crossover by the benefit's sign, sizes that collide as f64s (0 / 0 included), and the blink's
+−0 turned into +0. It found no gap that changes a result, and named three cases the grid lacked, each giving the same
+error as its neighbour; model 1's grid now holds them (17 rows):
+- a non-finite rt with equal sizes in search_slope;
+- a set size at or past 2⁶³ where 1.1.0's conjunction search overflows (row 8 over a ComputationError);
+- a lag at or past 2⁶³ with a baseline past 1.
+
+Its 19 tamper tests on copies of the corpus each fail: a flipped bit in five functions' rows, swapped error variants,
+flipped signed zeros, a row-8 note dropped and one added, a class changed, the enums' texts and readings, an Ok row
+made an error, an unknown fn, and four deletions (each a coverage fail). On a tampered copy of attention.rs its source
+reading catches a swapped validator order, `-0.5` written `-0.25`, the `lag == 0` check changed, and search_slope's
+parameters reordered.
+
+**Tamper tests on the port** (each restored). Eight of nine changes fail rows:
+
+| Change | Rows failed |
+|---|---|
+| Posner's `rt <= 0.0` written `<` | 81 |
+| IOR's `1 − 2σ` written `(1 − σ) − σ` | 65 |
+| visual search's doubled slope added twice instead | 11 |
+| the slope's sizes subtracted as integers, then converted | 287 |
+| the slope without `finite_result` | 9 |
+| the blink's `max(acc, 0.0)` operands swapped | 4 (each a −0) |
+| the blink's `(lag − c) / s` written `lag / s − c / s` | 39 |
+| the blink without lag-1 sparing | 94 |
+
+The ninth, throughput's `min(q, 1.0)` written as a compare, is an equivalent rewrite: q = capacity / demand of two
+positive finite numbers is never NaN, so no row can tell them apart.
+
+**Harness:** `12 modules, 0 failing | rows: 173137 ok, 0 failed, 0 measured, 0 pending, 843 accepted`, one line on
+ELF, `--bounds`, PE and aarch64. `scripts/gates.sh`: all steps exit 0 (384 s, under a load average of 20); execution coverage 90 of 90 public
+functions.
+
+**Tests:**
+- `tests/attention.tcyr` has 57 checks:
+  - all 26 of attention.rs's tests;
+  - a validity and a search type that are no member, and a to_json refusal that writes nothing;
+  - usize words past 2⁶³ for each of the four usize parameters;
+  - a bool word of 7;
+  - the signed zeros: a zero benefit, the crossover with a negative benefit (−0), lag-1 sparing of −0, and the floor
+    turning −0 into +0;
+  - the enums' map and string forms, a wrong case, a negative length.
+- The ledger carries 206 of 422 tests, and surface parity maps 135 items in 10 modules.
+- `tests/bodh.fcyr` reads 17 kinds: 51,000 documents a pass, 2,378 accepted and round-tripped.
+
+**Bench** (`tests/attention.bcyr`, x86_64):
+
+| Twin | Rust | Cyrius | Ratio |
+|---|---|---|---|
+| `posner_cueing_rt(300, Valid, 30, 50)` | 3.26 ns | 22 ns | 6.7× |
+| `visual_search_rt(Conjunction, 20, 400, 25, true)` | 3.49 ns | 24 ns | 6.9× |
+| `attentional_blink(3, 0.95, 0.4, 3, 1.5)` | 7.02 ns | 38 ns | 5.4× |
+
+The first two call no primitive; the blink is one correctly rounded exp.
+
+**P7** (`p7_closed_forms.py attention`: a study's range, the golden rows, and two sweeps near a zero result):
+
+| Function | A study's range | Golden rows | Near zero |
+|---|---|---|---|
+| `posner_cueing_rt`, `orienting_effect`, `capacity_throughput` | 0.5 ulp (one rounding) | 0.5 ulp | — |
+| `visual_search_rt` | 1 ulp | — | — |
+| `search_slope` | 1.33 ulp | 1.45 ulp | — |
+| `attentional_blink` | 2.02 ulp | 1.88 ulp | 1.6·10¹⁴ ulp |
+| `inhibition_of_return` | 4.05·10⁴ ulp | 8.5·10¹⁵ ulp | 1.2·10¹⁵ ulp |
+
+- **inhibition_of_return** cancels in `1 − 2σ` where σ nears ½: at the crossover every bit of σ's rounding is left in
+  a result near 0. `1 − 2 / (1 + e^(−y))` is `−tanh(y / 2)`, so `−benefit · tanh(y / 2)` on a correctly rounded tanh
+  removes it: a 2.1 candidate.
+- **attentional_blink** near its floor subtracts the rounded `depth · curve` from a baseline of nearly the same size.
+  The function is ill-conditioned there in its inputs; an FMA would remove the product's rounding but not exp's. It
+  is recorded, not proposed.
+
+### 6d. M3 complete (2026-12-02)
+
+| Module | Golden rows | Rust tests carried | Twins (Cyrius ÷ Rust) |
+|---|---|---|---|
+| cognition | 15,022 | 27 / 27 | 3 (3.1–10.3×) |
+| memory | 21,192 | 33 / 33 | 5 (3.9–12.5×) |
+| attention | 26,075 | 26 / 26 | 3 (5.4–6.9×) |
+
+The corpus is 173,137 rows ok and 843 accepted (ADR 0002 rows 8 and 16) on ELF, `--bounds`, PE and aarch64. The ledger
+carries 206 of 422 Rust tests and surface parity maps 135 items in 10 modules.
+
+What M3 changed for every later milestone:
+- **Structs:** the struct rows generator takes usize, f32 and Vec<f64> fields, and each `impl Default` is generated
+  (`_BDH_<S>_DEFAULT_<FIELD>`, written by `Bdh<S>_default(out)`).
+- **Shapes:** a stable sort in the frame or a pool claim into `(out, cap)`, and a borrowed view whose JSON reader fills
+  a caller buffer.
+- **Divergences:** ADR 0002 rows 20 (an infallible method's null struct gives its neutral value) and 21 (a bool is a
+  word); row 17 extended to fallible functions.
+- **Model 2:** each part's was again written by a separate agent from the Rust source alone. Across 62,289 rows in
+  three modules it found no misreading by model 1; the cases it found missing (two in cognition, three in attention)
+  are now in the grids.
+- **The harness:** row 8's and row 16's accepted rows are counted quietly.
+
+P7's 2.1 candidates from M3 are in the roadmap: memory's base level, spread and retrieval exponent, and inhibition of
+return at its crossover.
