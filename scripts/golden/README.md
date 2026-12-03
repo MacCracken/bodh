@@ -54,6 +54,7 @@ value, not a libm's bits, any host gives the same bytes; the header names no lib
 | `irt.tsv` | 22,759 | M2 part 4: 1.1.0's irt.rs: C (the 1PL–3PL probabilities and information, test information over lists of 0–64 items, ItemParameters' methods), B (the standard error), A (ItemParameters' JSON, `emit/structrows.py`) |
 | `bridge.tsv` | 7,217 | M2 part 5: 1.1.0's bridge.rs (but the deprecated `correlation_to_determination`): C (exp, log1p, tanh), B (the arithmetic and sqrt bridges, `correlation_effect_size`'s r² and category), A (the clamp, EffectSize's JSON); usize counts at and past 2⁶³ read as Rust's (ADR 0002 row 19) |
 | `cognition.tsv` | 15,022 | M3 part 1: 1.1.0's cognition.rs: C (nback_accuracy), B (the loads, spans, costs and ratios), A (WorkingMemory's saturating total, attention_bottleneck's stable indices for lists of 0–200, the Defaults, both structs' JSON with usize and f32 fields) |
+| `memory.tsv` | 21,192 | M3 part 2: 1.1.0's memory.rs: C (base-level activation on both paths, the retrieval gate and latency, encoding specificity), B (spreading activation, partial matching, encoding strength, the generation and testing effects), A (ProcessingLevel's table and JSON, ChunkHistory's JSON with its Vec<f64> field) |
 | `modules.txt` | — | the module list the harness replays |
 
 ## Format 1

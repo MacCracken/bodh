@@ -1,0 +1,85 @@
+# memory.bcyr — twins of 1.1.0's five memory criterion benches (rust-old/benches/benchmarks.rs), same names and
+# arguments. Every result goes into a sink the loop's end reads, as criterion's `black_box` keeps Rust's. The Rust
+# column is in docs/benchmarks-rust-v-cyrius.md.
+
+include "tests/lib.cyr"
+
+var BM_N = 1000000;
+
+# Writes x as element k of the f64 array at r.
+fn bm_put(r, k, x: f64) {
+    store64(r + k * 8, load64(&x));
+    return 0;
+}
+
+# Runs 1.1.0's memory benches.
+fn main(): i64 {
+    alloc_init();
+    var sink = 0;
+
+    var ages[40];
+    bm_put(&ages, 0, 1.0);
+    bm_put(&ages, 1, 5.0);
+    bm_put(&ages, 2, 20.0);
+    bm_put(&ages, 3, 60.0);
+    bm_put(&ages, 4, 300.0);
+    var h: BdhChunkHistory = BdhChunkHistory { 0, 5 };
+    h.ages = &ages;
+    var b1 = bench_new("memory/base_level_activation");
+    bench_batch_start(b1);
+    for (var i = 0; i < BM_N; i = i + 1) {
+        var t1, v1 = bdh_base_level_activation(&h, 0.5);
+        sink = sink + t1 + v1;
+    }
+    bench_batch_stop(b1, BM_N);
+    bench_report(b1);
+
+    var b2 = bench_new("memory/retrieval_probability");
+    bench_batch_start(b2);
+    for (var j = 0; j < BM_N; j = j + 1) {
+        var t2, v2 = bdh_retrieval_probability(1.5, 0.0, 0.4);
+        sink = sink + t2 + v2;
+    }
+    bench_batch_stop(b2, BM_N);
+    bench_report(b2);
+
+    var b3 = bench_new("memory/encoding_strength");
+    bench_batch_start(b3);
+    for (var k = 0; k < BM_N; k = k + 1) {
+        var t3, v3 = bdh_encoding_strength(BDH_PROCESSING_LEVEL_SEMANTIC, 1.5, 0.8);
+        sink = sink + t3 + v3;
+    }
+    bench_batch_stop(b3, BM_N);
+    bench_report(b3);
+
+    var assoc[48];
+    bm_put(&assoc, 0, 0.5);
+    bm_put(&assoc, 1, 1.2);
+    bm_put(&assoc, 2, 0.3);
+    bm_put(&assoc, 3, 0.8);
+    bm_put(&assoc, 4, 0.2);
+    bm_put(&assoc, 5, 1.5);
+    var b4 = bench_new("memory/spreading_activation");
+    bench_batch_start(b4);
+    for (var m = 0; m < BM_N; m = m + 1) {
+        var t4, v4 = bdh_spreading_activation(0.4, &assoc, 3);
+        sink = sink + t4 + v4;
+    }
+    bench_batch_stop(b4, BM_N);
+    bench_report(b4);
+
+    var b5 = bench_new("memory/retrieval_latency");
+    bench_batch_start(b5);
+    for (var q = 0; q < BM_N; q = q + 1) {
+        var t5, v5 = bdh_retrieval_latency(0.5, 1.0, 1.0);
+        sink = sink + t5 + v5;
+    }
+    bench_batch_stop(b5, BM_N);
+    bench_report(b5);
+
+    if (sink == 7) { println("sink"); }
+    return 0;
+}
+
+var rc = main();
+sys_exit_group(rc);

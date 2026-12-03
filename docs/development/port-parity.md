@@ -1163,3 +1163,112 @@ insertion sort for short lists brought it to 130 ns, with the same rows passing.
 **P7** (`p7_closed_forms.py cognition`, a study's range): `available_capacity` exact (0 ulp, a small integer times an
 exact 1 − f32), `speed_ratio` 0.5 ulp, `complex_span_capacity` 1.28 ulp, `updating_cost` 1.49 ulp, `cognitive_load`
 2.51 ulp (its sum of positive terms), `nback_accuracy` 3.46 ulp. None is a 2.1 candidate.
+
+### 6b. Part 2: memory (2026-12-02)
+
+**What ports.** `src/memory.cyr` holds 1.1.0's ten functions:
+- ACT-R's base-level activation, spreading activation, retrieval probability and latency, and partial matching;
+- the free `encoding_strength`;
+- the generation, testing and encoding-specificity effects.
+
+It also holds:
+- `BdhChunkHistory`, a borrowed `(ages, n)` view (ADR 0002 row 7). Its JSON reader fills a caller buffer and refuses
+  with BufferTooSmall only after the document has read, so a document serde_json refuses is refused whatever its
+  length.
+- `ProcessingLevel` and its table, generated into `src/memory_data.cyr` as `bdh_processing_level_encoding_strength`,
+  beside the free `bdh_encoding_strength` (row 15).
+
+Details the rows pin:
+- base_level_activation's direct sum from +0, the `sum.is_finite() && sum >= f64::MIN_POSITIVE` test, and the private
+  log-sum-exp fallback: `.fold(f64::NEG_INFINITY, f64::max)`, the `.sum()` from −0, and `finite_result` only there;
+- partial_matching's closed similarity range [−1, 0], with −0 inside it;
+- the clamps;
+- no `finite_result` on partial_matching or testing_effect.
+
+ADR 0002 gains row 21 (a bool is a word: 0 false, anything else true), and row 17 now says that a fallible function
+taking an enum member refuses a non-member.
+
+**Golden rows**, `memory.tsv`, 21,192 in all:
+
+| Function | Class | Rows | Ok | InvalidParameter | ComputationError |
+|---|---|---|---|---|---|
+| `base_level_activation` | C | 701 | 497 | 199 | 5 |
+| `spreading_activation` | B | 637 | 484 | 99 | 54 |
+| `retrieval_probability` | C | 4,527 | 1,783 | 2,744 | — |
+| `retrieval_latency` | C | 4,518 | 1,124 | 3,317 | 77 |
+| `partial_matching` | B | 536 | 374 | 162 | — |
+| `ProcessingLevel::encoding_strength` | A | 3 | 3 | — | — |
+| `encoding_strength` | B | 1,074 | 813 | 261 | — |
+| `generation_effect` | B | 816 | 642 | 174 | — |
+| `testing_effect` | B | 3,390 | 2,005 | 1,385 | — |
+| `encoding_specificity` | C | 4,401 | 1,657 | 2,744 | — |
+| `ChunkHistory::to_json` / `from_json` | A | 101 / 415 | 101 texts, 231 read | 184 `Deserialize` | — |
+| `ProcessingLevel::to_json` / `from_json` | A | 3 / 70 | 3 texts, 16 read | 54 `Deserialize` | — |
+
+The branch points: base_level_activation's direct sum exactly at MIN_POSITIVE (one age of 2¹⁰²², and two of 2¹⁰²³,
+where the two paths differ by an ulp), a ulp below, and at overflow (subnormal ages, two terms of 2¹⁰²³), each taking
+the fallback. The struct rows generator gains a `Vec<f64>` field kind.
+
+**Two models.** Model 2 was written by a separate agent from the Rust source alone. With its own lexer it reads:
+- the guard, its constant checked to be 2⁻¹⁰²²;
+- the fold's `(f64::NEG_INFINITY, f64::max)`, the `.sum()`, and the similarity range;
+- the table.
+
+It agrees on every row, and found no gap in model 1's grid. Its tamper tests each failed exactly the planted row:
+- flipped bits on both of base_level_activation's paths, the fallback reached both from below and from +∞;
+- a −0 partial-matching sum;
+- a table literal;
+- a ChunkHistory element;
+- `5` written for `5.0`.
+
+It notes three things about 1.1.0:
+- the fallback's ComputationError needs an infinite m (decay · |ln t| past MAX), since a finite m keeps the scaled sum
+  in [1, n];
+- spreading_activation can never return −0;
+- the ages are documented as positive but not checked on read, as ADR 0004 says.
+
+**Tamper tests on the port** (restored): base_level_activation's `sum >= MIN_POSITIVE` written `>` fails 1 row, the
+two-age history where the paths differ.
+
+**Harness:** `11 modules, 0 failing | rows: 147196 ok, 0 failed, 0 measured, 0 pending, 709 accepted`, one line on
+ELF, `--bounds`, PE and aarch64. `scripts/gates.sh`: all steps exit 0 (173 s); execution coverage 77 of 77 public
+functions.
+
+**Tests:**
+- `tests/memory.tcyr` has 53 checks:
+  - all 33 of memory.rs's tests;
+  - the views' and slices' checks;
+  - a level that is no member;
+  - a bool word of 7;
+  - ChunkHistory's buffer: too small, a refused element winning over the length, the empty sequence form.
+- The ledger carries 180 of 422 tests, and surface parity maps 116 items in 9 modules.
+- `tests/bodh.fcyr` reads 15 kinds: 45,000 documents a pass, 2,360 accepted and round-tripped.
+
+**Bench** (`tests/memory.bcyr`, x86_64, beside other projects' builds):
+
+| Twin | Rust | Cyrius | Ratio |
+|---|---|---|---|
+| `base_level_activation` (five ages, d = 0.5) | 76.35 ns | 853 ns | 11.2× |
+| `retrieval_probability(1.5, 0, 0.4)` | 7.57 ns | 76 ns | 10.0× |
+| `encoding_strength(Semantic, 1.5, 0.8)` | 2.24 ns | 28 ns | 12.5× |
+| `spreading_activation` (three sources) | 9.51 ns | 37 ns | 3.9× |
+| `retrieval_latency(0.5, 1, 1)` | 6.67 ns | 77 ns | 11.5× |
+
+base_level_activation is five correctly rounded `pow(t, −0.5)` calls and one `ln`: the primitives' cost.
+
+**P7** (`p7_closed_forms.py memory`, a study's range):
+
+| Function | Max |
+|---|---|
+| `encoding_specificity` | 1.34 ulp |
+| `retrieval_latency` | 2.76 ulp |
+| `retrieval_probability` | 16.2 ulp |
+| `spreading_activation` | 2,010 ulp |
+| `base_level_activation` | 3.0·10⁴ ulp |
+
+- **retrieval_probability** carries its exponent's rounding through exp, as irt's logistic does.
+- **spreading_activation** cancels when a negative base level meets a positive spread.
+- **base_level_activation** takes ln of a rounded sum, which loses relative accuracy where the sum is near 1 (B near 0);
+  its absolute error stays near an ulp of the sum.
+
+The last three are 2.1 candidates in the roadmap.

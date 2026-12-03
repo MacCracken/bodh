@@ -10,7 +10,7 @@ worse than a few ulp is a 2.1 candidate.
 
     python3 -I -B scripts/probes/p7_closed_forms.py [module ...]     # default: every module listed below
 
-M2 part 1: psychophysics; part 2: learning; part 3: decision; part 4: irt; part 5: bridge. M3 part 1: cognition. Each later part adds its module's truths."""
+M2 part 1: psychophysics; part 2: learning; part 3: decision; part 4: irt; part 5: bridge. M3 part 1: cognition; part 2: memory. Each later part adds its module's truths."""
 import ctypes
 import math
 import struct
@@ -26,6 +26,7 @@ from emit import m_cognition as COG  # noqa: E402
 from emit import m_decision as DEC  # noqa: E402
 from emit import m_irt as IRT  # noqa: E402
 from emit import m_learning as LRN  # noqa: E402
+from emit import m_memory as MEM  # noqa: E402
 from emit import m_psychophysics as PSY  # noqa: E402
 from emit.model import Refusal  # noqa: E402
 
@@ -344,6 +345,43 @@ def t_updating(b, s, n, i, m):                   # b + s·n + i·clamp(m)
     W.d(1, s); W.u(2, n); W.op("mul", 1, 1, 2)
     W.d(3, i); W.d(4, m); W.op("mul", 3, 3, 4)
     W.d(0, b); W.op("add", 0, 0, 1); W.op("add", 0, 0, 3)
+
+
+def t_base_level(*args):                         # ln Σ t^(−d), exact
+    ages, d = args[:-1], args[-1]
+    total = _T()
+    _m.mpfr_init2(B(total), PREC)
+    _m.mpfr_set_ui(B(total), 0, R)
+    W.d(2, d); W.op("neg", 2, 2)
+    for a in ages:
+        W.d(1, a); W.op("pow", 1, 1, 2)
+        _m.mpfr_add(B(total), B(total), B(_REGS[1]), R)
+    _m.mpfr_log(B(_REGS[0]), B(total), R)
+    _m.mpfr_clear(B(total))
+
+
+def t_spreading(base, *pairs):                   # B + Σ w·s, exact
+    W.d(0, base)
+    for w, s in pairs:
+        W.d(1, w); W.d(2, s); W.op("mul", 1, 1, 2); W.op("add", 0, 0, 1)
+
+
+def t_retrieval_p(a, tau, s):                    # 1 / (1 + e^((τ − A)/s))
+    W.d(1, tau); W.d(2, a); W.d(3, s)
+    W.op("sub", 1, 1, 2); W.op("div", 1, 1, 3); W.op("exp", 1, 1)
+    _m.mpfr_set_ui(B(_REGS[2]), 1, R)
+    W.op("add", 1, 1, 2); W.op("div", 0, 2, 1)
+
+
+def t_latency(a, fa, fe):                        # F · e^(−f·A)
+    W.d(1, fe); W.d(2, a); W.op("mul", 1, 1, 2); W.op("neg", 1, 1); W.op("exp", 1, 1)
+    W.d(2, fa); W.op("mul", 0, 1, 2)
+
+
+def t_specificity(b, cm, sp):                    # b · clamp(cm)^sp (the outer clamp left to the value)
+    cm = min(max(cm, 0.0), 1.0)
+    W.d(1, cm); W.d(2, sp); W.op("pow", 1, 1, 2)
+    W.d(2, b); W.op("mul", 0, 1, 2)
 
 
 W = Wide()
@@ -682,8 +720,37 @@ def cognition():
         report(name, "a study's range", errs, zt)
 
 
+MODEL_MEMORY = {
+    "base_level_activation": (lambda *a: MEM.base_level_activation(a[:-1], a[-1]), t_base_level),
+    "spreading_activation": (lambda b, *prs: MEM.spreading_activation(b, prs), t_spreading),
+    "retrieval_probability": (MEM.retrieval_probability, t_retrieval_p),
+    "retrieval_latency": (MEM.retrieval_latency, t_latency),
+    "encoding_specificity": (MEM.encoding_specificity, t_specificity),
+}
+
+
+def memory():
+    import random
+    g = random.Random(0x70C7)
+    n = 20000
+    study = {
+        "base_level_activation": [(tuple(10.0 ** g.uniform(0.0, 4.0) for _ in range(g.randint(1, 12)))
+                                   + (g.uniform(0.2, 0.8),), None) for _ in range(5000)],
+        "spreading_activation": [((g.uniform(-1.0, 2.0),) + tuple((g.random(), g.uniform(0.0, 2.0))
+                                  for _ in range(g.randint(1, 8))), None) for _ in range(n)],
+        "retrieval_probability": [((g.uniform(-3.0, 3.0), g.uniform(-1.0, 1.0), g.uniform(0.2, 1.0)), None)
+                                  for _ in range(n)],
+        "retrieval_latency": [((g.uniform(-3.0, 3.0), g.uniform(0.2, 2.0), g.uniform(0.2, 1.0)), None)
+                              for _ in range(n)],
+        "encoding_specificity": [((g.random(), g.random(), g.uniform(1.0, 3.0)), None) for _ in range(n)],
+    }
+    for name in MODEL_MEMORY:
+        errs, zt = measure(name, study[name], MODEL_MEMORY)
+        report(name, "a study's range", errs, zt)
+
+
 MODULES = {"psychophysics": psychophysics, "learning": learning, "decision": decision, "irt": irt, "bridge": bridge,
-           "cognition": cognition}
+           "cognition": cognition, "memory": memory}
 
 
 def main(argv):

@@ -35,7 +35,10 @@ Milestones (plan §7):
     below 1;
   - IRT information in the tails. `item_information_2pl` / `_3pl` take 1 − P from the rounded P, so where P nears 1
     they lose up to 1.1·10⁷ ulp in a study's range (θ − b ≈ 7, a ≈ 2.4), and give 0 once P rounds to 1. The fix is
-    Q = 1 − P from the logistic of −x, and P·Q from e^−x / (1 + e^−x)².
+    Q = 1 − P from the logistic of −x, and P·Q from e^−x / (1 + e^−x)²;
+  - ACT-R memory near a zero result. `base_level_activation` takes ln of a rounded sum, up to 3·10⁴ ulp where the
+    sum is near 1 (B near 0); `spreading_activation`'s B + Σ W·S cancels when B is negative, up to 2,010 ulp; and
+    `retrieval_probability` carries its exponent's rounding through exp, up to 16 ulp.
 - **Later:** the candidate additions below, each on the oracle from day one.
 
 ## v1.0 Criteria (met)

@@ -1,0 +1,364 @@
+# memory.tcyr — Rust 1.1.0's src/memory.rs tests, carried over (port plan M3 part 2), and the port's own checks of what
+# Cyrius adds: the slices' and the history view's checks (ADR 0002 rows 7, 18), a level that is no member (row 17), a
+# bool word (row 21), and ChunkHistory's JSON buffer.
+#
+# Each 1.1.0 test is a group named `memory::<its Rust name>`, with its own reference values and tolerances. Where 1.1.0
+# asserts `is_err()`, the group asserts the variant its doc comment names. A ChunkHistory is a view of a local array of
+# ages. The golden rows (tests/golden/memory.tsv) pin every result's bits.
+
+include "tests/lib.cyr"
+include "tests/ulp.cyr"
+
+# 1 if |a - b| < tol.
+#must_use
+fn _t_close(a: f64, b: f64, tol: f64): i64 {
+    var d: f64 = a - b;
+    var ad: f64 = f64_abs(d);
+    if (ad < tol) { return 1; }
+    return 0;
+}
+
+# 1 when the Result is Err(code).
+#must_use
+fn _t_err(t, v, code): i64 {
+    if (is_ok(t) == 1) { return 0; }
+    if (v == code) { return 1; }
+    return 0;
+}
+
+# The Ok value of a Result known to succeed (NaN otherwise, which fails any comparison).
+#must_use
+fn _t_val(t, v): f64 {
+    if (is_ok(t) == 0) {
+        var nan: f64 = _BDH_F64_NAN;
+        return nan;
+    }
+    var x: f64 = v;
+    return x;
+}
+
+# The f64 with the given bits.
+#must_use
+fn _t_f(bits): f64 {
+    var x: f64 = 0.0;
+    store64(&x, bits);
+    return x;
+}
+
+# Writes x as element k of the f64 array at r.
+fn _t_put(r, k, x: f64) {
+    store64(r + k * 8, load64(&x));
+    return 0;
+}
+
+# Writes the pair (a, b) as record k of the table at r.
+fn _t_pair(r, k, a: f64, b: f64) {
+    store64(r + k * 16, load64(&a));
+    store64(r + k * 16 + 8, load64(&b));
+    return 0;
+}
+
+# base_level_activation of the n ages at `ages` with decay d, for a call known to succeed.
+#must_use
+fn _t_base(ages, n, d: f64): f64 {
+    var h: BdhChunkHistory = BdhChunkHistory { 0, 0 };
+    h.ages = ages;
+    h.n = n;
+    var t, v = bdh_base_level_activation(&h, d);
+    return _t_val(t, v);
+}
+
+#must_use
+fn _t_rp(a: f64, t: f64, s: f64): f64 {
+    var r, v = bdh_retrieval_probability(a, t, s);
+    return _t_val(r, v);
+}
+
+#must_use
+fn _t_rl(a: f64, f: f64, e: f64): f64 {
+    var r, v = bdh_retrieval_latency(a, f, e);
+    return _t_val(r, v);
+}
+
+#must_use
+fn _t_es(level, el: f64, di: f64): f64 {
+    var r, v = bdh_encoding_strength(level, el, di);
+    return _t_val(r, v);
+}
+
+#must_use
+fn _t_te(o: f64, b: f64, s, d: f64): f64 {
+    var r, v = bdh_testing_effect(o, b, s, d);
+    return _t_val(r, v);
+}
+
+#must_use
+fn _t_spec(b: f64, c: f64, s: f64): f64 {
+    var r, v = bdh_encoding_specificity(b, c, s);
+    return _t_val(r, v);
+}
+
+# 1 when a ProcessingLevel survives its JSON text: written, read back, the same member.
+#must_use
+fn _t_level_roundtrip(m, sb): i64 {
+    store64(sb + 8, 0);
+    if (bdh_processing_level_to_json(m, sb) != BDH_ERR_NONE) { return 0; }
+    var t, v = bdh_processing_level_from_json(load64(sb), load64(sb + 8));
+    if (is_ok(t) == 1 && v == m) { return 1; }
+    return 0;
+}
+
+# Runs 1.1.0's memory.rs tests on the port.
+fn main(): i64 {
+    alloc_init();
+    var t10: f64 = 0.0000000001;
+    var t9: f64 = 0.000000001;
+    var bad = BDH_ERR_INVALID_PARAMETER;
+    var ln10: f64 = 2.302585092994046;
+    var ln2: f64 = 0.6931471805599453;
+    var sb = str_builder_new();
+    var ag[64];
+    var a = &ag;
+    var pr[64];
+    var p = &pr;
+
+    test_group("memory::test_base_level_single_recent");
+    _t_put(a, 0, 1.0);
+    var b1: f64 = _t_base(a, 1, 0.5);
+    var b1a: f64 = f64_abs(b1);
+    assert(b1a < t10, "one presentation 1 s ago: ln(1) = 0");
+
+    test_group("memory::test_base_level_multiple_presentations");
+    _t_put(a, 0, 1.0);
+    _t_put(a, 1, 2.0);
+    _t_put(a, 2, 3.0);
+    _t_put(a, 3, 4.0);
+    _t_put(a, 4, 5.0);
+    var one: f64 = _t_base(a, 1, 0.5);
+    var five: f64 = _t_base(a, 5, 0.5);
+    assert(five > one, "more presentations: more activation");
+
+    test_group("memory::test_base_level_recency");
+    _t_put(a, 0, 100.0);
+    var old: f64 = _t_base(a, 1, 0.5);
+    _t_put(a, 0, 1.0);
+    var recent: f64 = _t_base(a, 1, 0.5);
+    assert(recent > old, "a recent presentation is more active");
+
+    test_group("memory::test_base_level_empty");
+    var h0: BdhChunkHistory = BdhChunkHistory { 0, 0 };
+    h0.ages = a;
+    var e1, f1 = bdh_base_level_activation(&h0, 0.5);
+    assert(_t_err(e1, f1, bad) == 1, "an empty history: InvalidParameter");
+
+    test_group("memory::test_base_level_invalid_age");
+    _t_put(a, 0, 1.0);
+    _t_put(a, 1, -1.0);
+    var h2: BdhChunkHistory = BdhChunkHistory { 0, 2 };
+    h2.ages = a;
+    var e2, f2 = bdh_base_level_activation(&h2, 0.5);
+    assert(_t_err(e2, f2, bad) == 1, "an age of −1: InvalidParameter");
+
+    test_group("memory::test_base_level_known_value");
+    _t_put(a, 0, 4.0);
+    var k4: f64 = _t_base(a, 1, 0.5);
+    var lhalf: f64 = _bdh_cr_ln(0.5);
+    assert(_t_close(k4, lhalf, t10) == 1, "4^-0.5 = 0.5: ln 0.5");
+
+    test_group("memory::test_spreading_no_associations");
+    var s1, s2 = bdh_spreading_activation(1.0, p, 0);
+    var sp0: f64 = _t_val(s1, s2);
+    assert(_t_close(sp0, 1.0, t10) == 1, "no sources: the base level");
+
+    test_group("memory::test_spreading_adds_to_base");
+    _t_pair(p, 0, 1.0, 0.5);
+    _t_pair(p, 1, 0.5, 0.3);
+    var s3, s4 = bdh_spreading_activation(1.0, p, 2);
+    var sp: f64 = _t_val(s3, s4);
+    assert(_t_close(sp, 1.65, t10) == 1, "1 + 0.5 + 0.15 = 1.65");
+
+    test_group("memory::test_retrieval_prob_above_threshold");
+    var r1: f64 = _t_rp(2.0, 0.0, 0.4);
+    assert(r1 > 0.99, "A = 2 over τ = 0: P > 0.99");
+
+    test_group("memory::test_retrieval_prob_below_threshold");
+    var r2: f64 = _t_rp(-2.0, 0.0, 0.4);
+    assert(r2 < 0.01, "A = −2: P < 0.01");
+
+    test_group("memory::test_retrieval_prob_at_threshold");
+    var r3: f64 = _t_rp(1.0, 1.0, 0.4);
+    assert(_t_close(r3, 0.5, t10) == 1, "A = τ: P = 0.5");
+
+    test_group("memory::test_retrieval_latency_higher_activation_faster");
+    var lh: f64 = _t_rl(2.0, 1.0, 1.0);
+    var ll: f64 = _t_rl(0.0, 1.0, 1.0);
+    assert(lh < ll, "higher activation: faster");
+
+    test_group("memory::test_retrieval_latency_known_value");
+    var l0: f64 = _t_rl(0.0, 1.0, 1.0);
+    assert(_t_close(l0, 1.0, t10) == 1, "A = 0: T = F = 1");
+
+    test_group("memory::test_retrieval_latency_reference");
+    var l1: f64 = _t_rl(1.0, 1.0, 1.0);
+    var em1: f64 = _bdh_cr_exp(-1.0);
+    assert(_t_close(l1, em1, t10) == 1, "A = 1: e^-1");
+
+    test_group("memory::test_partial_matching_perfect");
+    _t_pair(p, 0, 1.5, 0.0);
+    _t_pair(p, 1, 1.5, 0.0);
+    var m1, m2 = bdh_partial_matching(p, 2);
+    var mp0: f64 = _t_val(m1, m2);
+    var mpa: f64 = f64_abs(mp0);
+    assert(mpa < t10, "a perfect match: no penalty");
+
+    test_group("memory::test_partial_matching_mismatch");
+    _t_pair(p, 0, 1.5, -0.5);
+    var m3, m4 = bdh_partial_matching(p, 1);
+    var mp1: f64 = _t_val(m3, m4);
+    assert(_t_close(mp1, -0.75, t10) == 1, "1.5 · −0.5 = −0.75");
+
+    test_group("memory::test_partial_matching_invalid_similarity");
+    _t_pair(p, 0, 1.0, 0.5);
+    var m5, m6 = bdh_partial_matching(p, 1);
+    assert(_t_err(m5, m6, bad) == 1, "similarity 0.5 > 0: InvalidParameter");
+    _t_pair(p, 0, 1.0, -1.5);
+    var m7, m8 = bdh_partial_matching(p, 1);
+    assert(_t_err(m7, m8, bad) == 1, "similarity −1.5 < −1: InvalidParameter");
+
+    test_group("memory::test_processing_level_ordering");
+    assert(BDH_PROCESSING_LEVEL_SEMANTIC > BDH_PROCESSING_LEVEL_PHONOLOGICAL, "Semantic > Phonological");
+    assert(BDH_PROCESSING_LEVEL_PHONOLOGICAL > BDH_PROCESSING_LEVEL_STRUCTURAL, "Phonological > Structural");
+
+    test_group("memory::test_encoding_strength_deeper_better");
+    var shallow: f64 = _t_es(BDH_PROCESSING_LEVEL_STRUCTURAL, 0.0, 1.0);
+    var deep: f64 = _t_es(BDH_PROCESSING_LEVEL_SEMANTIC, 0.0, 1.0);
+    assert(deep > shallow, "semantic encoding is stronger");
+
+    test_group("memory::test_encoding_strength_elaboration_boosts");
+    var plain: f64 = _t_es(BDH_PROCESSING_LEVEL_SEMANTIC, 0.0, 1.0);
+    var elab: f64 = _t_es(BDH_PROCESSING_LEVEL_SEMANTIC, 2.0, 1.0);
+    assert(elab > plain, "elaboration strengthens");
+
+    test_group("memory::test_generation_effect_boost");
+    var g1, g2 = bdh_generation_effect(0.5, 0, 0.2);
+    var g3, g4 = bdh_generation_effect(0.5, 1, 0.2);
+    var read: f64 = _t_val(g1, g2);
+    var gen: f64 = _t_val(g3, g4);
+    assert(_t_close(read, 0.5, t10) == 1, "read: unchanged");
+    assert(gen > read, "generated: boosted");
+
+    test_group("memory::test_testing_effect_success");
+    var ts: f64 = _t_te(0.5, 0.3, 1, 0.8);
+    assert(ts > 0.5, "a successful retrieval strengthens");
+
+    test_group("memory::test_testing_effect_failure");
+    var tf: f64 = _t_te(0.5, 0.3, 0, 0.8);
+    assert(_t_close(tf, 0.5, t10) == 1, "a failed retrieval: unchanged");
+
+    test_group("memory::test_testing_effect_difficulty_modulates");
+    var easy: f64 = _t_te(0.5, 0.3, 1, 0.2);
+    var hard: f64 = _t_te(0.5, 0.3, 1, 0.9);
+    assert(hard > easy, "desirable difficulty");
+
+    test_group("memory::test_encoding_specificity_perfect_match");
+    var sp1: f64 = _t_spec(0.8, 1.0, 2.0);
+    assert(_t_close(sp1, 0.8, t10) == 1, "a full context match: the base 0.8");
+
+    test_group("memory::test_encoding_specificity_mismatch_drops");
+    var sp2: f64 = _t_spec(0.8, 0.5, 2.0);
+    assert(sp1 > sp2, "a mismatch lowers recall");
+
+    test_group("memory::test_processing_level_serde_roundtrip");
+    var all = 1;
+    for (var m = 0; m < _BDH_PROCESSING_LEVEL_COUNT; m = m + 1) {
+        if (_t_level_roundtrip(m, sb) == 0) { all = 0; }
+    }
+    assert(all == 1, "every ProcessingLevel survives to_string and from_str");
+
+    test_group("memory::test_chunk_history_serde_roundtrip");
+    _t_put(a, 0, 1.0);
+    _t_put(a, 1, 5.0);
+    _t_put(a, 2, 10.0);
+    var hc: BdhChunkHistory = BdhChunkHistory { 0, 3 };
+    hc.ages = a;
+    store64(sb + 8, 0);
+    assert_eq(hc.to_json(sb), BDH_ERR_NONE, "to_string writes");
+    var back[64];
+    var hb: BdhChunkHistory = BdhChunkHistory { 0, 0 };
+    assert_eq(BdhChunkHistory_from_json(&hb, load64(sb), load64(sb + 8), &back, 8), BDH_ERR_NONE, "from_str reads");
+    assert(hb.n == 3 && memeq(hb.ages, a, 24) == 1, "the same three ages");
+
+    test_group("memory::test_base_level_reference_value");
+    _t_put(a, 0, 10.0);
+    _t_put(a, 1, 100.0);
+    var rv: f64 = _t_base(a, 2, 0.5);
+    assert(_t_close(rv, -0.876523, 0.000001) == 1, "ages 10 and 100: −0.876523");
+
+    test_group("memory::test_base_level_log_space_fallback");
+    var tiny: f64 = _t_f(0x16687E92154EF7AC);        # 1e-200
+    _t_put(a, 0, tiny);
+    var lb1: f64 = _t_base(a, 1, 2.0);
+    var w1: f64 = 400.0 * ln10;
+    assert(_t_close(lb1, w1, t9) == 1, "1e-200^-2 overflows the sum: 400 ln 10 in log space");
+    var huge: f64 = _t_f(0x54B249AD2594C37D);        # 1e100
+    _t_put(a, 0, huge);
+    _t_put(a, 1, huge);
+    var lb2: f64 = _t_base(a, 2, 5.0);
+    var w5: f64 = -500.0 * ln10;
+    var w2: f64 = w5 + ln2;
+    assert(_t_close(lb2, w2, t9) == 1, "two 1e100^-5 underflow the sum: −500 ln 10 + ln 2");
+
+    test_group("memory::test_retrieval_probability_reference_value");
+    var rp: f64 = _t_rp(0.5, 0.0, 0.25);
+    assert(_t_close(rp, 0.8807970779778823, 0.000000000001) == 1, "A = 0.5, s = 0.25: 1 / (1 + e^-2)");
+
+    test_group("memory::test_retrieval_latency_overflow_is_error");
+    var o1, o2 = bdh_retrieval_latency(-800.0, 1.0, 1.0);
+    assert(_t_err(o1, o2, BDH_ERR_COMPUTATION_ERROR) == 1, "e^800 overflows: ComputationError");
+
+    test_group("memory::test_partial_matching_rejects_negative_penalty");
+    _t_pair(p, 0, -2.0, -1.0);
+    var m9, m10 = bdh_partial_matching(p, 1);
+    assert(_t_err(m9, m10, bad) == 1, "penalty −2: InvalidParameter");
+
+    # ── the port's own checks ──
+
+    test_group("memory: the views, slices and enums (ADR 0002 rows 7, 17, 18, 21)");
+    var x1, x2 = bdh_base_level_activation(0, 0.5);
+    assert(_t_err(x1, x2, bad) == 1, "a null history");
+    var hn: BdhChunkHistory = BdhChunkHistory { 0, 2 };
+    var x3, x4 = bdh_base_level_activation(&hn, 0.5);
+    assert(_t_err(x3, x4, bad) == 1, "a history with null ages and n > 0");
+    var x5, x6 = bdh_spreading_activation(1.0, 0, 1);
+    assert(_t_err(x5, x6, bad) == 1, "spreading_activation: a null pointer with n > 0");
+    var x7, x8 = bdh_partial_matching(p, 0 - 1);
+    assert(_t_err(x7, x8, bad) == 1, "partial_matching: a negative n");
+    var x9, x10 = bdh_encoding_strength(3, 0.0, 1.0);
+    assert(_t_err(x9, x10, bad) == 1, "encoding_strength of a level that is no member");
+    var g5, g6 = bdh_generation_effect(0.5, 7, 0.2);
+    var g7: f64 = _t_val(g5, g6);
+    assert(g7 == gen, "a bool word of 7 is true");
+    var nv: f64 = bdh_processing_level_encoding_strength(3);
+    assert(nv != nv, "the table of a value that is no member: NaN");
+
+    test_group("memory: ChunkHistory's buffer and documents");
+    var doc = "{\"presentation_ages\":[1,2,3,4]}";
+    var keep[16];
+    memcpy(&keep, &hb, 16);
+    assert_eq(BdhChunkHistory_from_json(&hb, doc, strlen(doc), &back, 3), BDH_ERR_BUFFER_TOO_SMALL, "4 ages, cap 3");
+    assert(memeq(&keep, &hb, 16) == 1, "and leaves out untouched");
+    var doc2 = "{\"presentation_ages\":[1,2,3,null]}";
+    assert_eq(BdhChunkHistory_from_json(&hb, doc2, strlen(doc2), &back, 3), BDH_ERR_DESERIALIZE,
+      "a refused element wins over the length");
+    var doc3 = "[[]]";
+    assert_eq(BdhChunkHistory_from_json(&hb, doc3, strlen(doc3), &back, 0), BDH_ERR_NONE, "the sequence form, empty");
+    assert(hb.n == 0, "no ages");
+    assert_eq(BdhChunkHistory_from_json(0, doc3, 4, &back, 0), bad, "a null out");
+    assert_eq(_bdh_scratch_claimed(), 0, "no work-table slot left claimed");
+
+    return assert_summary();
+}
+
+var exit_code = main();
+if (exit_code > 0) { exit_code = 1; }
+sys_exit_group(exit_code);

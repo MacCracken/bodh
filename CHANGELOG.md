@@ -156,6 +156,19 @@ functional spec, frozen in `rust-old/`; the oracle is Python with MPFR, and no R
     126,013 rows ok and 700 accepted on three targets.
   - **Tests:** all 27 of cognition.rs's tests are carried in `tests/cognition.tcyr`, and the fuzz harness reads both
     structs.
+- M3 part 2: memory.
+  - **Module:** `src/memory.cyr` ports ACT-R's base-level activation (with 1.1.0's log-sum-exp fallback), spreading
+    activation, retrieval probability and latency, partial matching, `encoding_strength`, and the generation, testing
+    and encoding-specificity effects.
+  - **Types:** `BdhChunkHistory` is a borrowed view of the caller's ages, its JSON reader filling a caller buffer.
+    `src/memory_data.cyr` holds `BdhProcessingLevel` and its table, generated.
+  - **Divergence rows:** [ADR 0002](docs/adr/0002-port-api-divergences.md) row 21 is new: a bool is a word. Row 17 is
+    extended: a fallible function refuses an enum non-member.
+  - **Golden rows:** `memory.tsv`, 21,192 rows. The struct rows generator takes a Vec<f64> field. The corpus is
+    147,196 rows ok and 709 accepted on three targets.
+  - **Tests:** all 33 of memory.rs's tests are carried in `tests/memory.tcyr`, and the fuzz harness reads ChunkHistory
+    and ProcessingLevel.
+  - **P7:** the base level's and the spread's sums near zero and the retrieval gate's exponent are 2.1 candidates.
 
 ### Fixed
 

@@ -26,7 +26,7 @@ SRC = ROOT / "src"
 
 # The modules ported so far, in the plan's order. A milestone adds its modules here with their SURFACE entries.
 # math.rs has no public item (its shims are crate-private); it is listed so the table shows it.
-PORTED = ["error", "math", "psychophysics", "learning", "decision", "irt", "bridge", "cognition"]
+PORTED = ["error", "math", "psychophysics", "learning", "decision", "irt", "bridge", "cognition", "memory"]
 # Modules in progress, part by part: an item without a SURFACE entry is listed as pending, not failed, until the
 # module moves to PORTED at its milestone's gate.
 PARTIAL = {}
@@ -134,6 +134,29 @@ SURFACE = {
     "cognition::nback_accuracy": ["fn bdh_nback_accuracy"],
     "cognition::complex_span_capacity": ["fn bdh_complex_span_capacity"],
     "cognition::updating_cost": ["fn bdh_updating_cost"],
+    # memory.rs (M3 part 2; ProcessingLevel generated into src/memory_data.cyr; ADR 0002 rows 7 and 15)
+    "memory::ChunkHistory": ["struct BdhChunkHistory"],
+    "memory::ChunkHistory#Debug": "plan D11: not carried",
+    "memory::ChunkHistory#Clone": "a borrowed view (ADR 0002 row 7): copy the ages and point a new view at them",
+    "memory::ChunkHistory#PartialEq": "the tests compare n and the ages (`memeq` on n · 8 bytes)",
+    "memory::ChunkHistory#Serialize": ["method BdhChunkHistory.to_json"],
+    "memory::ChunkHistory#Deserialize": ["fn BdhChunkHistory_from_json"],
+    "memory::base_level_activation": ["fn bdh_base_level_activation"],
+    "memory::spreading_activation": ["fn bdh_spreading_activation"],
+    "memory::retrieval_probability": ["fn bdh_retrieval_probability"],
+    "memory::retrieval_latency": ["fn bdh_retrieval_latency"],
+    "memory::partial_matching": ["fn bdh_partial_matching"],
+    "memory::ProcessingLevel": ["enum BdhProcessingLevel", "fn bdh_processing_level_name"],
+    "memory::ProcessingLevel.encoding_strength": ["fn bdh_processing_level_encoding_strength"],
+    "memory::ProcessingLevel#Debug": "plan D11: not carried; bdh_processing_level_name gives the name",
+    "memory::ProcessingLevel#Clone": "a member is a word: copying it clones it",
+    "memory::ProcessingLevel#PartialEq": "members compare as integers (`==`; Eq, and PartialOrd / Ord in declaration order)",
+    "memory::ProcessingLevel#Serialize": ["fn bdh_processing_level_to_json"],
+    "memory::ProcessingLevel#Deserialize": ["fn bdh_processing_level_from_json"],
+    "memory::encoding_strength": ["fn bdh_encoding_strength"],
+    "memory::generation_effect": ["fn bdh_generation_effect"],
+    "memory::testing_effect": ["fn bdh_testing_effect"],
+    "memory::encoding_specificity": ["fn bdh_encoding_specificity"],
 }
 
 DERIVES = {"Debug", "Clone", "PartialEq", "Serialize", "Deserialize", "Error"}

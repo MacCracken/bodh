@@ -4,7 +4,7 @@
 > (`rust-old/`), and where 2.0 carries it.
 
 1.1.0 has **422** tests: the `#[test]`s of `rust-old/src` and `rust-old/tests`, and the crate docs'
-doc tests. **147** are carried over as test groups named `<module>::<Rust name>`, **1** retired, **0** deferred to a named later part, and **274** are due with their modules' milestones. Beyond them, every value 1.1.0 computes is a
+doc tests. **180** are carried over as test groups named `<module>::<Rust name>`, **1** retired, **0** deferred to a named later part, and **241** are due with their modules' milestones. Beyond them, every value 1.1.0 computes is a
 golden row replayed against the port (`tests/parity.tcyr`), so the carried tests are a second, independent
 check.
 
@@ -21,7 +21,7 @@ check.
 | `irt` | 23 | 23 | 0 | 0 | 0 |
 | `learning` | 18 | 18 | 0 | 0 | 0 |
 | `math` | 4 | 4 | 0 | 0 | 0 |
-| `memory` | 33 | 0 | 0 | 0 | 33 (M3) |
+| `memory` | 33 | 33 | 0 | 0 | 0 |
 | `motivation` | 28 | 0 | 0 | 0 | 28 (M5) |
 | `perception` | 13 | 0 | 0 | 0 | 13 (M4) |
 | `psychometrics` | 25 | 0 | 0 | 0 | 25 (M4) |

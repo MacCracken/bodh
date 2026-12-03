@@ -7,15 +7,15 @@ read from rust-old/src by rustsrc.py. validate.py proves each text and re-reads 
   `float_roundtrip` (emit/serde_read.py), over the map and sequence forms, every field missing or twice, unknown members
   (M1's 27 kinds of skipped member among them), a bad value per field, and one-byte mutations. A note names ADR 0002
   row 16 where bayan refuses a document serde_json reads.
-Field kinds so far: f64, f32 (its token the f32's exact f64 widening, its text f32's shortest digits) and usize (any
-u64). A later part adds its kinds here."""
+Field kinds so far: f64, f32 (its token the f32's exact f64 widening, its text f32's shortest digits), usize (any u64)
+and Vec<f64> (`v:n` and n f64 tokens). A later part adds its kinds here."""
 from pathlib import Path
 
 import rustsrc
 from . import serde_read as R
 from .m_json import SKIPS, json_float
 from . import semantics as S
-from .tsv import err, f, i, s
+from .tsv import err, f, i, s, v
 
 ROOT = Path(__file__).resolve().parents[3]
 
@@ -65,16 +65,31 @@ def _f32_random(r):
     return json_float(S.to_f32(r.signed_log_uniform(-4.0, 4.0)), "f32")
 
 
-# kind → (token of a value, its serde_json text, a random document value, bad values serde_json refuses, edge values
+def _vec_text(xs):
+    return "[" + ",".join(json_float(x, "f64") for x in xs) + "]"
+
+
+def _vec_random(r):
+    return "[" + ",".join(_f64_random(r) for _ in range(r.int(0, 6))) + "]"
+
+
+def _one(tok):
+    return lambda x: [tok(x)]
+
+
+# kind → (tokens of a value, its serde_json text, a random document value, bad values serde_json refuses, edge values
 # it reads)
 KINDS = {
-    "f64": (f, _f64_text, _f64_random, ["null", '"1"', "[1]", "true", "1e400", "{}", "-1e309", "NaN", "Infinity"], []),
-    "usize": (i, _usize_text, _usize_random, ["-1", "1.0", "1e2", "18446744073709551616", "-0", "null", '"1"', "[1]",
+    "Vec<f64>": (lambda xs: [v(len(xs))] + [f(x) for x in xs], _vec_text, _vec_random,
+                 ["null", "1", "[null]", "[1,]", "{}", '["1"]', "[1e400]", "[[1]]", '"[]"'],
+                 ["[]", "[-0.0]", "[5e-324,1.7976931348623157e308]", "[" + ",".join(["0.5"] * 40) + "]"]),
+    "f64": (_one(f), _f64_text, _f64_random, ["null", '"1"', "[1]", "true", "1e400", "{}", "-1e309", "NaN", "Infinity"], []),
+    "usize": (_one(i), _usize_text, _usize_random, ["-1", "1.0", "1e2", "18446744073709551616", "-0", "null", '"1"', "[1]",
                                               "0.5"], ["0", "18446744073709551615", "9007199254740993"]),
     # f32 edges: f32's largest finite value and a decimal past it but below the overflow threshold (both read as the
     # largest); half the smallest subnormal (a tie, to 0) and a value just past it (to the subnormal); and decimals that
     # an f64 first would round differently (the midpoint 16777217, nudged up and down).
-    "f32": (f, _f32_text, _f32_random, ["null", '"1"', "1e39", "-1e39", "3.4028235677973367e38", "[1]", "true",
+    "f32": (_one(f), _f32_text, _f32_random, ["null", '"1"', "1e39", "-1e39", "3.4028235677973367e38", "[1]", "true",
                                         "{}"],
             ["3.4028235e38", "3.40282356e38", "3.4028235677973362e38", "7.006492321624085e-46",
              "7.0064923216240862e-46", "1e-46", "16777217.0000000000000000000001", "16777216.9999999999999999999999",
@@ -89,7 +104,7 @@ def text(fs, values):
 def to_json_rows(m, module, struct, grid):
     fs = fields(module, struct)
     for values in grid:
-        m.row(f"{module}::{struct}::to_json", "A", [KINDS[ty][0](x) for (_, ty), x in zip(fs, values)],
+        m.row(f"{module}::{struct}::to_json", "A", [t for (_, ty), x in zip(fs, values) for t in KINDS[ty][0](x)],
               [s(text(fs, values))])
 
 
@@ -152,6 +167,7 @@ def from_json_rows(m, module, struct, r):
     R.STRUCTS[struct] = list(fs)
     for doc in docs(fs, r):
         toks, bayan = R.serde_read(struct, doc)
-        outs = [err("Deserialize") if t[0] == "E" else f(t[1]) if t[0] == "f" else i(t[1]) for t in toks]
+        outs = [err("Deserialize") if t[0] == "E" else f(t[1]) if t[0] == "f" else v(t[1]) if t[0] == "v" else i(t[1])
+                for t in toks]
         note = None if bayan is None else "ADR 0002 row 16: bayan refuses the document (%s)" % bayan
         m.row(f"{module}::{struct}::from_json", "A", [s(doc)], outs, note)

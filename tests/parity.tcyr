@@ -47,7 +47,9 @@
 #   EffectSize's JSON codec); the tuple results read from the port's `out`;
 # - `cognition` rows (M3 part 1): src/cognition.cyr, class C at 0 ulp (nback_accuracy), B at 0 ulp, A (the integers,
 #   attention_bottleneck's indices, the Defaults, the structs' JSON); the structs built from the row's field tokens, an
-#   f32 narrowed from its exact widening.
+#   f32 narrowed from its exact widening;
+# - `memory` rows (M3 part 2): src/memory.cyr, class C at 0 ulp (exp, ln, pow), B at 0 ulp, A (ProcessingLevel's table
+#   and JSON, ChunkHistory's JSON); a ChunkHistory is a view of the row's ages.
 
 include "tests/ulp.cyr"
 include "src/constants.cyr"
@@ -70,6 +72,8 @@ include "src/bridge_data.cyr"
 include "src/bridge.cyr"
 include "src/cognition_data.cyr"
 include "src/cognition.cyr"
+include "src/memory_data.cyr"
+include "src/memory.cyr"
 
 alloc_init();
 
@@ -1015,6 +1019,119 @@ fn _par_cognition(fp, fl): i64 {
     return 0;
 }
 
+# ── memory ──────────────────────────────────────────────────────────────────────────
+# `memory` rows (M3 part 2): src/memory.cyr against 1.1.0's memory.rs.
+
+var _par_ages_buf = 0;
+var _par_ages_cap = 0;
+
+fn _par_memory(fp, fl): i64 {
+    var er = _par_enum_rows(fp, fl, "memory::ProcessingLevel::", "ProcessingLevel", &bdh_processing_level_name,
+      _BDH_PROCESSING_LEVEL_COUNT, &bdh_processing_level_encoding_strength, "encoding_strength");
+    if (er != 0) { return er; }
+    var ch[16];
+    if (_par_eq(fp, fl, "memory::ChunkHistory::from_json") == 1) {
+        var n = _par_in_doc(0);
+        if (n < 0) { return 0 - 1; }
+        if (_par_ages_cap < n + 1) {
+            _par_ages_cap = n + 1;
+            _par_ages_buf = alloc(_par_ages_cap * 8);
+        }
+        var e = BdhChunkHistory_from_json(&ch, _par_doc_buf, n, _par_ages_buf, _par_ages_cap);
+        if (e != BDH_ERR_NONE) {
+            _par_got_err(e);
+            return 1;
+        }
+        _par_got_seq(load64(&ch + 8));
+        _par_got_fs(load64(&ch), load64(&ch + 8));
+        return 1;
+    }
+    if (_par_eq(fp, fl, "memory::ChunkHistory::to_json") == 1) {
+        var m = _par_in_f64_list(0);
+        if (m < 0) { return 0 - 1; }
+        store64(&ch, _par_fbuf);
+        store64(&ch + 8, m);
+        if (_par_json_sb == 0) { _par_json_sb = str_builder_new(); }
+        store64(_par_json_sb + 8, 0);
+        var ej = BdhChunkHistory_to_json(&ch, _par_json_sb);
+        if (ej != BDH_ERR_NONE) {
+            _par_got_err(ej);
+        } else {
+            _par_got_text(load64(_par_json_sb), load64(_par_json_sb + 8));
+        }
+        return 1;
+    }
+    if (_par_eq(fp, fl, "memory::base_level_activation") == 1) {
+        var k = _par_in_f64_list(0);
+        if (k < 0 || _par_in_n != k + 2) { return 0 - 1; }
+        store64(&ch, _par_fbuf);
+        store64(&ch + 8, k);
+        var d: f64 = _par_in(k + 1);
+        var t1, v1 = bdh_base_level_activation(&ch, d);
+        _par_got_result(t1, v1);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "memory::spreading_activation") == 1) {
+        var j = _par_in_pairs(1);
+        if (j < 0) { return 0 - 1; }
+        var b: f64 = _par_in(0);
+        var t2, v2 = bdh_spreading_activation(b, _par_fbuf, j);
+        _par_got_result(t2, v2);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "memory::partial_matching") == 1) {
+        var q = _par_in_pairs(0);
+        if (q < 0) { return 0 - 1; }
+        var t3, v3 = bdh_partial_matching(_par_fbuf, q);
+        _par_got_result(t3, v3);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "memory::encoding_strength") == 1) {
+        var lv = _par_in_enum(0, "ProcessingLevel", &bdh_processing_level_name, _BDH_PROCESSING_LEVEL_COUNT);
+        if (lv < 0) { return 0 - 1; }
+        var el: f64 = _par_in(1);
+        var di: f64 = _par_in(2);
+        var t4, v4 = bdh_encoding_strength(lv, el, di);
+        _par_got_result(t4, v4);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "memory::generation_effect") == 1) {
+        var gb: f64 = _par_in(0);
+        var gw: f64 = _par_in(2);
+        var t5, v5 = bdh_generation_effect(gb, _par_in(1), gw);
+        _par_got_result(t5, v5);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "memory::testing_effect") == 1) {
+        var to: f64 = _par_in(0);
+        var tb: f64 = _par_in(1);
+        var td: f64 = _par_in(3);
+        var t6, v6 = bdh_testing_effect(to, tb, _par_in(2), td);
+        _par_got_result(t6, v6);
+        return 1;
+    }
+    if (_par_in_n < 3) { return 0; }
+    var x: f64 = _par_in(0);
+    var y: f64 = _par_in(1);
+    var z: f64 = _par_in(2);
+    if (_par_eq(fp, fl, "memory::retrieval_probability") == 1) {
+        var t7, v7 = bdh_retrieval_probability(x, y, z);
+        _par_got_result(t7, v7);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "memory::retrieval_latency") == 1) {
+        var t8, v8 = bdh_retrieval_latency(x, y, z);
+        _par_got_result(t8, v8);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "memory::encoding_specificity") == 1) {
+        var t9, v9 = bdh_encoding_specificity(x, y, z);
+        _par_got_result(t9, v9);
+        return 1;
+    }
+    return 0;
+}
+
 # ── routing and hooks ───────────────────────────────────────────────────────────────
 
 # Routes a row to its module's dispatcher. 0 (pending) for a module or function with no Cyrius code yet: the science
@@ -1031,6 +1148,7 @@ fn _par_dispatch(mp, ml, fp, fl): i64 {
     if (_par_eq(mp, ml, "irt") == 1) { return _par_irt(fp, fl); }
     if (_par_eq(mp, ml, "bridge") == 1) { return _par_bridge(fp, fl); }
     if (_par_eq(mp, ml, "cognition") == 1) { return _par_cognition(fp, fl); }
+    if (_par_eq(mp, ml, "memory") == 1) { return _par_memory(fp, fl); }
     return 0;
 }
 
@@ -1175,6 +1293,7 @@ fn _par_c_bound(fp, fl): i64 {
     if (fl > 5 && memeq(fp, "irt::", 5) == 1) { return 0; }
     if (fl > 8 && memeq(fp, "bridge::", 8) == 1) { return 0; }
     if (fl > 11 && memeq(fp, "cognition::", 11) == 1) { return 0; }
+    if (fl > 8 && memeq(fp, "memory::", 8) == 1) { return 0; }
     return 0 - 1;
 }
 

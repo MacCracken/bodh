@@ -41,11 +41,11 @@ Rust.
 | `learning/ebbinghaus_forgetting` | M2 | 5.76 | 64 | 11.1× |
 | `learning/power_law_of_practice` | M2 | 14.19 | 157 | 11.1× |
 | `learning/rescorla_wagner` | M2 | 2.88 | 22 | 7.6× |
-| `memory/base_level_activation` | M3 | 76.35 | — | — |
-| `memory/encoding_strength` | M3 | 2.23 | — | — |
-| `memory/retrieval_latency` | M3 | 6.67 | — | — |
-| `memory/retrieval_probability` | M3 | 7.57 | — | — |
-| `memory/spreading_activation` | M3 | 9.51 | — | — |
+| `memory/base_level_activation` | M3 | 76.35 | 853 | 11.2× |
+| `memory/encoding_strength` | M3 | 2.23 | 28 | 12.6× |
+| `memory/retrieval_latency` | M3 | 6.67 | 77 | 11.5× |
+| `memory/retrieval_probability` | M3 | 7.57 | 76 | 10.0× |
+| `memory/spreading_activation` | M3 | 9.51 | 37 | 3.9× |
 | `motivation/flow_state` | M5 | 2.39 | — | — |
 | `motivation/goal_gradient` | M5 | 3.23 | — | — |
 | `perception/criterion_c` | M4 | 17.73 | — | — |
@@ -102,3 +102,5 @@ Rust.
 - **M3 part 1, cognition** (2026-12-02): 3 of 3 twins, 3.1–10.3× Rust. `attention_bottleneck` first measured 259 ns:
   a bottom-up merge sort in a work-table claim. Sorting a list of up to 32 saliences in the frame by a stable insertion
   sort brings it to 130 ns (3.1×), with the same golden rows passing.
+- **M3 part 2, memory** (2026-12-02): 5 of 5 twins, 3.9–12.5× Rust. `base_level_activation` (853 ns) is five correctly
+  rounded `pow(t, −0.5)` and one `ln`.

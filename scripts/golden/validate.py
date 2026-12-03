@@ -28,7 +28,10 @@ Written apart from gen.py on purpose, with other methods wherever there is a cho
   attention_bottleneck's stable sort is modelled by counting each index's place (the greater saliences, then the equal
   ones before it), not by sorting; WorkingMemory's and DualProcess' fields and `impl Default` literals are read with
   the token scanner, their texts proved by struct_json_fails (an f32 by f32's shortest digits), their documents read
-  by SerdeModel.struct.
+  by SerdeModel.struct. memory's base_level_activation takes both of 1.1.0's paths as written: the direct sum from +0.0
+  under its `MIN_POSITIVE` guard, else the log-space fold (f64::max, accumulator first) and the −0.0-seeded sum through
+  finite_result; ProcessingLevel's table, ChunkHistory's Vec<f64> field, the guard's constant and partial_matching's
+  similarity bounds are read with the token scanner, ChunkHistory's text proved element by element.
 
 Every module's rows are also checked for format: header, row count, classes, and the class each fn must have."""
 import math
@@ -42,7 +45,7 @@ sys.path.insert(0, str(HERE))
 import mpfr_ref  # noqa: E402
 
 MODULES = ["constants", "math", "error", "json", "psychophysics", "learning", "decision", "irt", "bridge",
-           "cognition"]
+           "cognition", "memory"]
 U64 = (1 << 64) - 1
 
 # ── tokens ──
@@ -2253,7 +2256,8 @@ def pub_fns(toks):
 
 def struct_fields(toks, name):
     """`struct <name> { … }`'s fields [(name, type)] in declaration order, from a module's library tokens: serde's
-    derives present, no #[serde(...)] on the struct or a field, each type one identifier."""
+    derives present, no #[serde(...)] on the struct or a field, each type one identifier or one identifier with one
+    identifier argument (`Vec<f64>`, returned as that text)."""
     at = [k for k in range(len(toks) - 1) if toks[k] == ("id", "struct") and toks[k + 1] == ("id", name)]
     assert len(at) == 1, f"one `struct {name}`"
     k = at[0]
@@ -2267,9 +2271,13 @@ def struct_fields(toks, name):
             continue
         j += toks[j] == ("id", "pub")
         assert toks[j][0] == "id" and toks[j + 1] == ("p", ":") and toks[j + 2][0] == "id", toks[j:j + 3]
-        assert toks[j + 3] in (("p", ","), ("p", "}")), f"a field type that is not one identifier: {toks[j:j + 4]}"
-        fields.append((toks[j][1], toks[j + 2][1]))
-        j += 4 if toks[j + 3] == ("p", ",") else 3
+        ty, e = toks[j + 2][1], j + 3
+        if toks[e] == ("p", "<"):                                   # one generic argument: `Vec<f64>`
+            assert toks[e + 1][0] == "id" and toks[e + 2] == ("p", ">"), f"a field type {toks[j + 2:e + 3]}"
+            ty, e = f"{ty}<{toks[e + 1][1]}>", e + 3
+        assert toks[e] in (("p", ","), ("p", "}")), f"a field type that is not one identifier: {toks[j:e + 1]}"
+        fields.append((toks[j][1], ty))
+        j = e + 1 if toks[e] == ("p", ",") else e
     return fields
 
 
@@ -2309,14 +2317,39 @@ def irt_args(fn, ins):
     return [ins[0], [(rest[2 * j], rest[2 * j + 1]) for j in range(n)]]
 
 
-def struct_json_fails(k, fields, ins, outs):
-    """serde_json's `{"<field>":<value>,…}` for a struct of f64, f32 and usize fields: the frame and the names in
-    declaration order from rust-old/src; an f64 or f32 value's text proved by check_float_text in its own format (an
-    f32's input must be a binary32 value); a usize's text its u64's decimal (the token's i64 bits read back)."""
-    from urllib.parse import unquote_to_bytes
+def struct_field_values(fields, ins):
+    """The row's inputs split into one value per field, or None when they are not the fields' shape: an f64 or f32 one
+    float token, a usize one integer token (an i64), a Vec<f64> its `v:n` then n float tokens (as a list)."""
     kinds = {"f64": float, "f32": float, "usize": int}
-    if len(ins) != len(fields) or not all(type(x) is kinds[ty] for (_n, ty), x in zip(fields, ins)) \
-            or any(ty == "usize" and not -(1 << 63) <= x < 1 << 63 for (_n, ty), x in zip(fields, ins)):
+    vals, c = [], 0
+    for _n, ty in fields:
+        if c >= len(ins):
+            return None
+        x = ins[c]
+        if ty == "Vec<f64>":
+            if not (isinstance(x, tuple) and x[0] == "v" and x[1] >= 0):
+                return None
+            elems = ins[c + 1:c + 1 + x[1]]
+            if len(elems) != x[1] or not all(isinstance(e, float) for e in elems):
+                return None
+            vals.append(list(elems))
+            c += 1 + x[1]
+            continue
+        if ty not in kinds or type(x) is not kinds[ty] or ty == "usize" and not -(1 << 63) <= x < 1 << 63:
+            return None
+        vals.append(x)
+        c += 1
+    return vals if c == len(ins) else None
+
+
+def struct_json_fails(k, fields, ins, outs):
+    """serde_json's `{"<field>":<value>,…}` for a struct of f64, f32, usize and Vec<f64> fields: the frame and the
+    names in declaration order from rust-old/src; an f64 or f32 value's text proved by check_float_text in its own format
+    (an f32's input must be a binary32 value); a usize's text its u64's decimal (the token's i64 bits read back); a
+    Vec<f64> serde_json's `[e,…]` (`[]` when empty), each element proved as an f64 (a non-finite one `null`)."""
+    from urllib.parse import unquote_to_bytes
+    vals = struct_field_values(fields, ins)
+    if vals is None:
         return [f"line {k}: to_json takes the fields {fields}, the row gives {ins}"]
     if len(outs) != 1 or not isinstance(outs[0], str) or not outs[0].startswith("s:"):
         return [f"line {k}: to_json's output is one s: text, the row gives {outs}"]
@@ -2324,16 +2357,37 @@ def struct_json_fails(k, fields, ins, outs):
         text = unquote_to_bytes(outs[0][2:]).decode("utf-8")
     except UnicodeDecodeError:
         return [f"line {k}: to_json's text is not UTF-8"]
+
+    def scalar(pos, stops):
+        end = pos
+        while end < len(text) and text[end] not in stops:
+            end += 1
+        return text[pos:end], end
+
     pos = 0
-    for idx, ((name, ty), x) in enumerate(zip(fields, ins)):
+    for idx, ((name, ty), x) in enumerate(zip(fields, vals)):
         head = ("{" if idx == 0 else ",") + '"' + name + '":'      # identifiers: serde_json escapes nothing in them
         if not text.startswith(head, pos):
             return [f"line {k}: {text!r}: expected {head!r} at {pos}"]
         pos += len(head)
-        end = pos
-        while end < len(text) and text[end] not in ",}":
-            end += 1
-        part = text[pos:end]
+        if ty == "Vec<f64>":
+            if not text.startswith("[", pos):
+                return [f"line {k}: {name}: expected '[' at {pos} in {text!r}"]
+            pos += 1
+            for j, e in enumerate(x):
+                if j > 0:
+                    if not text.startswith(",", pos):
+                        return [f"line {k}: {name}: expected ',' before element {j} at {pos} in {text!r}"]
+                    pos += 1
+                part, pos = scalar(pos, ",]")
+                why = check_float_text(part, e, "f64")
+                if why:
+                    return [f"line {k}: {name}[{j}] {e!r} written {part!r}: {why}"]
+            if not text.startswith("]", pos):
+                return [f"line {k}: {name}: the array does not close after {len(x)} elements in {text!r}"]
+            pos += 1
+            continue
+        part, end = scalar(pos, ",}")
         if ty == "usize":
             why = None if part == str(x & U64) else f"serde_json writes the u64 {x & U64}"
         elif ty == "f32" and not f32_value_ok(x):
@@ -3274,6 +3328,441 @@ def check_cognition(root, rows, notes):
     return fails, read
 
 
+# memory.rs, one fn each, in the same manner: comparisons by f_cmp on the bit patterns, `-x` by neg, every `+ − × ÷`
+# exact and rounded once, exp / ln / powf MPFR's. `f64::max` is rust_maxmin_safe (equal operands give the second),
+# `.clamp(0.0, 1.0)` rust_clamp_b (NaN passes, −0.0 stays). base_level_activation sums `powf(t, -decay)` from the
+# literal +0.0 and takes `ln(sum)` only when `sum.is_finite() && sum >= f64::MIN_POSITIVE`; otherwise the private
+# base_level_log_space: m by `.fold(f64::NEG_INFINITY, f64::max)` (the accumulator first, the element second), the
+# scaled terms `exp(-decay * ln(t) - m)` summed by Iterator::sum (rust_sum: from −0.0), `m + ln(scaled)` through
+# finite_result. memory_from_source reads, with lex: the pub fns, the structs and enums, ChunkHistory's field (a
+# Vec<f64>), ProcessingLevel's variants and `encoding_strength` table (unit_enum_from_source), the guard's std constant
+# and the log-space fold's seed and fn, and partial_matching's `(<lit>..=<lit>).contains(&similarity)` bounds. A bool
+# is the row's `i:0` / `i:1`. ChunkHistory's text is proved by struct_json_fails, its documents read by
+# SerdeModel.struct.
+
+MM = "memory::"
+MEM = {}                # filled by check_memory: "table", "min_positive", "sim_lo", "sim_hi", "fields"
+
+
+def fn_body(toks, name):
+    """The token span (its `{`, its `}`) of the one `fn <name>` in a module's library tokens."""
+    at = [i for i in range(len(toks) - 1) if toks[i] == ("id", "fn") and toks[i + 1] == ("id", name)]
+    assert len(at) == 1, f"one `fn {name}`, found {len(at)}"
+    b = next(i for i in range(at[0], len(toks)) if toks[i] == ("p", "{"))
+    return b, closing_brace(toks, b)
+
+
+def find_once(toks, span, pat, what):
+    """The index just past the one occurrence of the token sequence `pat` inside `span`."""
+    b, e = span
+    hits = [i for i in range(b, e) if toks[i:i + len(pat)] == pat]
+    assert len(hits) == 1, f"one `{' '.join(v for _k, v in pat)}` in {what}, found {len(hits)}"
+    return hits[0] + len(pat)
+
+
+def memory_from_source(root):
+    """From rust-old/src/memory.rs's library code, with lex: the pub fns; the structs and enums by name;
+    ChunkHistory's fields; ProcessingLevel's variants and table; base_level_activation's guard
+    `if sum.is_finite() && sum >= f64::<NAME> { return Ok(math::ln(sum)); }` and its fallback call; the log space's
+    `.fold(f64::<SEED>, f64::<FN>)` and `.sum()`; partial_matching's `(-<lit>..=<lit>).contains(&similarity)`."""
+    toks = library_tokens(root, "memory")
+    pub = pub_fns(toks)
+    structs = [toks[k + 1][1] for k in range(len(toks) - 1) if toks[k] == ("id", "struct")]
+    enums = [toks[k + 1][1] for k in range(len(toks) - 1) if toks[k] == ("id", "enum")]
+    fields = struct_fields(toks, "ChunkHistory")
+    variants, table = unit_enum_from_source(root, "memory", "ProcessingLevel", "encoding_strength")
+    bla = fn_body(toks, "base_level_activation")
+    sum_id = ("id", "sum")
+    j = find_once(toks, bla, [("id", "if"), sum_id, ("p", "."), ("id", "is_finite"), ("p", "("), ("p", ")"),
+                              ("p", "&"), ("p", "&"), sum_id, ("p", ">"), ("p", "="), ("id", "f64"), ("p", "::")],
+                  "base_level_activation")
+    guard = toks[j][1]
+    want = [("p", "{"), ("id", "return"), ("id", "Ok"), ("p", "("), ("id", "math"), ("p", "::"), ("id", "ln"),
+            ("p", "("), sum_id, ("p", ")"), ("p", ")"), ("p", ";"), ("p", "}"), ("id", "base_level_log_space"),
+            ("p", "(")]
+    assert toks[j][0] == "id" and toks[j + 1:j + 16] == want, toks[j:j + 16]
+    find_once(toks, bla, [("id", "let"), ("id", "mut"), sum_id, ("p", "="), ("num", "0.0"), ("p", ";")],
+              "base_level_activation")
+    lls = fn_body(toks, "base_level_log_space")
+    j = find_once(toks, lls, [("p", "."), ("id", "fold"), ("p", "("), ("id", "f64"), ("p", "::")],
+                  "base_level_log_space")
+    assert toks[j + 1:j + 4] == [("p", ","), ("id", "f64"), ("p", "::")] and toks[j + 5] == ("p", ")"), toks[j:j + 6]
+    fold = (toks[j][1], toks[j + 4][1])
+    find_once(toks, lls, [("p", "."), ("id", "sum"), ("p", "("), ("p", ")")], "base_level_log_space")
+    pm = fn_body(toks, "partial_matching")
+    j = find_once(toks, pm, [("p", "!"), ("p", "("), ("p", "-")], "partial_matching")
+    tail = [("p", "."), ("p", "."), ("p", "="), toks[j + 4], ("p", ")"), ("p", "."), ("id", "contains"), ("p", "("),
+            ("p", "&"), ("id", "similarity"), ("p", ")")]
+    assert toks[j][0] == "num" and toks[j + 4][0] == "num" and toks[j + 1:j + 12] == tail, toks[j:j + 12]
+    bounds = (neg(lit_f64(toks[j][1])), lit_f64(toks[j + 4][1]), f"-{toks[j][1]}..={toks[j + 4][1]}")
+    return pub, structs, enums, fields, variants, table, guard, fold, bounds
+
+
+def mm_base_level_activation(ages, decay, info):
+    if not ages:                                        # `presentation_ages.is_empty()`, before decay
+        info["empty"] = True
+        raise Refusal(IP)
+    v_positive(decay)
+    total = 0.0                                         # `let mut sum = 0.0;`: +0.0
+    for t in ages:                                      # an age's check before its term
+        if not is_finite_b(bits(t)) or f_cmp(t, "<=", 0.0):
+            raise Refusal(IP)
+        total = ieee_add(total, powf(t, neg(decay)), F64)          # `sum += math::powf(t, -decay)`
+    info["sum"] = total
+    if is_finite_b(bits(total)) and f_cmp(total, ">=", MEM["min_positive"]):
+        info["path"] = "direct"
+        return ln(total)
+    info["path"] = "log space"
+    return mm_base_level_log_space(ages, decay, info)
+
+
+def mm_base_level_log_space(ages, decay, info):
+    m = STD[("f64", "NEG_INFINITY")]
+    for t in ages:                                      # `.fold(f64::NEG_INFINITY, f64::max)`: f64::max(acc, l)
+        m = rust_maxmin_safe(True, m, ieee_mul(neg(decay), ln(t)))   # `-decay * math::ln(t)`: (−decay) · ln t
+    info["m"] = m
+    # `math::exp(-decay * math::ln(t) - m)`, summed by Iterator::sum (from −0.0)
+    scaled = rust_sum([exp(ieee_sub(ieee_mul(neg(decay), ln(t)), m)) for t in ages])
+    return finite_result(ieee_add(m, ln(scaled), F64))
+
+
+def mm_spreading_activation(base_level, pairs, info):
+    v_finite(base_level)
+    spread = 0.0                                        # `let mut spread = 0.0;`
+    for weight, strength in pairs:
+        if not is_finite_b(bits(weight)):
+            raise Refusal(IP)
+        if not is_finite_b(bits(strength)):
+            raise Refusal(IP)
+        spread = ieee_add(spread, ieee_mul(weight, strength), F64)
+    info["spread"] = spread
+    return finite_result(ieee_add(base_level, spread, F64))
+
+
+def mm_retrieval_probability(activation, threshold, noise, info):
+    v_finite(activation)
+    v_finite(threshold)
+    v_positive(noise)
+    exponent = ieee_div(ieee_sub(threshold, activation), noise)
+    return ieee_div(1.0, ieee_add(1.0, exp(exponent), F64))       # no finite_result
+
+
+def mm_retrieval_latency(activation, factor, exponent, info):
+    v_finite(activation)
+    v_positive(factor)
+    v_positive(exponent)
+    # `latency_factor * math::exp(-latency_exponent * activation)`: unary minus first
+    return finite_result(ieee_mul(factor, exp(ieee_mul(neg(exponent), activation))))
+
+
+def mm_partial_matching(pairs, info):
+    total = 0.0                                         # `let mut total = 0.0;`
+    for penalty, similarity in pairs:
+        if not is_finite_b(bits(penalty)) or f_cmp(penalty, "<", 0.0):
+            info.setdefault("penalty_refused", []).append(penalty)
+            raise Refusal(IP)
+        # `!similarity.is_finite() || !(-1.0..=0.0).contains(&similarity)`: lo <= s && s <= hi
+        if not is_finite_b(bits(similarity)) or not (f_cmp(MEM["sim_lo"], "<=", similarity)
+                                                      and f_cmp(similarity, "<=", MEM["sim_hi"])):
+            info.setdefault("sim_refused", []).append(similarity)
+            raise Refusal(IP)
+        info.setdefault("sim_accepted", []).append(similarity)
+        info.setdefault("penalty_accepted", []).append(penalty)
+        total = ieee_add(total, ieee_mul(penalty, similarity), F64)
+    return total                                        # no finite_result: a sum may reach −∞
+
+
+def mm_encoding_strength(level, elaboration, distinctiveness, info):
+    v_finite(elaboration)
+    v_finite(distinctiveness)
+    elab = rust_maxmin_safe(True, elaboration, 0.0)    # `elaboration.max(0.0)`
+    dist = rust_clamp_b(distinctiveness, 0.0, 1.0)
+    # `level.encoding_strength() * (1.0 + elab) * dist`, left to right
+    return ieee_mul(ieee_mul(MEM["table"][level], ieee_add(1.0, elab, F64)), dist)
+
+
+def mm_generation_effect(base_retention, generated, weight, info):
+    v_finite(base_retention)
+    v_finite(weight)
+    boost = weight if generated else 0.0
+    return rust_clamp_b(ieee_mul(base_retention, ieee_add(1.0, boost, F64)), 0.0, 1.0)
+
+
+def mm_testing_effect(old_strength, retrieval_bonus, success, difficulty, info):
+    v_finite(old_strength)
+    v_finite(retrieval_bonus)
+    v_finite(difficulty)
+    diff = rust_clamp_b(difficulty, 0.0, 1.0)
+    bonus = ieee_mul(retrieval_bonus, diff) if success else 0.0
+    return ieee_add(old_strength, bonus, F64)           # no finite_result
+
+
+def mm_encoding_specificity(base_probability, context_match, specificity, info):
+    v_finite(base_probability)
+    v_finite(context_match)
+    v_positive(specificity)
+    cm = rust_clamp_b(context_match, 0.0, 1.0)
+    return rust_clamp_b(ieee_mul(base_probability, powf(cm, specificity)), 0.0, 1.0)
+
+
+MEM_FNS = {  # fn: (class, input shape, model, the error variants it can return)
+    MM + "base_level_activation": ("C", "ages", mm_base_level_activation, {IP, CE}),
+    MM + "spreading_activation": ("B", "f+pairs", mm_spreading_activation, {IP, CE}),
+    MM + "retrieval_probability": ("C", "fff", mm_retrieval_probability, {IP}),
+    MM + "retrieval_latency": ("C", "fff", mm_retrieval_latency, {IP, CE}),
+    MM + "partial_matching": ("B", "pairs", mm_partial_matching, {IP}),
+    MM + "encoding_strength": ("B", "eff", mm_encoding_strength, {IP}),
+    MM + "generation_effect": ("B", "fbf", mm_generation_effect, {IP}),
+    MM + "testing_effect": ("B", "ffbf", mm_testing_effect, {IP}),
+    MM + "encoding_specificity": ("C", "fff", mm_encoding_specificity, {IP}),
+}
+MM_PL = MM + "ProcessingLevel::"
+MM_CH = MM + "ChunkHistory::"
+MM_JSON = {MM_PL + "encoding_strength": "A", MM_PL + "to_json": "A", MM_PL + "from_json": "A",
+           MM_CH + "to_json": "A", MM_CH + "from_json": "A"}
+
+
+def mm_args(fn, ins):
+    """The row's inputs as the model's arguments, or None when they are not the fn's shape: base_level_activation
+    `v:n`, the n ages, then the decay; spreading_activation the base level, `v:n`, then n (weight, strength) pairs as
+    2n f64s; partial_matching `v:n` then n (penalty, similarity) pairs; encoding_strength a ProcessingLevel then two
+    f64s; a bool `i:0` or `i:1`; else the f64s given."""
+    shape = MEM_FNS[fn][1]
+    is_f = lambda x: isinstance(x, float)                                       # noqa: E731
+    is_v = lambda x: isinstance(x, tuple) and x[0] == "v" and x[1] >= 0         # noqa: E731
+    if shape == "ages":
+        if not ins or not is_v(ins[0]) or len(ins) != ins[0][1] + 2 or not all(is_f(x) for x in ins[1:]):
+            return None
+        return [list(ins[1:-1]), ins[-1]]
+    if shape in ("pairs", "f+pairs"):
+        head = 1 if shape == "f+pairs" else 0
+        if len(ins) < head + 1 or (head and not is_f(ins[0])) or not is_v(ins[head]):
+            return None
+        n, rest = ins[head][1], ins[head + 1:]
+        if len(rest) != 2 * n or not all(is_f(x) for x in rest):
+            return None
+        pairs = [(rest[2 * j], rest[2 * j + 1]) for j in range(n)]
+        return [ins[0], pairs] if head else [pairs]
+    if len(ins) != len(shape):
+        return None
+    args = []
+    pre = "e:ProcessingLevel."
+    for c, x in zip(shape, ins):
+        if c == "f" and is_f(x):
+            args.append(x)
+        elif c == "b" and type(x) is int and x in (0, 1):
+            args.append(x == 1)
+        elif c == "e" and isinstance(x, str) and x.startswith(pre) and x[len(pre):] in MEM["table"]:
+            args.append(x[len(pre):])
+        else:
+            return None
+    return args
+
+
+def check_memory(root, rows, notes):
+    """Every memory row re-derived, the ADR 0002 row 16 notes placed exactly, and the grid's coverage. Returns (fails,
+    the source values read and the edges reached: a description)."""
+    from urllib.parse import unquote_to_bytes
+    fails = []
+    pub, structs, enums, fields, variants, table, guard, fold, bounds = memory_from_source(root)
+    if structs != ["ChunkHistory"] or enums != ["ProcessingLevel"]:
+        fails.append(f"memory.rs's structs {structs} and enums {enums} differ from the modelled ChunkHistory and "
+                     f"ProcessingLevel")
+        return fails, "-"
+    if fields != [("presentation_ages", "Vec<f64>")]:
+        fails.append(f"ChunkHistory's fields {fields}: the model reads and writes one Vec<f64> presentation_ages")
+        return fails, "-"
+    if guard not in STD_F64_NAMES or fold != ("NEG_INFINITY", "max"):
+        fails.append(f"base_level_activation's guard f64::{guard} or the fold f64::{fold[0]}, f64::{fold[1]} is not "
+                     f"the modelled MIN_POSITIVE and (NEG_INFINITY, max)")
+        return fails, "-"
+    MEM.update(table=table, min_positive=STD[("f64", guard)], sim_lo=bounds[0], sim_hi=bounds[1], fields=fields)
+    if guard != "MIN_POSITIVE" or bits(MEM["min_positive"]) != 1 << 52:
+        fails.append(f"base_level_activation's guard f64::{guard} is not f64::MIN_POSITIVE = 2^-1022")
+    STRUCTS["ChunkHistory"] = fields
+    pl = UnitEnumRows(MM, "ProcessingLevel", variants, table, "encoding_strength")
+    modelled = {fn[len(MM):] for fn in MEM_FNS} | {MM_PL[len(MM):] + "encoding_strength"}
+    if set(pub) != modelled:
+        fails.append(f"memory.rs's pub fns {sorted(pub)} differ from the modelled {sorted(modelled)}")
+    vnames = [n for n, _ in error_variants(root)]
+    for code in (IP, CE):
+        if code[2:] not in vnames:
+            fails.append(f"{code[2:]} is no BodhError variant in rust-old/src/error.rs")
+    seen = {}                         # fn → its outcomes ("ok", an E: token; "accepted" / "refused" for from_json)
+    bla = set()                       # base_level_activation: (path, what the sum is, outcome)
+    sim_ok, sim_refused, pen_ok, pen_refused = set(), set(), set(), set()
+    edges = set()                     # (fn, what)
+    ch_to, ch_from = set(), set()     # ChunkHistory's JSON edges
+    reads = mapped = 0
+    min_w = bits(MEM["min_positive"])
+    for k, fn, cls, ins, outs in rows:
+        note = notes[k]
+        if fn in MEM_FNS:
+            want_cls = MEM_FNS[fn][0]
+        elif fn in MM_JSON:
+            want_cls = MM_JSON[fn]
+        else:
+            fails.append(f"line {k}: {fn} is not a memory fn")
+            continue
+        if cls != want_cls:
+            fails.append(f"line {k}: {fn} is class {cls}, must be {want_cls}")
+        seen.setdefault(fn, set())
+        if fn.startswith(MM_PL):
+            seen[fn].add("row")
+            if len(outs) != 1:
+                fails.append(f"line {k}: {fn} has {len(outs)} outputs")
+                continue
+            fails += pl.check(k, fn, ins, outs, note)
+            continue
+        if fn == MM_CH + "from_json":
+            if len(ins) != 1 or not isinstance(ins[0], str) or not ins[0].startswith("s:"):
+                fails.append(f"line {k}: from_json takes one s: document, the row gives {ins}")
+                continue
+            doc = unquote_to_bytes(ins[0][2:])
+            want = serde_read("ChunkHistory", doc)
+            reads += 1
+            if not cg_same(want, outs):
+                fails.append(f"line {k}: {fn}({doc[:60]!r}) recorded {outs[:6]}, model 2 reads {want[:6]}")
+            if want == ["E:Deserialize"]:
+                seen[fn].add("refused")
+                bayan = None
+            else:
+                seen[fn].add("accepted")
+                if doc.lstrip(JSON_WS)[:1] == b"[":
+                    ch_from.add("the sequence form")
+                if want[0] == ("v", 0):
+                    ch_from.add("an empty array")
+                if any(isinstance(x, float) and bits(x) == SIGN for x in want):
+                    ch_from.add("a -0.0 element")
+                bayan = bayan_refusal(doc)
+            if (bayan is not None) != note.startswith("ADR 0002 row 16"):
+                fails.append(f"line {k}: {fn}({doc[:60]!r}): bayan's refusal {bayan!r}, the note {note[:40]!r}")
+            mapped += bayan is not None
+            continue
+        if note.startswith("ADR 0002 row 16"):
+            fails.append(f"line {k}: an ADR 0002 row 16 note on {fn}")
+        if fn == MM_CH + "to_json":
+            seen[fn].add("ok")
+            fails += struct_json_fails(k, fields, ins, outs)
+            vals = struct_field_values(fields, ins)
+            if vals is not None:
+                ages = vals[0]
+                if not ages:
+                    ch_to.add("an empty list")
+                if any(not is_finite_b(bits(x)) for x in ages):
+                    ch_to.add("a non-finite element (null)")
+                if any(bits(x) == SIGN for x in ages):
+                    ch_to.add("a -0.0 element")
+            continue
+        args = mm_args(fn, ins)
+        if args is None:
+            fails.append(f"line {k}: {fn}: the inputs {ins} are not its shape")
+            continue
+        if len(outs) != 1:
+            fails.append(f"line {k}: {fn} has {len(outs)} outputs")
+            continue
+        info = {}
+        try:
+            want = MEM_FNS[fn][2](*args, info)
+            outcome = "ok"
+        except Refusal as r:
+            want = outcome = str(r)
+        if not dc_same(want, outs[0]):
+            fails.append(f"line {k}: {fn}{tuple(ins)} = {outs[0]!r}, the model gives {want!r}")
+        seen[fn].add(outcome)
+        name = fn[len(MM):]
+        if name == "base_level_activation":
+            if info.get("empty"):
+                bla.add(("empty", "-", outcome))
+            if "path" in info:
+                w = bits(info["sum"])
+                what = ("MIN_POSITIVE" if w == min_w else "one ulp above MIN_POSITIVE" if w == min_w + 1
+                        else "the largest subnormal" if w == min_w - 1 else "+0.0" if w == 0
+                        else "subnormal" if 0 < w < min_w else "+inf" if w == bits(math.inf) else "normal")
+                bla.add((info["path"], what, outcome))
+                if info["path"] == "log space" and outcome == CE:
+                    m = info["m"]
+                    bla.add(("log space", "m = +inf" if m == math.inf else "m = -inf" if m == -math.inf
+                             else "m finite", CE))
+        elif name == "partial_matching":
+            sim_ok |= {bits(x) for x in info.get("sim_accepted", [])}
+            sim_refused |= {bits(x) for x in info.get("sim_refused", [])}
+            pen_ok |= {bits(x) for x in info.get("penalty_accepted", [])}
+            pen_refused |= {bits(x) for x in info.get("penalty_refused", [])}
+            if outcome == "ok" and not args[0]:
+                edges.add((name, "an empty list giving +0.0" if bits(want) == 0 else "an empty list"))
+            if outcome == "ok" and math.isinf(want):
+                edges.add((name, "a sum reaching -inf"))
+        elif name in ("generation_effect", "testing_effect") and outcome == "ok":
+            flag = args[1] if name == "generation_effect" else args[2]
+            edges.add((name, f"Ok with the bool {'true' if flag else 'false'}"))
+        elif name == "spreading_activation" and outcome == "ok" and not args[1]:
+            edges.add((name, "an empty list"))
+        if outcome == "ok" and isinstance(want, float) and bits(want) == SIGN:
+            edges.add((name, "a -0.0 result"))
+    # Coverage: every fn, each outcome it can have, and the edges named in the brief.
+    for fn in list(MEM_FNS) + list(MM_JSON):
+        if fn not in seen:
+            fails.append(f"coverage: no {fn} row")
+    for fn, (_c, _s, _m, errs) in MEM_FNS.items():
+        missing = ({"ok"} | errs) - seen.get(fn, set())
+        extra = seen.get(fn, set()) - ({"ok"} | errs)
+        if missing:
+            fails.append(f"coverage: {fn} has no row for {sorted(missing)}")
+        if extra:
+            fails.append(f"coverage: {fn} returns {sorted(extra)}, which rust-old/src's code cannot")
+    want_bla = [("empty", "-", IP), ("direct", "MIN_POSITIVE", "ok"), ("direct", "one ulp above MIN_POSITIVE", "ok"),
+                ("direct", "normal", "ok"), ("log space", "the largest subnormal", "ok"),
+                ("log space", "+inf", "ok"), ("log space", "m = +inf", CE), ("log space", "m = -inf", CE)]
+    for key in want_bla:
+        if key not in bla:
+            fails.append(f"coverage: no base_level_activation row on the {key[0]} path with the sum {key[1]} "
+                         f"giving {key[2]}")
+    if not any(p == "log space" and w in ("+0.0", "subnormal", "the largest subnormal") and o == "ok"
+               for p, w, o in bla):
+        fails.append("coverage: no base_level_activation Ok row in log space with a sum below MIN_POSITIVE")
+    lo_w, hi_w = bits(MEM["sim_lo"]), bits(MEM["sim_hi"])
+    for w, what in ((lo_w, f"exactly {bounds[2].split('..=')[0]}"), (hi_w, "exactly +0.0"), (SIGN, "-0.0"),
+                    (lo_w - 1, "one ulp inside the low end"), (SIGN | 1, "-5e-324")):
+        if w not in sim_ok:
+            fails.append(f"coverage: partial_matching accepts no similarity {what}")
+    for w, what in ((lo_w + 1, "one ulp below the low end"), (hi_w + 1, "one ulp above +0.0 (5e-324)")):
+        if w not in sim_refused:
+            fails.append(f"coverage: partial_matching refuses no similarity {what}")
+    for w, what in ((0, "+0.0"), (SIGN, "-0.0")):
+        if w not in pen_ok:
+            fails.append(f"coverage: partial_matching accepts no penalty {what}")
+    if SIGN | 1 not in pen_refused:
+        fails.append("coverage: partial_matching refuses no penalty -5e-324")
+    for what in (("partial_matching", "an empty list giving +0.0"), ("generation_effect", "Ok with the bool true"),
+                 ("generation_effect", "Ok with the bool false"), ("testing_effect", "Ok with the bool true"),
+                 ("testing_effect", "Ok with the bool false"), ("spreading_activation", "an empty list")):
+        if what not in edges:
+            fails.append(f"coverage: no {what[0]} row with {what[1]}")
+    for what in ("an empty list", "a non-finite element (null)"):
+        if what not in ch_to:
+            fails.append(f"coverage: no ChunkHistory::to_json row with {what}")
+    for what in ("the sequence form", "an empty array"):
+        if what not in ch_from:
+            fails.append(f"coverage: ChunkHistory::from_json accepts no row in {what}")
+    if "refused" not in seen.get(MM_CH + "from_json", set()):
+        fails.append("coverage: ChunkHistory::from_json has no refused row")
+    fails += pl.coverage()
+    shown = ", ".join(f"{v} {table[v]!r}" for v in variants)
+    paths = {}
+    for p, _w, o in bla:
+        paths.setdefault(p, set()).add(o)
+    read = (f"the pub fns, ChunkHistory's {fields[0][0]}: {fields[0][1]}, ProcessingLevel's table ({shown}), the "
+            f"guard's f64::{guard}, the fold's (f64::{fold[0]}, f64::{fold[1]}) and similarity's `{bounds[2]}` read "
+            f"independently; base_level_activation's sum at MIN_POSITIVE and an ulp either side, the log space "
+            f"from below and from +inf; {pl.reads + reads} documents re-read by model 2, {pl.mapped + mapped} of them "
+            f"bayan's whole-document refusals")
+    return fails, read
+
+
+STD_F64_NAMES = {name for head, name in STD if head == "f64"}
+
+
 def main(argv):
     root = Path(argv[1] if len(argv) > 1 else ".").resolve()
     gold = root / "tests" / "golden"
@@ -3338,6 +3827,11 @@ def main(argv):
             notes = {}
             rows = read_corpus(gold / f"{module}.tsv", module, notes)
             fails, read = check_cognition(root, rows, notes)
+            detail = f"{len(rows)} rows re-derived ({read})"
+        elif module == "memory":
+            notes = {}
+            rows = read_corpus(gold / f"{module}.tsv", module, notes)
+            fails, read = check_memory(root, rows, notes)
             detail = f"{len(rows)} rows re-derived ({read})"
         elif module == "error":
             fails = check_error(root, rows)
