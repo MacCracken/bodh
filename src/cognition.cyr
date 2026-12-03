@@ -223,6 +223,9 @@ const _BDH_COGNITION_SMALL = 32;
 # Sorts the n indices at idx by keys[idx] descending, stably (equal keys, −0 and +0 among them, keep their order), with
 # n words of scratch: a bottom-up merge sort that takes from the right run only when its key is strictly greater
 # (probe P3's, port-parity.md §3).
+# UPSTREAM(L4): cyrius:docs/development/issues/2026-11-11-no-stable-sort.md
+#   the stdlib's stable sort on a raw array with caller scratch, once it has one, in place of this and the frame
+#   insertion sort in attention_bottleneck; parity: the attention_bottleneck rows (ties, both zeros)
 fn _bdh_cognition_sort_desc(keys, idx, n, scratch) {
     var width = 1;
     var src = idx;
@@ -329,7 +332,7 @@ fn bdh_nback_accuracy(n, capacity: f64, decay: f64): Result {
     if (e != BDH_ERR_NONE) { return Err(e); }
     e = _bdh_validate_non_negative(decay);
     if (e != BDH_ERR_NONE) { return Err(e); }
-    var nf: f64 = _bdh_u64_to_f64(n);
+    var nf: f64 = f64_from(n);
     var q: f64 = capacity / nf;
     var factor: f64 = _bdh_min(q, 1.0);
     var nd: f64 = -decay;
@@ -378,7 +381,7 @@ fn bdh_updating_cost(base_rt: f64, switch_cost: f64, n_updates, interference: f6
     e = _bdh_validate_finite(similarity);
     if (e != BDH_ERR_NONE) { return Err(e); }
     var sim: f64 = _bdh_clamp(similarity, 0.0, 1.0);
-    var nf: f64 = _bdh_u64_to_f64(n_updates);
+    var nf: f64 = f64_from(n_updates);
     var sw: f64 = switch_cost * nf;
     var t: f64 = base_rt + sw;
     var it: f64 = interference * sim;

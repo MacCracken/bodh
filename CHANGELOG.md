@@ -7,6 +7,73 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [2.0.1] - 2026-12-03 — P(-1) hardening
+
+A P(-1) pass over 2.0.0 (CLAUDE.md): a security review, a review of every path the golden corpus can't reach, a
+performance review and external research, each by an independent reviewer and each finding checked here. It found no
+wrong result and no crash from any input bodh's API can be handed. Every golden row is bit for bit as in 2.0.0, and no
+API changes.
+
+### Security
+
+- **The JSON readers bound their own nesting depth** (`src/json.cyr`). Their refusal of a document nested past 128
+  containers rested on bayan's `_JP_MAX_DEPTH`, a writable global. Code elsewhere in the process that raised it
+  removed the refusal, and a deep enough document then overflowed the stack: 64,000 levels, a 128 KB document, ended
+  the process with SIGSEGV. The pre-pass now counts open containers outside strings and refuses the 129th, bayan's own
+  rule, whatever the global says. Every document is read or refused as before. `tests/json.tcyr` checks 128 and 129
+  levels under bayan's cap and with it raised to 10⁸, and the 64,000-level document; with the bound lifted the test
+  fails, then crashes.
+
+### Performance
+
+Eight changes, each result bit for bit as before (the golden corpus on three targets; the changed helpers compared
+word for word on 2,000,000 random and every special f64). The twins run at **2.1–20.1× Rust, from 2.7–23.1×**, and 39
+of 57 benches are faster by more than 3 % (`docs/benchmarks-rust-v-cyrius.md`):
+- the validators, `_bdh_is_finite` and `_bdh_is_normal` test the f64's bits as integers, and `_bdh_is_nan` is
+  `x != x` under `#inline`: `rescorla_wagner` 21 → 15 ns, `cognitive_load` 55 → 41, `posner_cueing_rt` 21 → 16;
+- d′ and c run their two probits' four Horner folds side by side, each fold's operations unchanged: d′ 121 → 68 ns,
+  c 125 → 71;
+- Cronbach's alpha takes two items' variances and two respondents' totals at once, and split-half's inner loop is
+  bounded by a pointer: alpha 657 → 528 ns, split-half (10 × 50) 1,836 → 1,691;
+- `_bdh_clamp01` is two compares (12 → 5 ns); a count already known non-negative converts with `f64_from` (hicks_law
+  26 → 22 ns); enum membership is a range check in attention and memory, as everywhere else (visual_search_rt 25 →
+  16 ns, with the validators).
+
+### Fixed
+
+- **Upstream markers.** The stand-ins for ledger L4 (the stable sort in `attention_bottleneck`) and L3b's bayan half
+  (`_bdh_json_num_text`) carry their `UPSTREAM` notes. The port plan's `scripts/upstream_ledger.py --check`, which
+  never existed, now does: every note in `src/` must name a row of the ledger in `docs/development/issues/README.md`,
+  and every row must have a note. It runs in `scripts/gates.sh` and CI.
+- **Attributes:** `#pure` on `bdh_coping_effectiveness`, `_bdh_f32_add`, `_bdh_f32_sub` and `_bdh_powi`, and
+  `#must_use` on `_bdh_json_num_text`.
+- **The bump allocator** (`src/pool.cyr`) tests a size against the room before rounding it up, so a size near 2⁶³
+  can't wrap; bayan's requests never come near it.
+- **Docs:**
+  - [ADR 0002](docs/adr/0002-port-api-divergences.md) row 17 lists both `typical_age_range` functions among those
+    that refuse a non-member.
+  - Row 20's general null-struct rule now covers only the functions it doesn't list, since `profile_similarity` gives
+    NaN for a null profile, its listed value. The migration guide says the same.
+  - `_bdh_f32_add`'s comment no longer claims `score_dimension` calls it.
+
+### Changed
+
+- **Upstream issues filed** (`docs/development/issues/README.md`): bodh's twelve addenda are appended to their owning
+  issues in cyrius, ganita and bayan. Each issue was checked first: still open, and no bodh section, so none is a
+  duplicate. The ten drafted at M0 and M1 were brought to 2.0.0's state, and L5 and L6, stand-ins bodh carried
+  without a draft, got theirs.
+- **The roadmap** (`docs/development/roadmap.md`) drops the finished port and plans the 2.x lines:
+  - 2.0.x upkeep, with the upstream requests 2.1 needs;
+  - 2.1 accuracy, in four waves by dependency;
+  - 2.2 measurement and player modelling;
+  - 2.3 decision and learning dynamics;
+  - 2.4 affect and social, where the known model limitations become new functions;
+  - 3.0, which removes what those deprecate.
+
+  The external review corrects three of the old roadmap's fixes with measurements: the decision sums need a
+  compensated dot product, the IRT fix needs an exact argument, and the probit's Newton step needs a double-double
+  residual.
+
 ## [2.0.0] - 2026-12-03 — the Cyrius port
 
 bodh 2.0.0 is the Rust crate 1.1.0 ported to Cyrius under the [port plan](docs/development/bodh-port-plan.md). It has

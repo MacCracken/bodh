@@ -125,8 +125,9 @@ rc = bdh_piaget_stage_typical_age_range(BDH_PIAGET_STAGE_PREOPERATIONAL, &range)
 ```
 
 A tuple's elements go in order, and an enum element is its member: `bdh_correlation_effect_size(r, out)` writes the
-f64 r² and then a `BDH_EFFECT_SIZE_*` word. An infallible function given a null struct reads it as one whose fields
-are NaN, so `a.distance(0)` is NaN; a fallible one refuses it with `BDH_ERR_INVALID_PARAMETER` (row 20).
+f64 r² and then a `BDH_EFFECT_SIZE_*` word. An infallible function given a null struct returns the neutral value row
+20 lists for it, NaN for most f64 results (`a.distance(0)` is NaN), or else reads it as one whose fields are NaN; a
+fallible one refuses it with `BDH_ERR_INVALID_PARAMETER` (row 20).
 
 ### Option (row 4)
 

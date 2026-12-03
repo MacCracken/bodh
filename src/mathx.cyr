@@ -9,34 +9,34 @@
 #   replace with NaN-correct f64_min / f64_max, f64_is_nan / is_finite / is_normal, u64_to_f64 and an unsigned
 #   saturating add once the stdlib has them; parity: every class-A math row
 
-# 1 if x is a NaN: the exponent all ones and a non-zero fraction, as a bit test, so every NaN pattern counts, a
-# signalling or negative one included. Mirrors `f64::is_nan`.
-#must_use
-#pure
-fn _bdh_is_nan(x: f64): i64 {
-    var b = load64(&x);
-    if ((b & 0x7FFFFFFFFFFFFFFF) > 0x7FF0000000000000) { return 1; }
-    return 0;
-}
-
-# 1 if x is finite: x − x is 0 only then (±∞ − ±∞ and NaN − NaN are NaN). Mirrors `f64::is_finite`. One expression, so
-# `#inline` takes it (the compiler declines a body with control flow or a `var`; pramana's form): every validator calls
-# it, and inlined they cut a closed form's call by 2–25 ns, the same bits (M2 part 2, port-parity.md §5b).
+# 1 if x is a NaN: `x != x` is true only for an unordered compare, so every NaN pattern counts, a signalling or
+# negative one included. Mirrors `f64::is_nan`. One expression, so `#inline` takes it (2.0.1).
 #must_use
 #pure
 #inline
-fn _bdh_is_finite(x: f64): i64 {
-    return x - x == 0.0;
+fn _bdh_is_nan(x: f64): i64 {
+    return x != x;
 }
 
-# 1 if x is normal: the exponent is neither all zeros (zero, subnormal) nor all ones (infinity, NaN). Mirrors
-# `f64::is_normal`.
+# 1 if x is finite: the exponent field of its bits is below all ones. Mirrors `f64::is_finite`. x is an untyped word,
+# so a caller's f64 arrives as its bits (pass only an f64). One expression, so `#inline` takes it (the compiler
+# declines a body with control flow or a `var`; pramana's form); inlined, it and the validators cut a closed form's
+# call by 2–25 ns (M2 part 2, port-parity.md §5b), and as a bit test by 1–9 ns more (2.0.1).
 #must_use
 #pure
-fn _bdh_is_normal(x: f64): i64 {
-    var e = load64(&x) & 0x7FF0000000000000;
-    if (e == 0 || e == 0x7FF0000000000000) { return 0; }
-    return 1;
+#inline
+fn _bdh_is_finite(x): i64 {
+    return (x & 0x7FFFFFFFFFFFFFFF) < 0x7FF0000000000000;
+}
+
+# 1 if x is normal: the exponent field E is neither all zeros (zero, subnormal) nor all ones (infinity, NaN), so
+# (E + 1) mod 2048 is at least 2; the shift's sign extension adds a multiple of 2048, which the mask drops. Mirrors
+# `f64::is_normal`. x is an untyped word, so a caller's f64 arrives as its bits (pass only an f64).
+#must_use
+#pure
+#inline
+fn _bdh_is_normal(x): i64 {
+    return (((x >> 52) + 1) & 0x7FF) >= 2;
 }
 
 # The larger of a and b, as rustc lowers `a.max(b)`: a NaN operand is ignored (NaN only when both are), and equal
@@ -70,16 +70,21 @@ fn _bdh_clamp(x: f64, lo: f64, hi: f64): f64 {
     return r;
 }
 
-# bodh 1.1.0's `math::clamp01`: `x.max(0.0).min(1.0)`, so NaN gives 0.0.
+# bodh 1.1.0's `math::clamp01`: `x.max(0.0).min(1.0)`, so NaN gives 0.0 and −0 gives +0 (`_bdh_max`'s equal operands
+# yield the second). With constant bounds no NaN branch of `_bdh_max` / `_bdh_min` can fire, so the two compares give
+# the same bits in a third of the time (2.0.1).
 #must_use
 #pure
 fn _bdh_clamp01(x: f64): f64 {
-    var a: f64 = _bdh_max(x, 0.0);
-    var r: f64 = _bdh_min(a, 1.0);
-    return r;
+    if (x > 0.0) {
+        if (x < 1.0) { return x; }
+        return 1.0;
+    }
+    return 0.0;
 }
 
-# The sum of the n f64s at p, folded left to right from -0.0, as Rust's `Iterator::sum` for f64.
+# The sum of the n f64s at p, folded left to right from -0.0, as Rust's `Iterator::sum` for f64: the reference form,
+# checked on every class-A row; psychometrics folds its sums from −0.0 inline, in the same order, to fuse its passes.
 #must_use
 fn _bdh_sum(p, n): f64 {
     var s: f64 = -0.0;
@@ -119,8 +124,10 @@ fn _bdh_usize_sat_add(a, b): i64 {
 }
 
 # a + b in f32, each an f32 value widened to f64 (exactly): narrowed back exactly, added in f32, widened. Mirrors f32
-# `+` (score_dimension's reverse keying).
+# `+`: the reference form of the f32 arithmetic `tests/mathx.tcyr` checks on every class-A row; `score_dimension`
+# writes its reverse keying inline, in the same operations.
 #must_use
+#pure
 fn _bdh_f32_add(a: f64, b: f64): f64 {
     var x: f32 = a;
     var y: f32 = b;
@@ -131,6 +138,7 @@ fn _bdh_f32_add(a: f64, b: f64): f64 {
 
 # a - b in f32, as _bdh_f32_add. Mirrors f32 `-`.
 #must_use
+#pure
 fn _bdh_f32_sub(a: f64, b: f64): f64 {
     var x: f32 = a;
     var y: f32 = b;
@@ -143,6 +151,7 @@ fn _bdh_f32_sub(a: f64, b: f64): f64 {
 # rounded pow(x, n), where Rust's powi multiplies square by square. `powi(x, 2)` sites are written `x * x` instead,
 # which is the same value in every model.
 #must_use
+#pure
 fn _bdh_powi(x: f64, n): f64 {
     var nf: f64 = f64_from(n);
     var r: f64 = _bdh_cr_pow(x, nf);

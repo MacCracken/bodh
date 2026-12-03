@@ -83,6 +83,9 @@ jobs:
       - name: Rust-test ledger (every 1.1.0 test carried or retired; docs/development/rust-test-ledger.md current)
         run: python3 -I -B scripts/rust_test_ledger.py . --check
 
+      - name: Conversion ledger (every UPSTREAM note in src/ names its ledger row; the owning issues unverified here)
+        run: python3 -I -B scripts/upstream_ledger.py --check
+
       - name: Vendored primitives current (src/crmath*.cyr; unverified without the sibling checkouts)
         run: python3 -I -B scripts/vendor_crmath.py . --check
 

@@ -192,6 +192,10 @@ fn _bdh_json_digits_le(p, n, bound: cstring): i64 {
     return 1;
 }
 
+# The most containers (`[`, `{`) a document may hold open at once: serde_json's recursion limit, and bayan's default
+# `_JP_MAX_DEPTH`, which the pre-pass enforces itself rather than trust a global.
+const _BDH_JSON_MAX_DEPTH = 128;
+
 # STAND-IN (ledger L7) for three gaps in bayan's tree: it refuses an integer at or above 2^63, reads `-0` as +0, and
 # accepts a raw control byte in a string. Rewrites src[0, n) into dst[0, cap):
 # - a negative integer, `-0` included, becomes a float (`-1.0`, `-0.0`): serde_json reads `-0` as −0.0, refuses any
@@ -200,7 +204,11 @@ fn _bdh_json_digits_le(p, n, bound: cstring): i64 {
 #   yields, so a u64 reader takes it back exactly and an f64 reader rounds it as unsigned;
 # - a larger integer becomes a float, which an f64 reader takes correctly rounded and a u64 reader refuses;
 # - a raw byte below 0x20 in a string refuses the document. UTF-8 is not checked here: serde_json checks a string it
-#   reads and skips one it ignores, so the readers check theirs.
+#   reads and skips one it ignores, so the readers check theirs;
+# - the 129th container open at once refuses the document: bayan's own cap, the same 128, is a global (`_JP_MAX_DEPTH`)
+#   that any other code in the process may raise, and past it bayan's recursive descent, and `_bdh_json_num_pos`, have
+#   no bound (2.0.1, the P(-1) review). A document bayan would refuse for depth is refused here instead, with the same
+#   code; every other document is unchanged.
 # Anything else is copied as it is, for bayan to judge. Returns the new length, −1 for a refusal, or −2 when cap is
 # below 2n + 32. That bound always suffices, so it is checked once: a number grows by at most 2 bytes, and every
 # number but the last is followed by a byte that is no number's, so the text grows to at most 2n + 1.
@@ -209,6 +217,7 @@ fn _bdh_json_lift(src, n, dst, cap): i64 {
     if (n < 0 || cap < 2 * n + 32) { return 0 - 2; }
     var i = 0;
     var o = 0;
+    var depth = 0;
     while (i < n) {
         var c = load8(src + i);
         if (c == 34) {
@@ -275,6 +284,12 @@ fn _bdh_json_lift(src, n, dst, cap): i64 {
                 if (w >= 0) { o = o + w; } else { o = o + len; }
             }
         } else {
+            if (c == 91 || c == 123) {
+                depth = depth + 1;
+                if (depth > _BDH_JSON_MAX_DEPTH) { return 0 - 1; }
+            } elif ((c == 93 || c == 125) && depth > 0) {
+                depth = depth - 1;
+            }
             store8(dst + o, c);
             o = o + 1;
             i = i + 1;
@@ -1015,7 +1030,8 @@ fn _bdh_json_dec_cmp(s, n, x: f64): i64 {
 }
 
 # The pre-order position of `node` among the number nodes of the tree v, counted on from *st: 1 when found (the
-# position then in *st), else 0 with *st advanced past v's numbers. Recursion is bounded by bayan's nesting cap (128).
+# position then in *st), else 0 with *st advanced past v's numbers. Recursion is bounded by the pre-pass's nesting
+# bound (128).
 #must_use
 fn _bdh_json_num_pos(v, node, st): i64 {
     if (v == node) { return 1; }
@@ -1050,6 +1066,10 @@ fn _bdh_json_num_byte(b): i64 {
 # The rewritten text of the number node v of the open document doc: (pointer, length), or (0, 0) when v is not a
 # number node of its tree. The k-th number of the tree in pre-order is the k-th number token of the text: the scan
 # skips strings (with their escapes), so only numbers start with `-` or a digit.
+# UPSTREAM(L3b): bayan:docs/development/issues/2026-11-12-json-tree-number-keeps-no-source-text.md
+#   a direct read once bayan's number node keeps its span (a tree walk and a text scan today, on an f32 midpoint
+#   only); parity: the json rows' f32 reads
+#must_use
 fn _bdh_json_num_text(doc, v): (i64, i64) {
     if (v == 0 || doc == 0) { return (0, 0); }
     var tag = bayan_json_v_tag(v);

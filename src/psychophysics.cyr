@@ -148,7 +148,7 @@ fn bdh_hicks_law(choices, b: f64): Result {
     if (choices <= 0) { return Err(BDH_ERR_INVALID_PARAMETER); }
     var e = _bdh_validate_finite(b);
     if (e != BDH_ERR_NONE) { return Err(e); }
-    var n: f64 = _bdh_u64_to_f64(choices);
+    var n: f64 = f64_from(choices);
     var lg: f64 = _bdh_cr_log2(n);
     var rt: f64 = b * lg;
     return Ok(rt);

@@ -2624,3 +2624,78 @@ The 2.1 candidates P7 found (ebbinghaus's quotient, `−expm1` for `1 − e^(−
 **Harness, at 2.0.0:** `20 modules, 0 failing | rows: 282138 ok, 0 failed, 0 measured, 0 pending, 970 accepted`, one
 line on ELF, `--bounds`, PE and aarch64. `scripts/gates.sh`: all steps exit 0 (303 s), `dist/bodh.cyr` current at
 2.0.0, the example identical on three targets, surface parity 328 items, the ledger 421 of 422.
+
+## 10. 2.0.1, P(-1) (2026-12-03)
+
+CLAUDE.md's P(-1) pass over 2.0.0: the gates as the sweep, a benchmark baseline, then four reviews by independent
+agents, each given the code and not this session's conclusions, and each finding checked here before acting on it.
+
+**Security** (the JSON readers, the pool, the f32 path, the slice and matrix functions). One real finding. bodh's
+refusal of a document nested past 128 containers rested on bayan's `_JP_MAX_DEPTH`, a writable global. With it raised
+by other code in the process, a 64,000-level document (128 KB) overflowed the stack (SIGSEGV), and `_bdh_json_num_pos`
+lost its recursion bound. Fixed in the pre-pass, which counts containers outside strings and refuses the 129th:
+bayan's rule, the same code, on the same documents. Two notes need no change: `_bdh_im_json_nonfinite`, a counter
+nothing reads, races under threads, in a vendored file whose change goes upstream; `_bdh_json_name_index` would read a
+null name only for an enum that isn't contiguous, and every generated one is. Checked sound:
+- the pre-pass's 2n + 32 bound;
+- the arena sizes against the document guard, and every claim given back on every path;
+- the bump allocator's alignment (its round-up now guarded against a size near 2⁶³);
+- the f32 midpoint path under four threads;
+- every `*_from_doc` writing `out` only after the whole document reads;
+- the writers' reservations;
+- the pool's compare-and-swap;
+- the matrix shape checks;
+- 117,000 fuzzed documents a pass, poisoned and bounds-checked.
+
+**Unreached paths** (null pointers, non-members, null structs, bool words, out-of-range counts, against ADR 0002 rows
+8 and 17–22). No wrong result. Doc findings, fixed:
+- the L4 stand-in had no `UPSTREAM` marker, and the `scripts/upstream_ledger.py` the plan's §10 promised never existed
+  (both now do, and the check also found L3b's bayan half unmarked);
+- row 20's general null-struct rule misdescribed `profile_similarity`;
+- row 17's list missed the two `typical_age_range` functions;
+- four functions lacked `#pure` and one `#must_use`;
+- `_bdh_f32_add`'s comment named a caller it doesn't have.
+
+The idiom differences it noted are equivalent and stay:
+- two NaN tests;
+- the duplicated logistic, which mirrors 1.1.0's two private copies;
+- a defensive branch in `_bdh_json_vec_f64`.
+
+**Performance.** Eight changes that keep every bit. Each was first proven in a sandbox copy of `src/`, where the
+golden replay gave `282138 ok, 970 accepted`, unchanged, then checked again here:
+- **the validators and `_bdh_is_finite` / `_bdh_is_normal`** as integer tests on the f64's bits. The `non_negative`
+  and `unit` forms were rewritten here as signed compares, shorter than the reviewer's xor form, which ran past 120
+  columns. All nine changed helpers were compared word for word with their 2.0.0 forms on 24 special words and
+  2,000,000 random ones, with NaN payloads, subnormals, ±0 and the neighbours of 1.0: 0 mismatches;
+- **`_bdh_is_nan`** as `x != x` under `#inline`;
+- **`_bdh_clamp01`** as two compares (with constant bounds no NaN branch of `_bdh_max` / `_bdh_min` fires);
+- **d′ and c's probits** with their four central Horner folds interleaved, each fold's operations on the same
+  operands in the same order;
+- **Cronbach's alpha** with two items' variances and two respondents' totals at once, and split-half's inner loop
+  bounded by a pointer;
+- **`f64_from`** at 15 sites where a count is already refused below 0 (each guard checked here; two are private
+  helpers whose every caller refuses n < 2);
+- **enum membership** as a range check in attention and memory, written in place rather than as the reviewer's
+  helpers in the generated `_data.cyr` files, which `gen.py` would overwrite.
+
+The reviewer's bit-select `_bdh_max0` / `_bdh_min1` measured mixed at the twin level and were not taken. Before and
+after, on this machine: 39 of 57 benches faster by more than 3 %, the twins at 2.1–20.1× Rust from 2.7–23.1×
+(`docs/benchmarks-rust-v-cyrius.md`, 2.0.1's note). The untouched primitives move ±4 % with their callers' layout.
+
+**External research** (accuracy practice, the model limitations, coverage against R's psych and mirt, the ACT-R
+manual, SDT and psychophysics references) went into the roadmap. It corrects three of the old fixes with
+measurements, against MPFR at 320–600 bits:
+- the decision sums need a compensated dot product (Dot2): a compensated sum of rounded products leaves
+  `expected_utility` at 1.9·10¹⁷ ulp, Dot2 at 5.9;
+- the IRT fix needs an exact argument: 15.4 → 4.6 ulp;
+- the probit's Newton step needs a double-double residual: 4.4 ulp in the centre on a binary64 erfc, ≤ 0.50
+  everywhere with one.
+
+It also shows that ACT-R's base level near B = 0 is ill-conditioned (cond ≈ d / |B|), so forward stability, not
+1 ulp, is its target.
+
+**Harness, at 2.0.1:** `20 modules, 0 failing | rows: 282138 ok, 0 failed, 0 measured, 0 pending, 970 accepted`, one
+line on ELF, `--bounds`, PE and aarch64, as at 2.0.0. `scripts/gates.sh`: all steps exit 0 (607 s at a load average
+of 15), with the new conversion-ledger step (12 rows, 14 notes). A first run, made while two other repositories' gates
+ran wine at the same time, lost six PE test files to the known flake: exit 0 with no output, as at M5 (§8a). All six
+passed alone (392 checks), and the full rerun on a machine free of other gates was clean.

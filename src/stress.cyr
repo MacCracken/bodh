@@ -60,6 +60,7 @@ fn bdh_stress_intensity(primary, secondary: *BdhSecondaryAppraisal): Result {
 # stressor is uncontrollable (`0.3 + 0.4(1 − c)`). Err(InvalidParameter) for a strategy that is no member (ADR 0002 row
 # 17), then for a controllability that is not finite, then outside [0, 1] (−0 is inside).
 #must_use
+#pure
 fn bdh_coping_effectiveness(strategy, controllability: f64): Result {
     if (strategy < 0 || strategy >= _BDH_COPING_STRATEGY_COUNT) { return Err(BDH_ERR_INVALID_PARAMETER); }
     var e = _bdh_validate_finite(controllability);

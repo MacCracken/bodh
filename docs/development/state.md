@@ -5,8 +5,8 @@
 
 ## Version
 
-**2.0.0** in `VERSION` (M6 part 4), the Cyrius port; `cyrius.cyml` reads it and `dist/bodh.cyr` carries it. The tag
-is the maintainer's to push. The Rust crate stays at **1.1.0** (tag `1.1.0`, `522b448`), frozen in `rust-old/` as the
+**2.0.1** in `VERSION`, the P(-1) release after the port (2.0.0); `cyrius.cyml` reads it and `dist/bodh.cyr` carries
+it. Both tags, `2.0.0` and `2.0.1`, are the maintainer's to push. The Rust crate stays at **1.1.0** (tag `1.1.0`, `522b448`), frozen in `rust-old/` as the
 functional spec (ADR 0001) until the maintainer retires it.
 
 ## Toolchain
@@ -95,6 +95,16 @@ regenerated, both models agreeing on every row; the corpus 282,137 ok and 970 ac
 (282,138 bit for bit, 970 accepted under ADR 0002 rows 8 and 16), 421 of 422 Rust tests carried, 328 public items
 mapped, 48 of 48 bench twins. Left for the maintainer: tag `2.0.0`, and
 retire `rust-old/` when the port no longer needs its text. The 2.1 candidates are in the roadmap.
+
+## 2.0.1 — P(-1)
+
+| Step | Status |
+|---|---|
+| Upstream issues | ✅ bodh's twelve addenda filed in cyrius, ganita and bayan (each issue open, none with a bodh section: no duplicate); the record in `issues/README.md` |
+| Sweep and baseline | ✅ the gates green on three targets; 57 benches recorded (`build/bench/baseline-2.0.0.txt`, not committed) |
+| Review | ✅ four independent reviewers: security, unreached paths, performance, external research (`port-parity.md` §10) |
+| Fixes | ✅ the JSON readers' own nesting bound (a crash at 64,000 levels once bayan's global is raised); the L3b and L4 markers and `scripts/upstream_ledger.py`; attributes, the bump allocator's guard, ADR 0002 rows 17 and 20; eight bit-identical speedups (twins 2.1–20.1× Rust, from 2.7–23.1×) |
+| Roadmap | ✅ reorganized into 2.0.x, 2.1 (accuracy, four waves), 2.2–2.4 (themed, additive) and 3.0 |
 
 ## Consumers
 

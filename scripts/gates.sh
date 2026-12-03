@@ -179,6 +179,8 @@ if [ -f scripts/surface_parity.py ]; then
 else
     skip "scripts/surface_parity.py (M1, with the first public fn)"
 fi
+# Every UPSTREAM(Ln) note in src/ against the conversion ledger, docs/development/issues/README.md (2.0.1).
+PAT='FAILED|unverified|upstream ledger' TAILN=8 run python3 -I -B scripts/upstream_ledger.py --check
 if [ -f scripts/rust_test_ledger.py ]; then
     PAT='LEDGER|STALE|rust-test ledger' run python3 -I -B scripts/rust_test_ledger.py . --check
 else

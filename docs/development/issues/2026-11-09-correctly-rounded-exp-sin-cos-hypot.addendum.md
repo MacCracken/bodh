@@ -1,8 +1,8 @@
-<!-- Draft addendum: appended to ganita/docs/development/issues/2026-11-09-correctly-rounded-exp-sin-cos-hypot.md -->
+<!-- Filed 2026-12-03: appended to ganita/docs/development/issues/2026-11-09-correctly-rounded-exp-sin-cos-hypot.md -->
 
 ## Also needed: bodh (2026-12-02, cyrius 6.7.18)
 
-bodh (the psychology engine, porting from Rust 1.1.0 to Cyrius as 2.0.0) holds every transcendental to its correctly
+bodh (the psychology engine, ported from Rust 1.1.0 to Cyrius as 2.0.0) holds every transcendental to its correctly
 rounded value, the same on every target (bodh ADR 0003). Its library calls seven, at these Rust call sites (1.1.0, tests
 excluded):
 

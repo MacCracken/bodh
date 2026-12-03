@@ -12,58 +12,59 @@ same sources before the 1.1.0 commit (`state.md`, M0 step 0). criterion's point 
 
 **The Cyrius column** is `cyrius bench tests/<module>.bcyr` on the same machine: the mean of 10⁶ calls in one timed
 batch, x86_64 ELF, Cyrius 6.7.18. Each twin keeps its result live (the Rust bench's `black_box`). Ratios are Cyrius ÷
-Rust.
+Rust. The column is bodh **2.0.1**'s (2026-12-03, load average 4); each milestone's own numbers are in its note below,
+and 2.0.1's gains in the last.
 
 | Benchmark | Milestone | Rust (ns) | Cyrius (ns) | Ratio |
 |---|---|---|---|---|
-| `attention/attentional_blink` | M3 | 7.02 | 38 | 5.4× |
-| `attention/posner_cueing_rt` | M3 | 3.26 | 22 | 6.7× |
-| `attention/visual_search_rt` | M3 | 3.49 | 24 | 6.9× |
-| `bayesian/bayes_posterior` | M4 | 6.19 | 18 | 2.9× |
-| `bayesian/conservative_updating` | M4 | 27.84 | 235 | 8.4× |
-| `bayesian/sequential_update` | M4 | 23.46 | 64 | 2.7× |
-| `bridge/t_statistic_to_d_prime` | M2 | 3.31 | 9 | 2.7× |
-| `bridge/z_score_to_valence` | M2 | 12.12 | 120 | 9.9× |
-| `cognition/attention_bottleneck` | M3 | 42.15 | 130 | 3.1× |
-| `cognition/cognitive_load` | M3 | 11.63 | 58 | 5.0× |
-| `cognition/nback_accuracy` | M3 | 7.30 | 75 | 10.3× |
-| `decision/expected_utility` | M2 | 10.97 | 40 | 3.6× |
-| `decision/probability_weighting` | M2 | 48.21 | 473 | 9.8× |
-| `decision/prospect_theory_value` | M2 | 15.53 | 182 | 11.7× |
-| `emotion/appraise` | M5 | 6.44 | 30 | 4.7× |
-| `emotion/classify_emotion` | M5 | 13.46 | 39 | 2.9× |
-| `emotion/yerkes_dodson` | M5 | 2.78 | 21 | 7.6× |
-| `irt/item_information_2pl` | M2 | 5.37 | 37 | 6.9× |
-| `irt/item_information_3pl` | M2 | 16.96 | 112 | 6.6× |
-| `irt/rasch_probability` | M2 | 6.13 | 65 | 10.6× |
-| `irt/test_information_2pl` | M2 | 39.10 | 419 | 10.7× |
-| `irt/three_pl_probability` | M2 | 12.02 | 83 | 6.9× |
-| `learning/ebbinghaus_forgetting` | M2 | 5.76 | 64 | 11.1× |
-| `learning/power_law_of_practice` | M2 | 14.19 | 157 | 11.1× |
-| `learning/rescorla_wagner` | M2 | 2.88 | 22 | 7.6× |
-| `memory/base_level_activation` | M3 | 76.35 | 853 | 11.2× |
-| `memory/encoding_strength` | M3 | 2.23 | 28 | 12.6× |
-| `memory/retrieval_latency` | M3 | 6.67 | 77 | 11.5× |
-| `memory/retrieval_probability` | M3 | 7.57 | 76 | 10.0× |
-| `memory/spreading_activation` | M3 | 9.51 | 37 | 3.9× |
-| `motivation/flow_state` | M5 | 2.39 | 19 | 7.9× |
-| `motivation/goal_gradient` | M5 | 3.23 | 24 | 7.4× |
-| `perception/criterion_c` | M4 | 17.73 | 127 | 7.2× |
-| `perception/d_prime` | M4 | 14.68 | 123 | 8.4× |
-| `psychometrics/cronbachs_alpha` | M4 | 118.70 | 663 | 5.6× |
+| `attention/attentional_blink` | M3 | 7.02 | 33 | 4.7× |
+| `attention/posner_cueing_rt` | M3 | 3.26 | 16 | 4.9× |
+| `attention/visual_search_rt` | M3 | 3.49 | 16 | 4.6× |
+| `bayesian/bayes_posterior` | M4 | 6.19 | 17 | 2.7× |
+| `bayesian/conservative_updating` | M4 | 27.84 | 231 | 8.3× |
+| `bayesian/sequential_update` | M4 | 23.46 | 49 | 2.1× |
+| `bridge/t_statistic_to_d_prime` | M2 | 3.31 | 10 | 3.0× |
+| `bridge/z_score_to_valence` | M2 | 12.12 | 123 | 10.1× |
+| `cognition/attention_bottleneck` | M3 | 42.15 | 118 | 2.8× |
+| `cognition/cognitive_load` | M3 | 11.63 | 41 | 3.5× |
+| `cognition/nback_accuracy` | M3 | 7.30 | 69 | 9.5× |
+| `decision/expected_utility` | M2 | 10.97 | 30 | 2.7× |
+| `decision/probability_weighting` | M2 | 48.21 | 431 | 8.9× |
+| `decision/prospect_theory_value` | M2 | 15.53 | 152 | 9.8× |
+| `emotion/appraise` | M5 | 6.44 | 26 | 4.0× |
+| `emotion/classify_emotion` | M5 | 13.46 | 40 | 3.0× |
+| `emotion/yerkes_dodson` | M5 | 2.78 | 19 | 6.8× |
+| `irt/item_information_2pl` | M2 | 5.37 | 33 | 6.1× |
+| `irt/item_information_3pl` | M2 | 16.96 | 101 | 6.0× |
+| `irt/rasch_probability` | M2 | 6.13 | 61 | 10.0× |
+| `irt/test_information_2pl` | M2 | 39.10 | 404 | 10.3× |
+| `irt/three_pl_probability` | M2 | 12.02 | 76 | 6.3× |
+| `learning/ebbinghaus_forgetting` | M2 | 5.76 | 56 | 9.7× |
+| `learning/power_law_of_practice` | M2 | 14.19 | 148 | 10.4× |
+| `learning/rescorla_wagner` | M2 | 2.88 | 15 | 5.2× |
+| `memory/base_level_activation` | M3 | 76.35 | 785 | 10.3× |
+| `memory/encoding_strength` | M3 | 2.23 | 22 | 9.9× |
+| `memory/retrieval_latency` | M3 | 6.67 | 59 | 8.8× |
+| `memory/retrieval_probability` | M3 | 7.57 | 61 | 8.1× |
+| `memory/spreading_activation` | M3 | 9.51 | 24 | 2.5× |
+| `motivation/flow_state` | M5 | 2.39 | 15 | 6.3× |
+| `motivation/goal_gradient` | M5 | 3.23 | 20 | 6.2× |
+| `perception/criterion_c` | M4 | 17.73 | 71 | 4.0× |
+| `perception/d_prime` | M4 | 14.68 | 68 | 4.6× |
+| `psychometrics/cronbachs_alpha` | M4 | 118.70 | 528 | 4.4× |
 | `psychometrics/profile_distance` | M4 | 2.17 | 20 | 9.2× |
-| `psychometrics/split_half_reliability_10x50` | M4 | 255.07 | 1,845 | 7.2× |
-| `psychophysics/fitts_law` | M2 | 5.59 | 29 | 5.2× |
-| `psychophysics/fitts_law_shannon` | M2 | 5.67 | 131 | 23.1× |
-| `psychophysics/hicks_law` | M2 | 5.75 | 27 | 4.7× |
-| `psychophysics/stevens_power_law` | M2 | 14.44 | 163 | 11.3× |
-| `psychophysics/weber_fechner` | M2 | 8.23 | 85 | 10.3× |
-| `social/asch_conformity` | M5 | 8.80 | 86 | 9.8× |
-| `social/social_impact` | M5 | 15.04 | 183 | 12.2× |
-| `social/social_impact_diffusion` | M5 | 14.93 | 174 | 11.7× |
-| `stress/burnout_risk` | M5 | 7.46 | 78 | 10.5× |
-| `stress/resource_depletion` | M5 | 7.84 | 83 | 10.6× |
-| `stress/stress_intensity` | M5 | 2.48 | 38 | 15.3× |
+| `psychometrics/split_half_reliability_10x50` | M4 | 255.07 | 1,691 | 6.6× |
+| `psychophysics/fitts_law` | M2 | 5.59 | 25 | 4.5× |
+| `psychophysics/fitts_law_shannon` | M2 | 5.67 | 114 | 20.1× |
+| `psychophysics/hicks_law` | M2 | 5.75 | 22 | 3.8× |
+| `psychophysics/stevens_power_law` | M2 | 14.44 | 150 | 10.4× |
+| `psychophysics/weber_fechner` | M2 | 8.23 | 69 | 8.4× |
+| `social/asch_conformity` | M5 | 8.80 | 72 | 8.2× |
+| `social/social_impact` | M5 | 15.04 | 152 | 10.1× |
+| `social/social_impact_diffusion` | M5 | 14.93 | 151 | 10.1× |
+| `stress/burnout_risk` | M5 | 7.46 | 71 | 9.5× |
+| `stress/resource_depletion` | M5 | 7.84 | 69 | 8.8× |
+| `stress/stress_intensity` | M5 | 2.48 | 33 | 13.3× |
 
 ## Notes by part
 
@@ -148,3 +149,37 @@ Rust.
   1.1.0 bench has its Cyrius twin.**
 - **M5 part 5, development** (2026-12-03): 1.1.0 has no development bench, so no twin. **M5 is complete: 11 of 11
   twins, 2.9–15.3× Rust.**
+- **2.0.1, P(-1)** (2026-12-03): eight changes, every result bit for bit as before (the golden corpus, and the
+  helpers compared word for word on 2,000,000 random and every special f64): the validators, `_bdh_is_finite` and
+  `_bdh_is_normal` as integer tests on the f64's bits; `_bdh_is_nan` as `x != x` under `#inline`; `_bdh_clamp01` as
+  two compares; d′ and c's two probits with their four Horner folds interleaved; Cronbach's alpha with two items' and
+  two respondents' folds side by side, and split-half's inner loop bounded by a pointer; `f64_from` where a count is
+  already known non-negative; enum membership as a range check. 39 of the 57 benches (the twins and the primitives)
+  are faster by more than 3 %; the primitives themselves are untouched, and move ±4 % with where their callers land.
+  **The twins run at 2.1–20.1× Rust, from 2.7–23.1×.** Those that moved by more than 10 % (2.0.0 against 2.0.1, the
+  same machine and method):
+
+  | Twin | Rust (ns) | 2.0.0 (ns) | 2.0.1 (ns) | Ratio now |
+  |---|---|---|---|---|
+  | `perception/d_prime` | 14.68 | 121 | 68 | 4.6× |
+  | `perception/criterion_c` | 17.73 | 125 | 71 | 4.0× |
+  | `attention/visual_search_rt` | 3.49 | 25 | 16 | 4.6× |
+  | `bayesian/sequential_update` | 23.46 | 71 | 49 | 2.1× |
+  | `memory/spreading_activation` | 9.51 | 34 | 24 | 2.5× |
+  | `learning/rescorla_wagner` | 2.88 | 21 | 15 | 5.2× |
+  | `cognition/cognitive_load` | 11.63 | 55 | 41 | 3.5× |
+  | `attention/posner_cueing_rt` | 3.26 | 21 | 16 | 4.9× |
+  | `psychometrics/cronbachs_alpha` | 118.7 | 657 | 528 | 4.4× |
+  | `decision/expected_utility` | 10.97 | 36 | 30 | 2.7× |
+  | `motivation/flow_state` | 2.39 | 18 | 15 | 6.3× |
+  | `memory/retrieval_latency` | 6.67 | 70 | 59 | 8.8× |
+  | `psychophysics/hicks_law` | 5.75 | 26 | 22 | 3.8× |
+  | `stress/resource_depletion` | 7.84 | 80 | 69 | 8.8× |
+  | `emotion/appraise` | 6.44 | 30 | 26 | 4.0× |
+  | `attention/attentional_blink` | 7.02 | 38 | 33 | 4.7× |
+  | `motivation/goal_gradient` | 3.23 | 23 | 20 | 6.2× |
+  | `memory/retrieval_probability` | 7.57 | 70 | 61 | 8.1× |
+  | `psychophysics/weber_fechner` | 8.23 | 79 | 69 | 8.4× |
+  | `memory/encoding_strength` | 2.23 | 25 | 22 | 9.9× |
+  | `irt/item_information_2pl` | 5.37 | 37 | 33 | 6.1× |
+  | `stress/stress_intensity` | 2.48 | 37 | 33 | 13.3× |

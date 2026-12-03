@@ -1,4 +1,4 @@
-<!-- Draft addendum: appended to bayan/docs/development/issues/2026-11-12-json-tree-number-keeps-no-source-text.md -->
+<!-- Filed 2026-12-03: appended to bayan/docs/development/issues/2026-11-12-json-tree-number-keeps-no-source-text.md -->
 
 ## Also needed: bodh (2026-12-02, bayan 1.11.1)
 

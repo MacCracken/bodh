@@ -594,7 +594,8 @@ is open. Each stand-in carries an `UPSTREAM(Ln)` comment; `scripts/upstream_ledg
 ✅ M0 step 10: all five are addenda to open issues, drafted in [`issues/`](issues/README.md) for the maintainer to
 file. M1 part 3b adds L7–L9 and L3b's bayan half, each an addendum to an open issue (pramana's and pravash's), and one
 cost without a stand-in: bayan in `[deps]` carries its unicode tables into every binary (bayan's 2026-10-31 issue;
-the scaffold binary grows from 31,048 to 403,240 bytes, port-parity.md §4d).
+the scaffold binary grows from 31,048 to 403,240 bytes, port-parity.md §4d). ✅ 2.0.1: all twelve addenda filed in
+the owning repositories (L5 and L6 included), and `scripts/upstream_ledger.py` written, in the gates and CI.
 
 Expected open issues to work around, all verified open at 6.7.18: the small-struct `Result` payload, `cyrius port`
 clobbering docs, `f64_min`/`f64_max` NaN, `#must_use` warning on `?`, an attribute before a `var`, field stores of

@@ -137,6 +137,69 @@ fn _bdh_perception_probit(p: f64): f64 {
     return x;
 }
 
+# `_bdh_perception_probit` of two rates at once, for d′ and c: when both lie in the central region (|p − ½| ≤ 0.425),
+# its four Horner folds run statement by statement, round-robin, each fold's operations on the same operands in the
+# same order, so each value is that function's, bit for bit; otherwise it calls that function twice. One fold is a
+# dependency chain, and four side by side take d′ from 119 to 67 ns (2.0.1).
+#must_use
+#pure
+fn _bdh_perception_probit2(ph: f64, pf: f64): (f64, f64) {
+    var qh: f64 = ph - 0.5;
+    var qf: f64 = pf - 0.5;
+    var ah: f64 = f64_abs(qh);
+    var af: f64 = f64_abs(qf);
+    if (ah <= 0.425 && af <= 0.425) {
+        var qqh: f64 = qh * qh;
+        var rh: f64 = 0.180625 - qqh;
+        var qqf: f64 = qf * qf;
+        var rf: f64 = 0.180625 - qqf;
+        var nah: f64 = 0.0 * rh;
+        var naf: f64 = 0.0 * rf;
+        var nbh: f64 = 0.0 * rh;
+        var nbf: f64 = 0.0 * rf;
+        nah = nah + _BDH_PERCEPTION_PROBIT_A_0;
+        naf = naf + _BDH_PERCEPTION_PROBIT_A_0;
+        nbh = nbh + _BDH_PERCEPTION_PROBIT_B_0;
+        nbf = nbf + _BDH_PERCEPTION_PROBIT_B_0;
+        nah = nah * rh + _BDH_PERCEPTION_PROBIT_A_1;
+        naf = naf * rf + _BDH_PERCEPTION_PROBIT_A_1;
+        nbh = nbh * rh + _BDH_PERCEPTION_PROBIT_B_1;
+        nbf = nbf * rf + _BDH_PERCEPTION_PROBIT_B_1;
+        nah = nah * rh + _BDH_PERCEPTION_PROBIT_A_2;
+        naf = naf * rf + _BDH_PERCEPTION_PROBIT_A_2;
+        nbh = nbh * rh + _BDH_PERCEPTION_PROBIT_B_2;
+        nbf = nbf * rf + _BDH_PERCEPTION_PROBIT_B_2;
+        nah = nah * rh + _BDH_PERCEPTION_PROBIT_A_3;
+        naf = naf * rf + _BDH_PERCEPTION_PROBIT_A_3;
+        nbh = nbh * rh + _BDH_PERCEPTION_PROBIT_B_3;
+        nbf = nbf * rf + _BDH_PERCEPTION_PROBIT_B_3;
+        nah = nah * rh + _BDH_PERCEPTION_PROBIT_A_4;
+        naf = naf * rf + _BDH_PERCEPTION_PROBIT_A_4;
+        nbh = nbh * rh + _BDH_PERCEPTION_PROBIT_B_4;
+        nbf = nbf * rf + _BDH_PERCEPTION_PROBIT_B_4;
+        nah = nah * rh + _BDH_PERCEPTION_PROBIT_A_5;
+        naf = naf * rf + _BDH_PERCEPTION_PROBIT_A_5;
+        nbh = nbh * rh + _BDH_PERCEPTION_PROBIT_B_5;
+        nbf = nbf * rf + _BDH_PERCEPTION_PROBIT_B_5;
+        nah = nah * rh + _BDH_PERCEPTION_PROBIT_A_6;
+        naf = naf * rf + _BDH_PERCEPTION_PROBIT_A_6;
+        nbh = nbh * rh + _BDH_PERCEPTION_PROBIT_B_6;
+        nbf = nbf * rf + _BDH_PERCEPTION_PROBIT_B_6;
+        nah = nah * rh + _BDH_PERCEPTION_PROBIT_A_7;
+        naf = naf * rf + _BDH_PERCEPTION_PROBIT_A_7;
+        nbh = nbh * rh + _BDH_PERCEPTION_PROBIT_B_7;
+        nbf = nbf * rf + _BDH_PERCEPTION_PROBIT_B_7;
+        var numh: f64 = qh * nah;
+        var zh: f64 = numh / nbh;
+        var numf: f64 = qf * naf;
+        var zf: f64 = numf / nbf;
+        return (zh, zf);
+    }
+    var zh2: f64 = _bdh_perception_probit(ph);
+    var zf2: f64 = _bdh_perception_probit(pf);
+    return (zh2, zf2);
+}
+
 # Rust's `d_prime`: the sensitivity `d′ = z(hit rate) − z(false-alarm rate)`, z the probit (0 at chance).
 # InvalidParameter as SignalDetection::new's; rates of exactly 0 or 1 are refused (correct them first, e.g. Hautus's
 # log-linear `(hits + 0.5) / (signal trials + 1)`).
@@ -145,8 +208,7 @@ fn _bdh_perception_probit(p: f64): f64 {
 fn bdh_d_prime(hit_rate: f64, false_alarm_rate: f64): Result {
     var e = _bdh_perception_check(hit_rate, false_alarm_rate);
     if (e != BDH_ERR_NONE) { return Err(e); }
-    var zh: f64 = _bdh_perception_probit(hit_rate);
-    var zf: f64 = _bdh_perception_probit(false_alarm_rate);
+    var zh, zf = _bdh_perception_probit2(hit_rate, false_alarm_rate);
     var d: f64 = zh - zf;
     return Ok(d);
 }
@@ -158,8 +220,7 @@ fn bdh_d_prime(hit_rate: f64, false_alarm_rate: f64): Result {
 fn bdh_criterion_c(hit_rate: f64, false_alarm_rate: f64): Result {
     var e = _bdh_perception_check(hit_rate, false_alarm_rate);
     if (e != BDH_ERR_NONE) { return Err(e); }
-    var zh: f64 = _bdh_perception_probit(hit_rate);
-    var zf: f64 = _bdh_perception_probit(false_alarm_rate);
+    var zh, zf = _bdh_perception_probit2(hit_rate, false_alarm_rate);
     var s: f64 = zh + zf;
     var half: f64 = -0.5;
     var c: f64 = half * s;

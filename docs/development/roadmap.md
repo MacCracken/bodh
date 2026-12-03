@@ -1,133 +1,171 @@
 # Roadmap
 
-> State lives in [`state.md`](state.md); this file is the sequencing. The plan of record for the port is
-> [`bodh-port-plan.md`](bodh-port-plan.md) (ADR 0001).
+> State lives in [`state.md`](state.md); this file is the sequencing. Released work is in
+> [`CHANGELOG.md`](../../CHANGELOG.md) and the port's record in [`bodh-port-plan.md`](bodh-port-plan.md) and
+> [`port-parity.md`](port-parity.md).
 
-## 2.0.0 — the Cyrius port ✅
+**Released.** 2.0.0 (2026-12-03), the Cyrius port of the Rust crate 1.1.0, and 2.0.1 (2026-12-03), its P(-1)
+hardening: the JSON readers' own nesting bound, the conversion-ledger check, eight bit-identical speedups and the
+upstream addenda filed. The Rust line ended at 1.1.0 (2026-12-01) and gets no further releases.
 
-Rust 1.1.0 is the final Rust release and the functional spec, frozen in `rust-old/`; the oracle is Python with MPFR.
-Milestones (plan §7):
+**The release lines.** A 2.0.x patch changes no API and no output. A minor (2.1, 2.2, …) may add API, and 2.1 alone
+changes outputs, in the last bits only, where an accuracy fix brings a result closer to the exact value. A model that
+replaces an existing one ships as a new function in a themed minor, beside the old one, which is deprecated there and
+removed at 3.0 (CLAUDE.md: no break without a major). Every change goes through both oracle models, the golden rows
+and the gates on three targets.
 
-- **M0** — freeze, scaffold, oracle, probes ✅
-- **M1** — foundation: error codes, validators, correctly rounded primitives, JSON core, work tables ✅
-- **M2** — closed forms: psychophysics, learning, decision, IRT, bridge ✅
-- **M3** — cognition, memory, attention ✅
-- **M4** — Bayesian inference, perception (AS241), psychometrics ✅
-- **M5** — emotion, stress, motivation, social, development ✅
-- **M6** — release 2.0.0: ledger, surface parity, benchmark record, example, migration guide, CI on three targets ✅
+The plan below takes 2.0.1's external review (2026-12-03, `port-parity.md` §10). Its measured findings, against MPFR at
+320–600 bits, are quoted as measured; a proposal not yet measured or sourced is marked *proposed*.
 
-## After 2.0.0
+## 2.0.x — upkeep (no API or output change)
 
-- **2.0.x** changes no API: retire `rust-old/`, help consumers move, convert the upstream stand-ins as their
-  libraries ship, performance and docs.
-- **2.1.x** takes the known model limitations below, and the accuracy misses probe P7 found (`port-parity.md` §3,
-  §5):
-  - the probit: AS241 in 1.1.0's operation order is up to 5.9 ulp from Φ⁻¹; bring it within 1 ulp;
-  - the psychophysics log forms near a zero result. weber_fechner's ln(S / S0), fitts_law's log2(2D / W) and the
-    Shannon form's log2(D / W + 1) round their argument before the log, up to 968 ulp off in a study's range. The
-    Shannon form gives 0 for D / W < 2⁻⁵³. The fix is log1p of the exact difference, or a correctly rounded
-    log2(1 + x);
-  - the Ebbinghaus curve: exp(−t / S) carries the quotient's rounding times |t / S|, up to 473 ulp in a study's
-    range (t / S near 600). The fix is exp of the quotient with its exact remainder (t − q·S by FMA);
-  - the decision sums. `expected_utility`'s Σ p·u and `anchoring_bias`'s a + k·(t − a) lose bits to cancellation, up
-    to 1,200 and 116 ulp in a study's range; compensated summation and the (1 − k)·a + k·t form would fix them.
-    `probability_weighting`'s `|p − 1| < EPSILON` shortcut returns exactly 1 at p = 1 − 2⁻⁵³, where w is about 2⁻³²
-    below 1;
-  - IRT information in the tails. `item_information_2pl` / `_3pl` take 1 − P from the rounded P, so where P nears 1
-    they lose up to 1.1·10⁷ ulp in a study's range (θ − b ≈ 7, a ≈ 2.4), and give 0 once P rounds to 1. The fix is
-    Q = 1 − P from the logistic of −x, and P·Q from e^−x / (1 + e^−x)²;
-  - ACT-R memory near a zero result. `base_level_activation` takes ln of a rounded sum, up to 3·10⁴ ulp where the
-    sum is near 1 (B near 0); `spreading_activation`'s B + Σ W·S cancels when B is negative, up to 2,010 ulp; and
-    `retrieval_probability` carries its exponent's rounding through exp, up to 16 ulp;
-  - inhibition of return at its crossover. `benefit · (1 − 2σ)` cancels where σ nears ½: up to 4·10⁴ ulp in a
-    study's range, and every bit lost within 2⁻²⁰ of the crossover. The same function is `−benefit · tanh(y / 2)`
-    for y = (soa − crossover) / scale, which a correctly rounded tanh evaluates to within 2 ulp. (The attentional
-    blink near its floor, `baseline − depth · curve` near 0, also loses bits, but there the function itself is
-    ill-conditioned in its inputs: a fused multiply-add would leave exp's rounding.)
-  - Bayesian updating near a zero result. `conservative_updating` always, and `sequential_update` past the normal
-    range, go through log-odds, so the logistic carries the log-odds' rounding times their magnitude: up to 823 ulp for
-    a prior of 10⁻²⁶⁶, and 164 ulp on 1.1.0's own there-and-back chains (an absolute 10⁻¹⁴ at ½). The odds form
-    keeps the relative precision: `O · LR^c` on a correctly rounded pow, and the chain's product kept as a mantissa
-    and a binary exponent instead of falling back to logs.
-  - stress near a zero exposure. `burnout_risk`'s `1 − e^(−x)` cancels for a small exposure x, though the risk
-    itself, ≈ x, is well-conditioned: up to 2.7·10⁴ ulp in a study's range, and every bit lost below 2⁻⁵³ (the risk
-    rounds to 0). The fix is `−expm1(−x)`, with a correctly rounded expm1; `social::asch_conformity`'s
-    `1 − e^(−k · n)` has the same flaw for a small k · n (every bit lost at k = 10⁻¹⁷, n = 1) and the same fix.
-    `resource_depletion` takes exp of the
-    rounded product `rate · stress · duration`, up to 72 ulp in a study's range (the Ebbinghaus pattern above; the fix
-    is the product kept exact into exp).
-- **Later:** the candidate additions below, each on the oracle from day one.
+- **Retire `rust-old/`** once nothing reads it. `scripts/surface_parity.py` and `scripts/rust_test_ledger.py` read it
+  today: their records, `surface-parity.md` and `rust-test-ledger.md`, stay as the port's history, and the scripts go
+  with the folder. The golden models (`scripts/golden/`) read `rust-old/src` too, so each must first keep the text it
+  transcribes.
+- **Consumers.** Help bhava move from the Rust crate 1.x (16 bodh items, 8 of them in emotion) to 2.0's API.
+- **Upstream stand-ins.** Convert each as its owning issue ships ([`issues/README.md`](issues/README.md), L1–L9),
+  with the parity check its `UPSTREAM` note names.
+- **Upstream requests** for 2.1 (each a sibling tag, then a vendoring and a `cr_verify.py` sweep):
+  - an exported correctly rounded `expm1` (crmath has `_bdh_cr_expm1_fast/_acc` and `_bdh_expm1_dd` internally, but
+    no entry point; the vendored files are never edited here);
+  - `log2p1` (IEEE 754-2019 recommended, C23; CORE-MATH has it);
+  - `erf` and `erfc` returning a double-double, for the probit's Newton step.
+- **The oracle.** Add MPFR's `erf`, `erfc`, `expm1` and `log2p1` to `scripts/golden/mpfr_ref.py` (MPFR 4.2.2 has all
+  four), so 2.1's rows can be written.
+- **An accuracy ADR (0005).** Write down the rule 2.1 follows: remove every rounding but the primitives' own; gate a
+  well-conditioned function at ≤ 2 ulp; where only a primitive's rounding meets an unbounded condition number, gate at
+  k·cond·u, as forward stable (Higham, *Accuracy and Stability*, §1.5–1.6; Blanchard, Higham & Higham 2021,
+  doi:10.1093/imanum/draa038).
+- **New P7 probes:** IRT probabilities in the lower tail (P ≈ eˣ carries x's rounding times |x|; *proposed*: 10–25 ulp
+  at x ≈ −17), `retrieval_latency`, `nback_accuracy`'s exp, the attentional blink.
+- **Doc corrections** (comments only):
+  - `asch_conformity`: 0.37 is Asch's mean with 7–9 confederates, not a ceiling; the plateau at 3–4 is Asch's claim,
+    only partly supported (Bond 2005, doi:10.1177/1368430205056464); the partner effect is nearer −83 % than −75 %;
+  - `nback_accuracy`: the chance floor is 1 − π for a target rate π (0.67–0.8 at usual rates), not 0.5;
+  - `regulate`: reappraisal's d+ = 0.36 is the cognitive-change *process* figure (Webb, Miles & Sheeran 2012,
+    doi:10.1037/a0027600; its subtypes 0.23, 0.36 and 0.45);
+  - Hick's law: name the log₂ n and log₂(n + 1) forms.
+- **Performance**, bit-identical: 2.0.1 took the review's eight measured changes; the bit-select `_bdh_max0` /
+  `_bdh_min1` measured mixed and wait for a better form.
 
-## v1.0 Criteria (met)
+## 2.1 — accuracy (outputs change in the last bits)
 
-- 80%+ test coverage
-- All formulas validated against published reference values
-- Full documentation with academic citations
-- Stable public API
+The accuracy misses probe P7 found (`port-parity.md` §5–8), in waves by what each needs. Each moves its golden rows
+to the exact value, through both models. Validated constructors for the public-field structs (`kelley_attribution`,
+`predict_motivation`, `classify_flow_channel` give unspecified results for NaN) come here too, as additive API.
 
-## v1.1 (released 2026-12-01)
+**Wave a: needs only what bodh has** (`_bdh_two_sum`, `_bdh_two_prod`, the correctly rounded primitives):
+- **One helper, exp of a double-double argument**, exp(hi)·(1 − lo), with the quotient kept with its exact remainder
+  (r = t − q·S; Boldo & Daumas 2002):
+  - Ebbinghaus, `exp(−t / S)` and its `_full` form: up to 502 ulp now, 0.99 ulp with the helper (measured, t / S in
+    [0, 700]);
+  - `resource_depletion` (rate · stress · duration as TwoProducts), `retrieval_probability`, `retrieval_latency`;
+  - IRT: Q = σ(−x) and P·Q = e^−|x| / (1 + e^−|x|)² remove the cancellation, and an exact x = a(θ − b) (TwoSum,
+    TwoProduct, the helper) removes the argument's rounding. `item_information_2pl` / `_3pl` near P = 1: 6.5·10⁷ ulp
+    now, 15.4 with the cancellation removed alone, 4.6 with both (measured). The 3PL as a²(1 − c)·P\*²Q\*/P, with P\*
+    and Q\* from the same e, avoids both P − c and 1 − P (*proposed*).
+- **Decision sums: a compensated dot product (Dot2; Ogita, Rump & Oishi 2005), not compensated summation.**
+  `expected_utility` cancelling to 10⁻¹⁴: 1.9·10¹⁷ ulp now, the same with a compensated sum of rounded products,
+  5.9 ulp with Dot2 (measured). The same for `spreading_activation`'s B + Σ W·S (up to 2,010 ulp).
+- **`anchoring_bias`, error-free:** TwoSum(t, −a), TwoProduct(k, d), a compensated sum: ≤ 0.56 ulp in every case. The
+  convex form (1 − k)·a + k·t fixes only same-sign endpoints (1.7·10⁵ → 1.23 ulp); across a zero crossing both forms
+  lose about 10¹⁵ ulp (measured).
+- **`probability_weighting`:** drop the `|p − 1| < EPSILON` shortcut (it returns 1 at p = 1 − 2⁻⁵³, where w is about
+  2⁻³² below 1); 1 − p is exact for p ≥ ½.
+- **Inhibition of return** as `−benefit · tanh(y / 2)`, y = (soa − crossover) / scale: up to 4·10⁴ ulp now, every bit
+  lost within 2⁻²⁰ of the crossover; ≤ 2 ulp with tanh (*proposed*).
+- **Weber-Fechner** near S = S0: log1p((S − S0) / S0), where S − S0 is exact (Sterbenz) for S0/2 ≤ S ≤ 2·S0; up to 968
+  ulp now.
+- **ACT-R base level near B = 0** is ill-conditioned (cond ≈ d / |B|; Blanchard, Higham & Higham 2021). Keep the power
+  sum; a compensated (Neumaier) sum and log1p(S − 1) near S = 1 reach forward stability: 7.0·10⁹ ulp now, 8.6·10⁸ after
+  (≈ cond·u), against 1.1·10¹⁰ for a shifted log-sum-exp, which makes it worse (measured, 6,000 histories). Gate at
+  k·cond·u; keep log-sum-exp for the overflow and underflow fallback only.
+- **Bayesian updating** keeps the odds form `O · LR^c`; long chains take Graillat's compensated product (IEEE TC 58(7),
+  2009), and the product a mantissa and a binary exponent instead of the log-odds fallback, which carries the
+  logistic's condition |x| (823 ulp at a prior of 10⁻²⁶⁶; 164 ulp on 1.1.0's there-and-back chains).
 
-- MSRV 1.100, dependency refresh, genuine `no_std + alloc` support
-- P(-1) audit: log-odds Bayesian updating, exact effect-size conversions,
-  AS241 probit, input validation and overflow reporting across modules
-- See CHANGELOG for the full list
+**Wave b: needs an exported correctly rounded `expm1`** (2.0.x's upstream request): `burnout_risk`'s and
+`asch_conformity`'s `1 − e^(−x)` as `−expm1(−x)`, correctly rounded for every x ≥ 0 (up to 2.7·10⁴ ulp now, every bit
+lost below 2⁻⁵³).
 
-## Known model limitations (documented, not yet changed)
+**Wave c: needs `log2p1`:** Fitts' law as log2p1((2D − W) / W) for W/2 ≤ 2D ≤ 2W, and the Shannon form as
+log2p1(D / W), which also ends its 0 for D / W < 2⁻⁵³ (up to 968 ulp now). log1p(x) / ln 2 instead costs about one
+more ulp.
 
-These are calibration issues the audit found but did not change, because a
-fix means a new model or rests on empirical values that still need checking
-against primary sources:
+**Wave d: needs `erf` / `erfc` returning a double-double:** the probit, AS241 then one Newton step whose residual
+Φ(x₀) − p is computed beyond binary64 (erf in |q| ≤ 0.425, erfc in the tails): ≤ 0.50 ulp everywhere (measured on
+15,000 p), against up to 5.9 ulp now (P7). A Newton step on a binary64 erfc reaches 1.75 ulp in the tails but stays
+at 4.4 in the centre. d′ and c change with it, and a public forward Φ, which 2.2 needs, comes free.
 
-- `social::asch_conformity` — exponential group-size curve cannot produce
-  Asch's S-shape; linear unanimity understates the partner effect. Candidate:
-  Tanford & Penrod (1984) Social Influence Model, plus a `dissenters` input.
-- `emotion::classify_emotion` — no neutral category; Anger and Fear differ
-  only in intensity in a 2-D circumplex. Candidate: PAD (dominance) affect,
-  optional neutral threshold, re-checked placements (Russell, 1980).
-- `emotion::regulate` — treats expressive suppression as down-regulating felt
-  affect; Gross (1998) found it does not, and raises sympathetic arousal.
-- `cognition::nback_accuracy` — no chance floor; consider SDT d′ scoring.
-- Classifiers taking public-field structs (`kelley_attribution`,
-  `predict_motivation`, `classify_flow_channel`) give unspecified results for
-  NaN; consider validated constructors.
+## 2.2 — measurement and player modelling (additive)
 
-## Candidate additions
+For bhava's psychometric validation and joshua's player models. Needs 2.1 wave d for Φ.
+- **Signal detection:** the log-linear correction H = (h + ½)/(N + 1) (Hautus 1995) and 1/(2N), a constructor from
+  counts (d′ now refuses rates of 0 and 1, which game logs give routinely), β, 2AFC d′ = √2·z(Pc), and n-back scoring
+  as d′ and c (Meule 2017) beside `nback_accuracy`.
+- **IRT:** a D-scaling parameter (1.702; Camilli 1994), 3PL/4PL test information, the graded response (Samejima 1969)
+  and generalized partial credit (Muraki 1992) models for Likert items, and θ estimation: EAP on fixed nodes (Bock &
+  Mislevy 1982), ML, MAP and WLE (Warm 1989) as capped Newton steps.
+- **Reliability:** general Spearman-Brown, SEM = SD·√(1 − r), the reliable change index (Jacobson & Truax 1991),
+  alpha-if-item-deleted, corrected item-total r, ω from supplied loadings, ICC (Shrout & Fleiss 1979), Pearson profile
+  r, Cohen's κ, `score_dimension` with a scale minimum.
+- **Effect sizes:** Hedges' g, d ↔ r with unequal n, log-OR ↔ d, ω², Fisher z confidence intervals (Borenstein et al.
+  2009).
+- **Player modelling:** an Elo learner model (Pelánek 2016), Glicko-1 (Glickman 1999; its worked example, 1464.106 and
+  151.399, is a ready golden row), Bayesian knowledge tracing (Corbett & Anderson 1995), PFA.
+- **Psychophysics:** ISO 9241-411 effective width (4.133·SD) and throughput, Hick-Hyman with unequal probabilities,
+  Levitt and Kaernbach staircases, ψ = γ + (1 − γ − λ)·F and its inverse.
 
-### Decision & Bayesian
-- Full Cumulative Prospect Theory valuation of a prospect (rank-dependent
-  weights, γ⁺ = 0.61, γ⁻ = 0.69); Prelec (1998) weighting
-- Sequential-sampling choice/RT models (drift-diffusion, LBA)
-- Grether (1980) / Benjamin (2019) biased-updating model (separate prior and
-  likelihood weights); multi-hypothesis and Beta-Binomial updating
+## 2.3 — decision and learning dynamics (additive)
 
-### Learning & Memory
-- ACT-R fan effect `S_ji = S − ln(fan)`, source division `W/n`, activation
-  noise, retrieval-failure latency, optimized-learning approximation,
-  Pavlik & Anderson (2005) spacing-dependent decay
-- Rescorla-Wagner compound-trial helper; TD/Q-learning with softmax choice;
-  Pearce-Hall and Mackintosh associability; Herrnstein's matching law
-- Power-law and FSRS/SM-2 forgetting and scheduling (Wixted & Ebbesen, 1991)
+For agnosai's agents and kiran's NPCs. The Beta-Binomial needs lgamma.
+- **Choice:** softmax / Luce / logit quantal response; full cumulative prospect theory (TK92: α = β = 0.88, λ = 2.25,
+  γ = 0.61, δ = 0.69); Prelec weighting; delay discounting (exponential, hyperbolic A/(1 + kD) (Mazur 1987), β-δ
+  (Laibson 1997)).
+- **Belief:** biased updating ln O′ = c·ln LR + d·ln O (Benjamin 2019); multi-hypothesis updating, its normaliser by
+  log-sum-exp (Blanchard, Higham & Higham, Algorithm 4.1); Beta-Binomial.
+- **ACT-R** (7.30 reference manual): the fan effect S_ji = S − ln fan, retrieval noise from a caller's uniform
+  (ε = s·ln(u / (1 − u)), no RNG state), failure latency F·e^(−f·τ), optimized learning with Petrov's (2006) hybrid,
+  utility learning; blending / instance-based learning.
+- **Learning:** TD and Q-learning steps with softmax, the Rescorla-Wagner compound trial, the matching law,
+  power-law forgetting (Wixted & Ebbesen 1991), SM-2, FSRS (a pinned version: 4.5 and 5 use F = 19/81, C = −0.5);
+  EZ-diffusion forward and inverse (Wagenmakers et al. 2007), its mean decision time written (a/2v)·tanh(va/2s²) so
+  that v = 0 is defined.
 
-### Measurement
-- SDT: β, A′/A, B″, hit/false-alarm corrections (log-linear, 1/2N),
-  constructor from counts, unequal-variance d_a / ROC, m-AFC d′
-- IRT: D-scaling parameter, normal-ogive models, 3PL/4PL test information,
-  θ estimation (MLE, EAP/MAP, WLE), polytomous models (GRM, GPCM)
-- Reliability: McDonald's ω, general Spearman-Brown prophecy, SEM,
-  alpha-if-item-deleted, corrected item-total correlations, Guttman λ2,
-  Pearson profile correlation, Armor's θ, `score_dimension` with explicit
-  scale minimum
-- Psychophysics: psychometric-function fitting (with guess and lapse rates),
-  adaptive staircases (Levitt, QUEST), ISO 9241-411 effective width and
-  throughput, Hick-Hyman with unequal probabilities
+## 2.4 — affect and social (additive; replaces the known model limitations)
 
-### Affect, Motivation, Social, Stress
-- Affect dynamics (decay, mood as integrated affect); Scherer CPM / OCC
-  appraisal-to-emotion tables
-- Temporal Motivation Theory (Steel & König, 2006); SDT need frustration
-- Dynamic Social Impact Theory; Weiner's attribution dimensions
-- Maslach burnout dimensions; Karasek demand-control; JD-R; allostatic load
+Each replacement is a new function beside the old, which is deprecated here and removed at 3.0. OU dynamics need
+2.1 wave b's expm1.
+- **Affect in PAD with a neutral state** (Russell & Mehrabian 1977, via Gebhard 2005's ALMA): dominance separates
+  anger (−0.51, 0.59, +0.25) from fear (−0.64, 0.60, −0.43), which today differ only in intensity; a neutral
+  threshold as a parameter (Becker-Asano & Wachsmuth 2010; no published standard). Source the placements from Russell
+  & Mehrabian or Mehrabian, not Russell 1980, which has no disgust, surprise or dominance. Today's Fear arousal (0.8
+  against Anger's 0.7) has no support.
+- **Regulation by channel:** felt affect, expression, and an optional physiological cost. Suppression leaves felt
+  negative affect unchanged, lowers felt positive affect (Gross & Levenson 1997), and lowers expression strongly
+  (d = 0.90); its physiological cost is small and inconsistent (Webb et al. 2012; Zaehringer et al. 2020). Today's
+  0.3 on felt affect is too high.
+- **Conformity:** the Social Influence Model as a shape factor normalised to I(0) = 0, with a `dissenters` count (a
+  true partner about ×0.25, an extreme dissenter about ×0.3). Tanford & Penrod's printed exponent 1.75 is probably
+  1.175 (Bond 2005, note 2), and the meta-analyses favour the SIM over a straight line only below two confederates
+  (Bond & Smith 1996; Bond 2005): record the choice in an ADR.
+- **n-back as a generative model:** d′(n) falling with load, H and F from d′ and a criterion, accuracy πH + (1 − π)(1 −
+  F), so its floor is 1 − π.
+- **Also:** ALMA's OCC → PAD table and Big Five → default mood (check the neuroticism sign against Mehrabian 1996
+  first), Ornstein-Uhlenbeck affect dynamics (Kuppens et al. 2010) as an exact step, Temporal Motivation Theory (Steel
+  2007), Weiner's attribution dimensions, a Dynamic Social Impact step.
 
-### Bridge
-- Effect-size suite returning `Result`: d ↔ r, Hedges' g, log-OR ↔ d,
-  η² ↔ ω², Fisher z, confidence intervals
+## 3.0
+
+Removes what 2.2–2.4 deprecate.
+
+## Later, or not planned
+
+- **Later:** the Navarro-Fuss diffusion density (needs sin), LBA (needs Φ), QUEST on a caller's grid, Scherer CPM and
+  the Karasek classifier.
+- **Not planned**, each for its reason: A′ and B″ (not nonparametric; Pastore et al. 2003); d_a / A_z (needs a fitted
+  zROC slope); m-AFC d′ (quadrature and a root-find); Armor's θ (an eigenvalue); psychometric-function fitting and IRT
+  calibration (EM, beyond a closed-form library); Pearce-Hall and Mackintosh (laboratory-only); need frustration (a
+  scale without dynamics); Maslach (a proprietary instrument); JD-R (no equations); allostatic load (relative to a
+  sample); TrueSkill (Microsoft's licence and patent; Weng-Lin 2011 if one is needed).

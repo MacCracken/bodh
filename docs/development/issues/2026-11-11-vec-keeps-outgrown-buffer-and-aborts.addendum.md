@@ -1,4 +1,4 @@
-<!-- Draft addendum: appended to cyrius/docs/development/issues/2026-11-11-vec-keeps-outgrown-buffer-and-aborts.md -->
+<!-- Filed 2026-12-03: appended to cyrius/docs/development/issues/2026-11-11-vec-keeps-outgrown-buffer-and-aborts.md -->
 
 ## Also needed: bodh, the capacity abort reached through bayan (2026-12-02, cyrius 6.7.18)
 

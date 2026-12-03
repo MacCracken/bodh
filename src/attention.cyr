@@ -17,7 +17,7 @@
 #must_use
 #pure
 fn bdh_posner_cueing_rt(base_rt: f64, validity, benefit: f64, cost: f64): Result {
-    if (bdh_cue_validity_name(validity) == 0) { return Err(BDH_ERR_INVALID_PARAMETER); }
+    if (validity < 0 || validity >= _BDH_CUE_VALIDITY_COUNT) { return Err(BDH_ERR_INVALID_PARAMETER); }
     var e = _bdh_validate_positive(base_rt);
     if (e != BDH_ERR_NONE) { return Err(e); }
     e = _bdh_validate_non_negative(benefit);
@@ -78,7 +78,9 @@ fn bdh_inhibition_of_return(soa_ms: f64, benefit: f64, crossover_ms: f64, scale:
 #must_use
 #pure
 fn bdh_visual_search_rt(search_type, set_size, base_rt: f64, per_item_ms: f64, target_present): Result {
-    if (bdh_search_type_name(search_type) == 0 || set_size < 0) { return Err(BDH_ERR_INVALID_PARAMETER); }
+    if (search_type < 0 || search_type >= _BDH_SEARCH_TYPE_COUNT || set_size < 0) {
+        return Err(BDH_ERR_INVALID_PARAMETER);
+    }
     var e = _bdh_validate_non_negative(base_rt);
     if (e != BDH_ERR_NONE) { return Err(e); }
     e = _bdh_validate_non_negative(per_item_ms);
@@ -87,7 +89,7 @@ fn bdh_visual_search_rt(search_type, set_size, base_rt: f64, per_item_ms: f64, t
     if (search_type == BDH_SEARCH_TYPE_FEATURE) { return Ok(base_rt); }
     var slope: f64 = per_item_ms;
     if (target_present == 0) { slope = per_item_ms * 2.0; }
-    var nf: f64 = _bdh_u64_to_f64(set_size);
+    var nf: f64 = f64_from(set_size);
     var items: f64 = slope * nf;
     var rt: f64 = base_rt + items;
     e = _bdh_finite_result(rt);
@@ -109,8 +111,8 @@ fn bdh_search_slope(rt1: f64, set_size1, rt2: f64, set_size2): Result {
     if (e != BDH_ERR_NONE) { return Err(e); }
     if (set_size1 == set_size2) { return Err(BDH_ERR_INVALID_PARAMETER); }
     var drt: f64 = rt2 - rt1;
-    var n1: f64 = _bdh_u64_to_f64(set_size1);
-    var n2: f64 = _bdh_u64_to_f64(set_size2);
+    var n1: f64 = f64_from(set_size1);
+    var n2: f64 = f64_from(set_size2);
     var dn: f64 = n2 - n1;
     var s: f64 = drt / dn;
     e = _bdh_finite_result(s);
@@ -138,7 +140,7 @@ fn bdh_attentional_blink(lag, baseline_accuracy: f64, depth: f64, blink_center: 
     if (e != BDH_ERR_NONE) { return Err(e); }
     if (lag == 0) { return Err(BDH_ERR_INVALID_PARAMETER); }
     if (lag == 1) { return Ok(baseline_accuracy); }
-    var lf: f64 = _bdh_u64_to_f64(lag);
+    var lf: f64 = f64_from(lag);
     var deviation: f64 = lf - blink_center;
     var z: f64 = deviation / spread;
     var sq: f64 = z * z;

@@ -169,7 +169,7 @@ fn bdh_partial_matching(slot_penalties, n): Result {
 #must_use
 #pure
 fn bdh_encoding_strength(level, elaboration: f64, distinctiveness: f64): Result {
-    if (bdh_processing_level_name(level) == 0) { return Err(BDH_ERR_INVALID_PARAMETER); }
+    if (level < 0 || level >= _BDH_PROCESSING_LEVEL_COUNT) { return Err(BDH_ERR_INVALID_PARAMETER); }
     var e = _bdh_validate_finite(elaboration);
     if (e != BDH_ERR_NONE) { return Err(e); }
     e = _bdh_validate_finite(distinctiveness);

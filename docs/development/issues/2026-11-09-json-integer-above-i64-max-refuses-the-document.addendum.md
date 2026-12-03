@@ -1,4 +1,4 @@
-<!-- Draft addendum: appended to bayan/docs/development/issues/2026-11-09-json-integer-above-i64-max-refuses-the-document.md -->
+<!-- Filed 2026-12-03: appended to bayan/docs/development/issues/2026-11-09-json-integer-above-i64-max-refuses-the-document.md -->
 
 ## Also hit by bodh (2026-12-02, bayan 1.11.1)
 

@@ -1,4 +1,4 @@
-<!-- Draft addendum: appended to bayan/docs/development/issues/2026-11-11-no-serde-compatible-shortest-f64-printer.md -->
+<!-- Filed 2026-12-03: appended to bayan/docs/development/issues/2026-11-11-no-serde-compatible-shortest-f64-printer.md -->
 
 ## Also needed: bodh, and the f32 form (2026-12-02, cyrius 6.7.18)
 
@@ -10,5 +10,5 @@ printer the siblings vendor (impetus's `fmtf.cyr`, in pramana and rasayan) has a
 
 bodh asks for an f32 entry point beside the f64 one this issue requests (`bayan_f32_to_json_serde`, say): the same
 Burger–Dybvig search with a 24-bit significand and f32's exponent range, in serde_json's f32 layout. Until then bodh
-writes it as a stand-in at M1, on the vendored core, checked against a Python model of serde_json's f32 text on every
-f32 value its golden rows hold.
+carries its own as a stand-in (`src/fmtf32.cyr`), on the vendored core, checked against a Python model of
+serde_json's f32 text on every f32 value its golden rows hold.

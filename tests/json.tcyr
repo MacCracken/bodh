@@ -105,6 +105,25 @@ fn t_rd(doc, fp): i64 {
     return _bdh_json_decode(doc, strlen(doc), fp, t_out);
 }
 
+# A document for t_cb_struct whose skipped member `z` holds k nested arrays, so k + 1 containers are open at its
+# deepest: `{"z":[[…]],"a":1.25,"b":0.5,"n":3}`. A fresh heap string (the test's, not the library's).
+#must_use
+fn t_deep(k): i64 {
+    var head = "{\"z\":";
+    var tail = ",\"a\":1.25,\"b\":0.5,\"n\":3}";
+    var hn = strlen(head);
+    var tn = strlen(tail);
+    var s = alloc(hn + 2 * k + tn + 1);
+    memcpy(s, head, hn);
+    for (var i = 0; i < k; i = i + 1) {
+        store8(s + hn + i, 91);
+        store8(s + hn + k + i, 93);
+    }
+    memcpy(s + hn + 2 * k, tail, tn);
+    store8(s + hn + 2 * k + tn, 0);
+    return s;
+}
+
 # 1 if doc reads as an f64 with the bits of want.
 #must_use
 fn t_rd_f64(doc, want: f64): i64 {
@@ -384,6 +403,16 @@ fn main(): i64 {
         code = code + 1;
     }
     assert_eq(rt, 1, "every code round-trips");
+
+    test_group("nesting bounded by the pre-pass, whatever bayan's cap (2.0.1)");
+    assert_eq(t_rd(t_deep(127), &t_cb_struct), BDH_ERR_NONE, "128 containers open: read");
+    assert_eq(t_rd(t_deep(128), &t_cb_struct), BDH_ERR_DESERIALIZE, "129: refused, as serde_json refuses it");
+    _JP_MAX_DEPTH = 100000000;
+    assert_eq(t_rd(t_deep(127), &t_cb_struct), BDH_ERR_NONE, "bayan's cap raised: 128 still read");
+    assert_eq(t_rd(t_deep(128), &t_cb_struct), BDH_ERR_DESERIALIZE, "and 129 still refused");
+    assert_eq(t_rd(t_deep(64000), &t_cb_struct), BDH_ERR_DESERIALIZE, "64,000 deep: refused, not a stack overflow");
+    _JP_MAX_DEPTH = 128;
+    assert_eq(_bdh_scratch_claimed(), 0, "no work-table slot left claimed");
 
     test_group("a document's memory (2.0)");
     var nest = "{\"z\":[1,2,{\"b\":[0.5,\"x\"]}],\"a\":1.25,\"b\":16777217.0000000000000000000001,\"n\":3}";

@@ -41,7 +41,7 @@ fn bdh_asch_conformity(group_size, unanimity: f64, max_conformity: f64, k: f64):
     if (e != BDH_ERR_NONE) { return Err(e); }
     if (unanimity < 0.0 || unanimity > 1.0) { return Err(BDH_ERR_INVALID_PARAMETER); }
     if (max_conformity < 0.0 || max_conformity > 1.0) { return Err(BDH_ERR_INVALID_PARAMETER); }
-    var n: f64 = _bdh_u64_to_f64(group_size);
+    var n: f64 = f64_from(group_size);
     var nk: f64 = -k;
     var x: f64 = nk * n;
     var ex: f64 = _bdh_cr_exp(x);
@@ -76,7 +76,7 @@ fn bdh_social_impact(source_strength: f64, num_sources, exponent: f64): Result {
     if (e == BDH_ERR_NONE) { e = _bdh_social_impact_exponent(exponent); }
     if (e != BDH_ERR_NONE) { return Err(e); }
     if (num_sources == 0) { return Ok(0.0); }
-    var n: f64 = _bdh_u64_to_f64(num_sources);
+    var n: f64 = f64_from(num_sources);
     var pw: f64 = _bdh_cr_pow(n, exponent);
     var r: f64 = source_strength * pw;
     e = _bdh_finite_result(r);
@@ -96,7 +96,7 @@ fn bdh_social_impact_diffusion(total_impact: f64, num_targets, exponent: f64): R
     if (e == BDH_ERR_NONE) { e = _bdh_social_impact_exponent(exponent); }
     if (e != BDH_ERR_NONE) { return Err(e); }
     if (num_targets == 0) { return Err(BDH_ERR_INVALID_PARAMETER); }
-    var n: f64 = _bdh_u64_to_f64(num_targets);
+    var n: f64 = f64_from(num_targets);
     var pw: f64 = _bdh_cr_pow(n, exponent);
     var r: f64 = total_impact / pw;
     return Ok(r);
