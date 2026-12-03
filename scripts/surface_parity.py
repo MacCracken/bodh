@@ -27,7 +27,8 @@ SRC = ROOT / "src"
 # The modules ported so far, in the plan's order. A milestone adds its modules here with their SURFACE entries.
 # math.rs has no public item (its shims are crate-private); it is listed so the table shows it.
 PORTED = ["error", "math", "psychophysics", "learning", "decision", "irt", "bridge", "cognition", "memory", "attention",
-          "bayesian", "perception", "psychometrics", "emotion", "stress", "motivation", "social"]
+          "bayesian", "perception", "psychometrics", "emotion", "stress", "motivation", "social",
+          "development"]
 # Modules in progress, part by part: an item without a SURFACE entry is listed as pending, not failed, until the
 # module moves to PORTED at its milestone's gate.
 PARTIAL = {}
@@ -363,6 +364,24 @@ SURFACE = {
     "social::ComparisonDirection#Serialize": ["fn bdh_comparison_direction_to_json"],
     "social::ComparisonDirection#Deserialize": ["fn bdh_comparison_direction_from_json"],
     "social::social_comparison_shift": ["fn bdh_social_comparison_shift"],
+    # development.rs (M5 part 5; both enums and their age-range tables generated into src/development_data.cyr; the
+    # range through `out`, ADR 0002 row 3; None as −1, row 4)
+    "development::PiagetStage": ["enum BdhPiagetStage", "fn bdh_piaget_stage_name"],
+    "development::PiagetStage.typical_age_range": ["fn bdh_piaget_stage_typical_age_range"],
+    "development::PiagetStage.from_age": ["fn bdh_piaget_stage_from_age"],
+    "development::PiagetStage#Debug": "plan D11: not carried; bdh_piaget_stage_name gives the name",
+    "development::PiagetStage#Clone": "a member is a word: copying it clones it (Copy likewise)",
+    "development::PiagetStage#PartialEq": "members compare as integers (`==`; Eq, and Ord in declaration order)",
+    "development::PiagetStage#Serialize": ["fn bdh_piaget_stage_to_json"],
+    "development::PiagetStage#Deserialize": ["fn bdh_piaget_stage_from_json"],
+    "development::EriksonStage": ["enum BdhEriksonStage", "fn bdh_erikson_stage_name"],
+    "development::EriksonStage.typical_age_range": ["fn bdh_erikson_stage_typical_age_range"],
+    "development::EriksonStage.from_age": ["fn bdh_erikson_stage_from_age"],
+    "development::EriksonStage#Debug": "plan D11: not carried; bdh_erikson_stage_name gives the name",
+    "development::EriksonStage#Clone": "a member is a word: copying it clones it (Copy likewise)",
+    "development::EriksonStage#PartialEq": "members compare as integers (`==`; Eq, and Ord in declaration order)",
+    "development::EriksonStage#Serialize": ["fn bdh_erikson_stage_to_json"],
+    "development::EriksonStage#Deserialize": ["fn bdh_erikson_stage_from_json"],
 }
 
 DERIVES = {"Debug", "Clone", "PartialEq", "Serialize", "Deserialize", "Error"}

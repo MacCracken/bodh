@@ -93,6 +93,16 @@ Written apart from gen.py on purpose, with other methods wherever there is a cho
   ComputationError along it), and the associations a mis-port could change; CovariationInfo's text and documents are
   checked as cognition's structs', AttributionType's and ComparisonDirection's rows by UnitEnumRows, and the
   `bhava: attribution_type; ` notes must sit on kelley_attribution rows whose scores lie in [0, 1].
+  development.rs is matched whole, token for token (the `use` line, both enums' derives and variants, each impl's
+  typical_age_range `match self` and from_age's guard and `if age < t` chain, nothing else), its 36 float literals
+  read there and each rounded once from its exact decimal; from_age's `age < 0.0 || !age.is_finite()` is IEEE 754's
+  comparison on the bit patterns (−0.0 accepted, NaN refused by is_finite) and the trace names the test that fired;
+  the ranges' documented shape (non-empty, half-open, contiguous, starting at the guard, each threshold its stage's
+  end) is checked on the values and any mismatch reported. The rows must reach every result, every literal value at,
+  one ulp below and one ulp above it (0.0's ±2^-1074; the last range's nominal end too), −0.0, a negative normal,
+  −f64::MAX, ±inf and NaN with the test that refuses each, f64::MAX and an age past 2^53 in the open last stage,
+  1.1.0's own test calls, and each variant's range row once; PiagetStage's and EriksonStage's JSON rows by
+  UnitEnumRows.
 
 Every module's rows are also checked for format: header, row count, classes, and the class each fn must have."""
 import itertools
@@ -108,7 +118,7 @@ import mpfr_ref  # noqa: E402
 
 MODULES = ["constants", "math", "error", "json", "psychophysics", "learning", "decision", "irt", "bridge",
            "cognition", "memory", "attention", "bayesian", "perception", "psychometrics", "emotion", "stress",
-           "motivation", "social"]
+           "motivation", "social", "development"]
 U64 = (1 << 64) - 1
 
 # ── tokens ──
@@ -10498,6 +10508,365 @@ def check_social(root, rows, notes):
     return fails, read
 
 
+DV = "development::"
+DV_SRC = {}             # filled by check_development: per enum, "texts" {DV literal name: its text}, "ranges"
+# {variant: (start, end)}, "guard", "chain" [(threshold, its text, the variant it returns)], "last", "points"
+DV_LIT = ("id", "LITERAL")      # in a dv_source text, a placeholder for one float literal, read from the source
+DV_STAGES = {  # each enum's variants as read by eye from development.rs, in declaration order (from_age's chain's too)
+    "PiagetStage": ("Sensorimotor", "Preoperational", "ConcreteOperational", "FormalOperational"),
+    "EriksonStage": ("TrustVsMistrust", "AutonomyVsShame", "InitiativeVsGuilt", "IndustryVsInferiority",
+                     "IdentityVsRoleConfusion", "IntimacyVsIsolation", "GenerativityVsStagnation",
+                     "IntegrityVsDespair"),
+}
+DV_USE = "use serde::{Deserialize, Serialize};"
+DV_DERIVE = "#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)] #[non_exhaustive]"
+DV_METHODS = ("typical_age_range", "from_age", "to_json", "from_json")
+
+
+def dv_source(enum):
+    """The enum's declaration and its one impl block as 1.1.0 writes them (comments dropped): typical_age_range's
+    `match self`, an arm `Self::V => (LITERAL, LITERAL),` per variant in declaration order; from_age's guard
+    `if age < LITERAL || !age.is_finite() { return None; }`, then `if age < LITERAL { Some(Self::V) } else if …` over
+    every variant but the last, which the closing `else` returns."""
+    vs = DV_STAGES[enum]
+    arms = " ".join(f"Self::{v} => (LITERAL, LITERAL)," for v in vs)
+    chain = " else ".join(f"if age < LITERAL {{ Some(Self::{v}) }}" for v in vs[:-1])
+    return (f"{DV_DERIVE} pub enum {enum} {{ {', '.join(vs)}, }} "
+            f"impl {enum} {{ "
+            f"#[inline] #[must_use] pub fn typical_age_range(self) -> (f64, f64) {{ match self {{ {arms} }} }} "
+            f"#[inline] #[must_use] pub fn from_age(age: f64) -> Option<Self> {{ "
+            f"if age < LITERAL || !age.is_finite() {{ return None; }} "
+            f"{chain} else {{ Some(Self::{vs[-1]}) }} }} }}")
+
+
+def dv_lit_names(enum):
+    """The names of dv_source(enum)'s LITERALs, in text order: each range's start and end, the guard, then the
+    threshold of each `if age < … { Some(Self::V) }`, named `< V`."""
+    vs = DV_STAGES[enum]
+    return [f"{v} {end}" for v in vs for end in ("start", "end")] + ["guard"] + [f"< {v}" for v in vs[:-1]]
+
+
+def dv_float_literal(text):
+    """Asserts `text` is a Rust float literal (a fraction, an exponent or the f64 suffix; never an integer literal,
+    which rustc would not take as an f64 here)."""
+    t = text.replace("_", "")
+    suffixed = t.endswith("f64")
+    t = t[:-3] if suffixed else t
+    assert t and t[0].isdigit() and all(c in "0123456789.eE+-" for c in t) \
+        and (suffixed or any(c in t for c in ".eE")), f"`{text}` is no f64 literal"
+
+
+def development_from_source(root):
+    """rust-old/src/development.rs's library code, the whole of it, equal token for token (lex) to DV_USE and each
+    enum's dv_source in DV_STAGES' order, DV_LIT matching one float literal: so no other item, fn, arm or attribute
+    exists, no literal is negated, and the variants, the arms' order and the chain's order are the ones read by eye.
+    The variants are read again by unit_enum_from_source (serde's derives, no #[serde] attribute). Returns {enum:
+    {DV literal name: its text}}."""
+    toks = library_tokens(root, "development")
+    want = lex(DV_USE + " " + " ".join(dv_source(e) for e in DV_STAGES))
+    for i in range(min(len(want), len(toks))):
+        w, g = want[i], toks[i]
+        if not (w == g or (w == DV_LIT and g[0] == "num")):
+            ctx = " ".join(v for _k, v in toks[max(0, i - 10):i + 6])
+            raise AssertionError(f"token {i}: rust-old/src reads `{g[1]}` where the transcription has `{w[1]}` "
+                                 f"(… {ctx} …)")
+    assert len(toks) == len(want), f"rust-old/src has {len(toks)} tokens, the transcription {len(want)}"
+    texts = [g[1] for w, g in zip(want, toks) if w == DV_LIT]
+    out, at = {}, 0
+    for e in DV_STAGES:
+        names = dv_lit_names(e)
+        got = texts[at:at + len(names)]
+        at += len(names)
+        for t in got:
+            dv_float_literal(t)
+        out[e] = dict(zip(names, got))
+        variants, _table = unit_enum_from_source(root, "development", e, None)
+        assert tuple(variants) == DV_STAGES[e], f"{e}'s variants {variants}, read by eye {DV_STAGES[e]}"
+    assert at == len(texts), f"{len(texts)} literals, {at} named"
+    return out
+
+
+def dv_typical_age_range(enum, variant, row):
+    """`match self { Self::V => (start, end), … }`: the arm's two literals, as rustc rounds them."""
+    row.step = f"Self::{variant}"
+    return DV_SRC[enum]["ranges"][variant]
+
+
+def dv_from_age(enum, age, row):
+    """from_age as 1.1.0 writes it: `age < 0.0 || !age.is_finite()` → None (`||` short-circuits: the trace names the
+    test that fired; `<` is IEEE 754's, false on a NaN and on −0.0 against 0.0; is_finite false on NaN and ±inf), then
+    the first `age < t` of the chain in text order gives its variant, else the last variant (no upper bound)."""
+    S = DV_SRC[enum]
+    if f_cmp(age, "<", S["guard"]):
+        row.step = "age < guard"
+        return None
+    if not is_finite_b(bits(age)):
+        row.step = "!is_finite"
+        return None
+    for t, _text, v in S["chain"]:
+        if f_cmp(age, "<", t):
+            row.step = f"< {v}"
+            return v
+    row.step = "else"
+    return S["last"]
+
+
+def dv_points(enum):
+    """Every literal value from_age or typical_age_range compares or returns: [(value, its roles)], ascending, one
+    entry per value however many literals spell it."""
+    S, vs = DV_SRC[enum], DV_STAGES[enum]
+    roles = {}
+    add = lambda x, what: roles.setdefault(bits(x), (x, []))[1].append(what)        # noqa: E731
+    add(S["guard"], f"the guard `age < {S['texts']['guard']}`")
+    for t, text, v in S["chain"]:
+        add(t, f"`age < {text}` → {v}")
+    for v in vs:
+        lo, hi = S["ranges"][v]
+        add(lo, f"{v}'s start")
+        add(hi, f"{v}'s end" + (" (nominal)" if v == vs[-1] else ""))
+    return sorted(roles.values(), key=lambda p: order_key(p[0]))
+
+
+DV_MINUS_NAN = from_bits(0xFFF8 << 48)  # x86's default NaN (0.0 / 0.0 there): the sign bit set
+DV_SNAN = from_bits((0x7FF << 52) | 1)  # a signalling NaN, the least payload
+
+
+def dv_edge_names(enum):
+    """from_age's branch points (dv_edges' names): every result; each point of dv_points at it, one ulp below and one
+    ulp above (0.0's: ±2^-1074); −0.0 accepted; each refusal and the test of `||` that makes it; the open last stage;
+    1.1.0's own test calls."""
+    names = [f"result {v}" for v in DV_STAGES[enum]] + ["result None"]
+    for x, roles in DV_SRC[enum]["points"]:
+        names += [f"age {x!r} ({'; '.join(roles)}): {where}" for where in ("at", "one ulp below", "one ulp above")]
+    names += ["-0.0: accepted (`-0.0 < 0.0` is false), the first stage",
+              "a negative normal age: None by `age < 0.0`", "-f64::MAX: None by `age < 0.0`",
+              "-inf: None by `age < 0.0`, before `!age.is_finite()`", "+inf: None by `!age.is_finite()`",
+              "NaN: None by `!age.is_finite()` (`NaN < 0.0` is false)",
+              "a NaN with the sign bit set: None by `!age.is_finite()`",
+              "a NaN other than the default quiet one (a signalling NaN): None by `!age.is_finite()`",
+              "f64::MAX: the last stage", "a finite age at or past 2^53: the last stage"]
+    names += [f"the 1.1.0 test call from_age({t})" for t, _want in DV_TESTS[enum]["from_age"]]
+    return names
+
+
+def dv_test_value(t):
+    """A DV_TESTS argument: `f64::NAN` (f64::NAN's bits are not specified, so any NaN reaches its test call), else a
+    float literal, a leading `-` unary negation."""
+    if t == "f64::NAN":
+        return NAN_Q
+    return neg(lit_f64(t[1:])) if t.startswith("-") else lit_f64(t)
+
+
+def dv_edges(enum, age, res, row):
+    """The dv_edge_names one from_age row reaches, from its argument's bits, the model's result and its trace."""
+    S, vs, w = DV_SRC[enum], DV_STAGES[enum], bits(age)
+    out = {f"result {res if res is not None else 'None'}"}
+    for x, roles in S["points"]:
+        for where, p in (("at", x), ("one ulp below", mv_next(x, False)), ("one ulp above", mv_next(x, True))):
+            if w == bits(p):
+                out.add(f"age {x!r} ({'; '.join(roles)}): {where}")
+    nan = is_nan_b(w)
+    if w == SIGN and res == vs[0]:
+        out.add("-0.0: accepted (`-0.0 < 0.0` is false), the first stage")
+    if row.step == "age < guard":
+        if is_normal_b(w) and w >> 63:
+            out.add("a negative normal age: None by `age < 0.0`")
+        if w == SIGN | bits(sys.float_info.max):
+            out.add("-f64::MAX: None by `age < 0.0`")
+        if w == bits(-math.inf):
+            out.add("-inf: None by `age < 0.0`, before `!age.is_finite()`")
+    if row.step == "!is_finite":
+        if w == bits(math.inf):
+            out.add("+inf: None by `!age.is_finite()`")
+        if nan:
+            out.add("NaN: None by `!age.is_finite()` (`NaN < 0.0` is false)")
+            if w >> 63:
+                out.add("a NaN with the sign bit set: None by `!age.is_finite()`")
+            if not (w >> 51) & 1:
+                out.add("a NaN other than the default quiet one (a signalling NaN): None by `!age.is_finite()`")
+    if row.step == "else" and res == vs[-1]:
+        if w == bits(sys.float_info.max):
+            out.add("f64::MAX: the last stage")
+        if is_finite_b(w) and f_cmp(age, ">=", float(1 << 53)):
+            out.add("a finite age at or past 2^53: the last stage")
+    for t, _want in DV_TESTS[enum]["from_age"]:
+        x = dv_test_value(t)
+        if (nan and t == "f64::NAN") or (not nan and w == bits(x)):
+            out.add(f"the 1.1.0 test call from_age({t})")
+    return out
+
+
+DV_TESTS = {  # enum: 1.1.0's own test calls (development.rs's mod tests): from_age's [(argument, the asserted
+    # result)]; typical_age_range's [(variant, the tuple's index, the value it is asserted within 1e-10 of)]; the
+    # contiguity and `from_age(stage.typical_age_range().0) == Some(stage)` loops run over every variant
+    "PiagetStage": {
+        "from_age": [("0.5", "Sensorimotor"), ("4.0", "Preoperational"), ("9.0", "ConcreteOperational"),
+                     ("15.0", "FormalOperational"), ("-1.0", None), ("f64::NAN", None), ("40.0", "FormalOperational")],
+        "range": [("Sensorimotor", 0, "0.0"), ("Sensorimotor", 1, "2.0"), ("Preoperational", 1, "7.0"),
+                  ("FormalOperational", 0, "11.0")]},
+    "EriksonStage": {
+        "from_age": [("0.5", "TrustVsMistrust"), ("2.0", "AutonomyVsShame"), ("4.0", "InitiativeVsGuilt"),
+                     ("8.0", "IndustryVsInferiority"), ("15.0", "IdentityVsRoleConfusion"),
+                     ("25.0", "IntimacyVsIsolation"), ("50.0", "GenerativityVsStagnation"),
+                     ("70.0", "IntegrityVsDespair"), ("-1.0", None), ("f64::NAN", None),
+                     ("120.0", "IntegrityVsDespair")],
+        "range": [("TrustVsMistrust", 0, "0.0"), ("TrustVsMistrust", 1, "1.5"), ("IntegrityVsDespair", 0, "65.0"),
+                  ("IntegrityVsDespair", 1, "100.0")]},
+}
+DV_GAPS = {}  # fn: [(a branch point worth a row that the corpus does not reach yet, a witness age, its outputs)];
+# reported, not failed; check_development runs each witness through the model. None now: the two it listed for each
+# enum (a NaN with the sign bit set, a signalling NaN) are rows of the corpus, and required.
+
+
+def dv_consistency(enum):
+    """The ranges' documented shape against from_age's literals, as values: each range non-empty and half-open
+    `[start, end)`, contiguous (one's end the next's start, compared with `==` as 1.1.0's test does), the first
+    starting at the guard's literal, and the chain's threshold before each variant equal to that variant's end.
+    Returns the mismatches (reported, not failed: the corpus follows 1.1.0's code either way)."""
+    S, vs, out = DV_SRC[enum], DV_STAGES[enum], []
+    T = S["texts"]
+    for v in vs:
+        lo, hi = S["ranges"][v]
+        if not f_cmp(lo, "<", hi):
+            out.append(f"{enum}::{v}'s range ({T[v + ' start']}, {T[v + ' end']}) is empty")
+    for a, b in zip(vs, vs[1:]):
+        if not f_cmp(S["ranges"][a][1], "==", S["ranges"][b][0]):
+            out.append(f"{enum}: {a}'s end {T[a + ' end']} is not {b}'s start {T[b + ' start']}")
+    if not f_cmp(S["guard"], "==", S["ranges"][vs[0]][0]):
+        out.append(f"{enum}: the guard `age < {T['guard']}` is not {vs[0]}'s start {T[vs[0] + ' start']}")
+    for t, text, v in S["chain"]:
+        if not f_cmp(t, "==", S["ranges"][v][1]):
+            out.append(f"{enum}: from_age's `age < {text}` → {v} is not {v}'s end {T[v + ' end']}")
+    return out
+
+
+def check_development(root, rows, notes):
+    """Every development row re-derived bit for bit (each range's two f64s, zeros' signs included; from_age's variant
+    or None), every note a description of its call (an ADR 0002 row 16 note exactly where bayan refuses a document
+    serde_json reads), both enums' JSON rows by UnitEnumRows, and the coverage: every branch point of dv_edge_names,
+    each variant's range row exactly once. Returns (fails, the source read and the edges reached: a description)."""
+    fails = []
+    try:
+        lits = development_from_source(root)
+    except AssertionError as exc:
+        return [f"development.rs differs from the transcription: {exc}"], "-"
+    DV_SRC.clear()
+    for e, T in lits.items():
+        vs = DV_STAGES[e]
+        DV_SRC[e] = {"texts": T, "guard": lit_f64(T["guard"]), "last": vs[-1],
+                     "ranges": {v: (lit_f64(T[f"{v} start"]), lit_f64(T[f"{v} end"])) for v in vs},
+                     "chain": [(lit_f64(T[f"< {v}"]), T[f"< {v}"], v) for v in vs[:-1]]}
+        DV_SRC[e]["points"] = dv_points(e)
+    findings = [m for e in DV_STAGES for m in dv_consistency(e)]
+    for e, tests in DV_TESTS.items():                       # the model against 1.1.0's own assertions, row or no row
+        for t, want in tests["from_age"]:
+            got = dv_from_age(e, dv_test_value(t), ByRow())
+            if got != want:
+                fails.append(f"{e}::from_age({t}) = {got}, 1.1.0's test asserts {want}")
+        for v, i, t in tests["range"]:
+            got = dv_typical_age_range(e, v, ByRow())[i]
+            if not abs(got - lit_f64(t)) < 1e-10:
+                fails.append(f"{e}::{v}.typical_age_range().{i} = {got!r}, 1.1.0's test asserts {t}")
+        vs = DV_STAGES[e]
+        for a, b in zip(vs, vs[1:]):
+            if dv_typical_age_range(e, a, ByRow())[1] != dv_typical_age_range(e, b, ByRow())[0]:
+                fails.append(f"{e}: {a}'s end is not {b}'s start, which 1.1.0's test asserts")
+        for v in vs:
+            got = dv_from_age(e, dv_typical_age_range(e, v, ByRow())[0], ByRow())
+            if got != v:
+                fails.append(f"{e}::from_age({v}'s start) = {got}, 1.1.0's test asserts {v}")
+    units = {e: UnitEnumRows(DV, e, DV_STAGES[e], {}, None) for e in DV_STAGES}
+    edges_want = {}
+    for e in DV_STAGES:
+        edges_want[f"{DV}{e}::from_age"] = dv_edge_names(e)
+        edges_want[f"{DV}{e}::typical_age_range"] = [f"{v}'s range" for v in DV_STAGES[e]]
+    edges, seen = {}, set()
+    range_rows = {e: [] for e in DV_STAGES}
+    for k, fn, cls, ins, outs in rows:
+        note = notes[k]
+        enum, _, method = fn[len(DV):].rpartition("::") if fn.startswith(DV) else ("", "", "")
+        if enum not in DV_STAGES or method not in DV_METHODS:
+            fails.append(f"line {k}: {fn} is not a development fn")
+            continue
+        if cls != "A":
+            fails.append(f"line {k}: {fn} is class {cls}, must be A")
+        seen.add(fn)
+        if not (note.startswith(fn + "(") or (method == "from_json" and note.startswith("ADR 0002 row 16: "))):
+            fails.append(f"line {k}: the note {note[:50]!r} is not a description of the {fn} call")
+        if method in ("to_json", "from_json"):
+            if len(outs) != 1:
+                fails.append(f"line {k}: {fn} has {len(outs)} outputs")
+                continue
+            fails += units[enum].check(k, fn, ins, outs, note)
+            continue
+        if note.startswith("ADR"):
+            fails.append(f"line {k}: an ADR 0002 note on {fn}: {note[:40]!r}")
+        row = ByRow()
+        if method == "typical_age_range":
+            pre = f"e:{enum}."
+            if len(ins) != 1 or not isinstance(ins[0], str) or not ins[0].startswith(pre) \
+                    or ins[0][len(pre):] not in DV_STAGES[enum]:
+                fails.append(f"line {k}: {fn} takes a {enum} variant of rust-old/src, the row gives {ins}")
+                continue
+            v = ins[0][len(pre):]
+            got = list(dv_typical_age_range(enum, v, row))
+            range_rows[enum].append(v)
+            reached = {f"{v}'s range"}
+        else:
+            if len(ins) != 1 or not isinstance(ins[0], float):
+                fails.append(f"line {k}: {fn} takes one f64, the row gives {ins}")
+                continue
+            res = dv_from_age(enum, ins[0], row)
+            got = ["n:" if res is None else f"e:{enum}.{res}"]
+            reached = dv_edges(enum, ins[0], res, row)
+        if not same_tokens(got, outs):
+            tok = lambda x: f"f:{bits(x):016x} ({x!r})" if isinstance(x, float) else repr(x)    # noqa: E731
+            fails.append(f"line {k}: {fn}{tuple(tok(x) for x in ins)} = {[tok(x) for x in outs]}, the model gives "
+                         f"{[tok(x) for x in got]}")
+        edges.setdefault(fn, set()).update(reached)
+    # Coverage: every fn, each variant's range row once, the edges, the JSON rows.
+    for e in DV_STAGES:
+        for m in DV_METHODS:
+            if f"{DV}{e}::{m}" not in seen:
+                fails.append(f"coverage: no {DV}{e}::{m} row")
+        if sorted(range_rows[e]) != sorted(DV_STAGES[e]):
+            fails.append(f"coverage: {e}::typical_age_range rows cover {range_rows[e]}, not each variant once")
+    gap_names = {fn: [w for w, _a, _o in items] for fn, items in DV_GAPS.items()}
+    for fn, items in DV_GAPS.items():
+        enum = fn[len(DV):].split("::")[0]
+        for what, age, outs in items:
+            row = ByRow()
+            res = dv_from_age(enum, age, row)
+            got = ["n:" if res is None else f"e:{enum}.{res}"]
+            reached = dv_edges(enum, age, res, row)
+            if what not in edges_want.get(fn, ()) or what not in reached or got != outs:
+                fails.append(f"DV_GAPS' {fn}: {what}: the witness {age!r} gives {got}, reaching {sorted(reached)}")
+    for fn, whats in edges_want.items():
+        for what in whats:
+            if what not in edges.get(fn, set()) and what not in gap_names.get(fn, ()):
+                fails.append(f"coverage: no {fn} row with {what}")
+    for m in units.values():
+        fails += m.coverage()
+    total = sum(len(set(w)) for w in edges_want.values())
+    reached = sum(len(set(w) & edges.get(n, set())) for n, w in edges_want.items())
+    gaps = [f"{n[len(DV):]}: {w}" for n, ws in gap_names.items() for w in ws if w not in edges.get(n, set())]
+    tables = "; ".join(
+        f"{e}'s ranges " + ", ".join(f"[{DV_SRC[e]['texts'][v + ' start']}, {DV_SRC[e]['texts'][v + ' end']})"
+                                     for v in DV_STAGES[e])
+        + f", guard `{DV_SRC[e]['texts']['guard']}`, thresholds "
+        + ", ".join(f"`{text}`" for _t, text, _v in DV_SRC[e]["chain"]) for e in DV_STAGES)
+    read = (f"development.rs read whole, token for token: both enums' derives and variants, typical_age_range's "
+            f"arms and from_age's guard and chain; {tables}; "
+            + ("the guard and every threshold equal the ranges' bounds, the ranges half-open and contiguous"
+               if not findings else f"{len(findings)} mismatches of the ranges' documented shape: "
+                                    + "; ".join(findings))
+            + f"; {reached} of {total} branch points reached"
+            + (f", {len(gaps)} known gaps not yet ({'; '.join(gaps)})" if gaps else "")
+            + f"; {sum(m.reads for m in units.values())} documents re-read by model 2, "
+              f"{sum(m.mapped for m in units.values())} of them bayan's whole-document refusals")
+    return fails, read
+
+
 STD_F64_NAMES = {name for head, name in STD if head == "f64"}
 
 
@@ -10610,6 +10979,11 @@ def main(argv):
             notes = {}
             rows = read_corpus(gold / f"{module}.tsv", module, notes)
             fails, read = check_social(root, rows, notes)
+            detail = f"{len(rows)} rows re-derived ({read})"
+        elif module == "development":
+            notes = {}
+            rows = read_corpus(gold / f"{module}.tsv", module, notes)
+            fails, read = check_development(root, rows, notes)
             detail = f"{len(rows)} rows re-derived ({read})"
         elif module == "error":
             fails = check_error(root, rows)

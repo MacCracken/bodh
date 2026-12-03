@@ -13,7 +13,7 @@ Milestones (plan §7):
 - **M2** — closed forms: psychophysics, learning, decision, IRT, bridge ✅
 - **M3** — cognition, memory, attention ✅
 - **M4** — Bayesian inference, perception (AS241), psychometrics ✅
-- **M5** — emotion, stress, motivation, social, development
+- **M5** — emotion, stress, motivation, social, development ✅
 - **M6** — release 2.0.0: ledger, surface parity, benchmark record, example, migration guide
 
 ## After 2.0.0

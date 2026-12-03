@@ -146,3 +146,5 @@ Rust.
   `asch_conformity` (86 ns) is one correctly rounded `exp`; `social_impact` (183 ns) and `social_impact_diffusion`
   (174 ns) are each one correctly rounded `pow`, the slowest primitive, which sets their ratio. **48 of 48 twins: every
   1.1.0 bench has its Cyrius twin.**
+- **M5 part 5, development** (2026-12-03): 1.1.0 has no development bench, so no twin. **M5 is complete: 11 of 11
+  twins, 2.9–15.3× Rust.**

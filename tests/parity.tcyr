@@ -71,6 +71,8 @@
 # - `social` rows (M5 part 4): src/social.cyr, class C at 0 ulp (asch_conformity on exp, the two impact functions on
 #   pow), B at 0 ulp (the attribution error, the comparison shift), A (kelley_attribution, and CovariationInfo's and the
 #   two enums' JSON); a usize at or past 2^63 accepted under ADR 0002 row 8.
+# - `development` rows (M5 part 5): src/development.cyr, class A (the two stage enums' range tables through `out`,
+#   from_age with −1 for None, and their JSON).
 
 include "tests/ulp.cyr"
 include "src/constants.cyr"
@@ -110,6 +112,8 @@ include "src/motivation_data.cyr"
 include "src/motivation.cyr"
 include "src/social_data.cyr"
 include "src/social.cyr"
+include "src/development_data.cyr"
+include "src/development.cyr"
 
 alloc_init();
 
@@ -1955,6 +1959,64 @@ fn _par_social(fp, fl): i64 {
     return 0;
 }
 
+# ── development ─────────────────────────────────────────────────────────────────────
+# `development` rows (M5 part 5): src/development.cyr against 1.1.0's development.rs.
+
+fn _par_development(fp, fl): i64 {
+    var er = _par_enum_rows(fp, fl, "development::PiagetStage::", "PiagetStage", &bdh_piaget_stage_name,
+      _BDH_PIAGET_STAGE_COUNT, 0, 0);
+    if (er != 0) { return er; }
+    er = _par_enum_rows(fp, fl, "development::EriksonStage::", "EriksonStage", &bdh_erikson_stage_name,
+      _BDH_ERIKSON_STAGE_COUNT, 0, 0);
+    if (er != 0) { return er; }
+    var range[16];
+    if (_par_eq(fp, fl, "development::PiagetStage::typical_age_range") == 1) {
+        var p = _par_in_enum(0, "PiagetStage", &bdh_piaget_stage_name, _BDH_PIAGET_STAGE_COUNT);
+        if (p < 0) { return 0 - 1; }
+        var e = bdh_piaget_stage_typical_age_range(p, &range);
+        if (e != BDH_ERR_NONE) {
+            _par_got_err(e);
+            return 1;
+        }
+        _par_got_f(load64(&range));
+        _par_got_f(load64(&range + 8));
+        return 1;
+    }
+    if (_par_eq(fp, fl, "development::EriksonStage::typical_age_range") == 1) {
+        var q = _par_in_enum(0, "EriksonStage", &bdh_erikson_stage_name, _BDH_ERIKSON_STAGE_COUNT);
+        if (q < 0) { return 0 - 1; }
+        var e2 = bdh_erikson_stage_typical_age_range(q, &range);
+        if (e2 != BDH_ERR_NONE) {
+            _par_got_err(e2);
+            return 1;
+        }
+        _par_got_f(load64(&range));
+        _par_got_f(load64(&range + 8));
+        return 1;
+    }
+    if (_par_in_n < 1) { return 0; }
+    var age: f64 = _par_in(0);
+    if (_par_eq(fp, fl, "development::PiagetStage::from_age") == 1) {
+        var s = bdh_piaget_stage_from_age(age);
+        if (s < 0) {
+            _par_got_none();
+        } else {
+            _par_got_enum("PiagetStage", bdh_piaget_stage_name(s));
+        }
+        return 1;
+    }
+    if (_par_eq(fp, fl, "development::EriksonStage::from_age") == 1) {
+        var s2 = bdh_erikson_stage_from_age(age);
+        if (s2 < 0) {
+            _par_got_none();
+        } else {
+            _par_got_enum("EriksonStage", bdh_erikson_stage_name(s2));
+        }
+        return 1;
+    }
+    return 0;
+}
+
 # ── routing and hooks ───────────────────────────────────────────────────────────────
 
 # Routes a row to its module's dispatcher. 0 (pending) for a module or function with no Cyrius code yet: the science
@@ -1980,6 +2042,7 @@ fn _par_dispatch(mp, ml, fp, fl): i64 {
     if (_par_eq(mp, ml, "stress") == 1) { return _par_stress(fp, fl); }
     if (_par_eq(mp, ml, "motivation") == 1) { return _par_motivation(fp, fl); }
     if (_par_eq(mp, ml, "social") == 1) { return _par_social(fp, fl); }
+    if (_par_eq(mp, ml, "development") == 1) { return _par_development(fp, fl); }
     return 0;
 }
 

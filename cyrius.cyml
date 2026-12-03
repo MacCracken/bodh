@@ -82,4 +82,6 @@ modules = [
     "src/motivation.cyr",
     "src/social_data.cyr",
     "src/social.cyr",
+    "src/development_data.cyr",
+    "src/development.cyr",
 ]

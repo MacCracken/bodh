@@ -1,0 +1,104 @@
+# development.cyr — developmental psychology's stage theories (port of Rust 1.1.0's src/development.rs): Piaget's stages
+# of cognitive development and Erikson's psychosocial stages, each with its typical age range and the stage an age falls
+# in.
+#
+# Each function is 1.1.0's, in its check order. Nothing here computes: every golden row is class A. A stage's range,
+# 1.1.0's `(f64, f64)` tuple, fills the caller's two-f64 `out` (ADR 0002 row 3); `from_age`'s `Option<Self>` is one
+# word, the stage or −1 for None (row 4). The ranges are half-open `[start, end)` and contiguous; the last stage's upper
+# bound is nominal, and `from_age` gives that stage for any later age.
+#
+# Both enums' members and names and the two `typical_age_range` tables are generated into src/development_data.cyr
+# from the source's text. Each enum's derived `Ord` is its members' integer order, earliest stage first.
+
+# ── Piaget ──
+
+# Rust's `PiagetStage::typical_age_range` as a code: the stage's typical age range in years, `[min, max)`, into out as
+# two f64s (ADR 0002 row 3). BDH_ERR_INVALID_PARAMETER for a null out or a value that is no member (row 17).
+#must_use
+fn bdh_piaget_stage_typical_age_range(v, out): i64 {
+    if (out == 0 || v < 0 || v >= _BDH_PIAGET_STAGE_COUNT) { return BDH_ERR_INVALID_PARAMETER; }
+    var lo: f64 = _bdh_piaget_stage_typical_age_range_0(v);
+    var hi: f64 = _bdh_piaget_stage_typical_age_range_1(v);
+    store64(out, lo);
+    store64(out + 8, hi);
+    return BDH_ERR_NONE;
+}
+
+# Rust's `PiagetStage::from_age`: the expected Piaget stage at an age in years (2, 7 and 11 its boundaries, each
+# starting the next stage), or −1 for None when the age is negative or not finite (ADR 0002 row 4). −0 is age 0.
+#must_use
+#pure
+fn bdh_piaget_stage_from_age(age: f64): i64 {
+    if (age < 0.0 || _bdh_is_finite(age) == 0) { return 0 - 1; }
+    if (age < 2.0) { return BDH_PIAGET_STAGE_SENSORIMOTOR; }
+    if (age < 7.0) { return BDH_PIAGET_STAGE_PREOPERATIONAL; }
+    if (age < 11.0) { return BDH_PIAGET_STAGE_CONCRETE_OPERATIONAL; }
+    return BDH_PIAGET_STAGE_FORMAL_OPERATIONAL;
+}
+
+# ── Erikson ──
+
+# Rust's `EriksonStage::typical_age_range` as a code: the stage's typical age range in years, `[min, max)`, into out as
+# two f64s (ADR 0002 row 3). BDH_ERR_INVALID_PARAMETER for a null out or a value that is no member (row 17).
+#must_use
+fn bdh_erikson_stage_typical_age_range(v, out): i64 {
+    if (out == 0 || v < 0 || v >= _BDH_ERIKSON_STAGE_COUNT) { return BDH_ERR_INVALID_PARAMETER; }
+    var lo: f64 = _bdh_erikson_stage_typical_age_range_0(v);
+    var hi: f64 = _bdh_erikson_stage_typical_age_range_1(v);
+    store64(out, lo);
+    store64(out + 8, hi);
+    return BDH_ERR_NONE;
+}
+
+# Rust's `EriksonStage::from_age`: the expected Erikson stage at an age in years (1.5, 3, 5, 12, 18, 40 and 65 its
+# boundaries, each starting the next stage), or −1 for None when the age is negative or not finite (ADR 0002 row 4).
+# −0 is age 0.
+#must_use
+#pure
+fn bdh_erikson_stage_from_age(age: f64): i64 {
+    if (age < 0.0 || _bdh_is_finite(age) == 0) { return 0 - 1; }
+    if (age < 1.5) { return BDH_ERIKSON_STAGE_TRUST_VS_MISTRUST; }
+    if (age < 3.0) { return BDH_ERIKSON_STAGE_AUTONOMY_VS_SHAME; }
+    if (age < 5.0) { return BDH_ERIKSON_STAGE_INITIATIVE_VS_GUILT; }
+    if (age < 12.0) { return BDH_ERIKSON_STAGE_INDUSTRY_VS_INFERIORITY; }
+    if (age < 18.0) { return BDH_ERIKSON_STAGE_IDENTITY_VS_ROLE_CONFUSION; }
+    if (age < 40.0) { return BDH_ERIKSON_STAGE_INTIMACY_VS_ISOLATION; }
+    if (age < 65.0) { return BDH_ERIKSON_STAGE_GENERATIVITY_VS_STAGNATION; }
+    return BDH_ERIKSON_STAGE_INTEGRITY_VS_DESPAIR;
+}
+
+# ── JSON (ADR 0004) ──
+
+# Appends a PiagetStage's serde_json text, its unit variant `"Sensorimotor"`. BDH_ERR_NONE, BDH_ERR_OUT_OF_MEMORY, or
+# BDH_ERR_INVALID_PARAMETER for a value that is no member or a null builder (ADR 0002 row 17).
+#must_use
+fn bdh_piaget_stage_to_json(v, sb): i64 {
+    return _bdh_json_w_enum(sb, bdh_piaget_stage_name(v));
+}
+
+# Reads a PiagetStage document, buf[0, len): Ok(the member) for `"Name"` or `{"Name":null}`, Err(BDH_ERR_DESERIALIZE)
+# for any document serde_json refuses, Err(BDH_ERR_OUT_OF_MEMORY), or Err(BDH_ERR_INVALID_PARAMETER) for a null buffer
+# with len > 0 or a negative len.
+#must_use
+fn bdh_piaget_stage_from_json(buf, len): Result {
+    var t, v = _bdh_json_read_enum(buf, len, &bdh_piaget_stage_name, _BDH_PIAGET_STAGE_COUNT);
+    if (is_ok(t) == 0) { return Err(v); }
+    return Ok(v);
+}
+
+# Appends an EriksonStage's serde_json text, its unit variant `"TrustVsMistrust"`. BDH_ERR_NONE,
+# BDH_ERR_OUT_OF_MEMORY, or BDH_ERR_INVALID_PARAMETER for a value that is no member or a null builder (ADR 0002 row 17).
+#must_use
+fn bdh_erikson_stage_to_json(v, sb): i64 {
+    return _bdh_json_w_enum(sb, bdh_erikson_stage_name(v));
+}
+
+# Reads an EriksonStage document, buf[0, len): Ok(the member) for `"Name"` or `{"Name":null}`,
+# Err(BDH_ERR_DESERIALIZE) for any document serde_json refuses, Err(BDH_ERR_OUT_OF_MEMORY), or
+# Err(BDH_ERR_INVALID_PARAMETER) for a null buffer with len > 0 or a negative len.
+#must_use
+fn bdh_erikson_stage_from_json(buf, len): Result {
+    var t, v = _bdh_json_read_enum(buf, len, &bdh_erikson_stage_name, _BDH_ERIKSON_STAGE_COUNT);
+    if (is_ok(t) == 0) { return Err(v); }
+    return Ok(v);
+}

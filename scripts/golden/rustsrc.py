@@ -255,6 +255,28 @@ def fn_match_table(root, module, fn, binding, enum):
     return out
 
 
+def method_tuple_table(root, module, ty, method, arity):
+    """{variant: [f64] * arity} of `impl <ty>`'s `fn <method>(self) -> (f64, …) { match self { Self::A => (<literal>,
+    …), ... } }` (PiagetStage::typical_age_range), from rust-old/src/<module>.rs's library text."""
+    text = library_text(Path(root) / "rust-old" / "src" / f"{module}.rs")
+    im = re.search(r"\nimpl %s \{" % re.escape(ty), text)
+    if not im:
+        raise ValueError(f"{module}: no `impl {ty}` block")
+    tup = r"\(" + r",\s*".join(["f64"] * arity) + r"\)"
+    fm = re.compile(r"\bpub fn %s\(self\) -> %s \{\s*match self \{(.*?)\n\s*\}\s*\n\s*\}" % (re.escape(method), tup),
+                    re.S)
+    m = fm.search(text, im.end())
+    if not m:
+        raise ValueError(f"{module}::{ty}::{method}: no `match self` table returning a {arity}-tuple of f64")
+    lit = r"([-0-9._eE]+(?:_?f64)?)"
+    out = {}
+    for arm in re.finditer(r"Self::(\w+)\s*=>\s*\(" + r",\s*".join([lit] * arity) + r"\),", m.group(1)):
+        if arm.group(1) in out:
+            raise ValueError(f"{module}::{ty}::{method}: {arm.group(1)} twice")
+        out[arm.group(1)] = [rust_float(arm.group(k + 2)) for k in range(arity)]
+    return out
+
+
 def struct_fields(root, module, name):
     """[(field, Rust type)] of `pub struct <name> { pub field: Type, ... }` in rust-old/src/<module>.rs, in order."""
     text = library_text(Path(root) / "rust-old" / "src" / f"{module}.rs")

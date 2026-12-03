@@ -1,0 +1,177 @@
+# development.tcyr — Rust 1.1.0's src/development.rs tests, carried over (port plan M5 part 5), and the port's own
+# checks of what Cyrius adds: the age range through `out` (ADR 0002 row 3), None as −1 (row 4), members that are no
+# member (row 17), and the two JSON codecs.
+#
+# Each 1.1.0 test is a group named `development::<its Rust name>`, with its own reference values and tolerances. The
+# golden rows (tests/golden/development.tsv) pin every result's bits.
+
+include "tests/lib.cyr"
+
+# 1 if |a - b| < tol.
+#must_use
+fn _t_close(a: f64, b: f64, tol: f64): i64 {
+    var d: f64 = a - b;
+    var ad: f64 = f64_abs(d);
+    if (ad < tol) { return 1; }
+    return 0;
+}
+
+# The f64 with the given bits.
+#must_use
+fn _t_f(bits): f64 {
+    var x: f64 = 0.0;
+    store64(&x, bits);
+    return x;
+}
+
+# 1 when every stage of the enum (0 Piaget, 1 Erikson) ends where the next begins, and from_age gives each stage at its
+# range's lower bound.
+#must_use
+fn _t_contiguous(kind): i64 {
+    var count = _BDH_PIAGET_STAGE_COUNT;
+    if (kind == 1) { count = _BDH_ERIKSON_STAGE_COUNT; }
+    var r[16];
+    var prev_hi: f64 = 0.0;
+    for (var s = 0; s < count; s = s + 1) {
+        var e = BDH_ERR_NONE;
+        if (kind == 0) { e = bdh_piaget_stage_typical_age_range(s, &r); }
+        if (kind == 1) { e = bdh_erikson_stage_typical_age_range(s, &r); }
+        if (e != BDH_ERR_NONE) { return 0; }
+        var lo: f64 = load64(&r);
+        var hi: f64 = load64(&r + 8);
+        if (s > 0 && lo != prev_hi) { return 0; }
+        var got = 0;
+        if (kind == 0) { got = bdh_piaget_stage_from_age(lo); }
+        if (kind == 1) { got = bdh_erikson_stage_from_age(lo); }
+        if (got != s) { return 0; }
+        prev_hi = hi;
+    }
+    return 1;
+}
+
+# 1 when an enum member survives its JSON text (0 Piaget, 1 Erikson): written, read back, the same member.
+#must_use
+fn _t_enum_roundtrip(m, sb, kind): i64 {
+    store64(sb + 8, 0);
+    if (kind == 0) {
+        if (bdh_piaget_stage_to_json(m, sb) != BDH_ERR_NONE) { return 0; }
+        var t, v = bdh_piaget_stage_from_json(load64(sb), load64(sb + 8));
+        if (is_ok(t) == 1 && v == m) { return 1; }
+        return 0;
+    }
+    if (bdh_erikson_stage_to_json(m, sb) != BDH_ERR_NONE) { return 0; }
+    var t2, v2 = bdh_erikson_stage_from_json(load64(sb), load64(sb + 8));
+    if (is_ok(t2) == 1 && v2 == m) { return 1; }
+    return 0;
+}
+
+# Runs 1.1.0's development.rs tests on the port.
+fn main(): i64 {
+    alloc_init();
+    var t10: f64 = _t_f(0x3DDB7CDFD9D7BDBB);         # 1e-10
+    var bad = BDH_ERR_INVALID_PARAMETER;
+    var sb = str_builder_new();
+    var nan: f64 = _BDH_F64_NAN;
+    var r[16];
+
+    test_group("development::test_piaget_from_age");
+    assert_eq(bdh_piaget_stage_from_age(0.5), BDH_PIAGET_STAGE_SENSORIMOTOR, "0.5: sensorimotor");
+    assert_eq(bdh_piaget_stage_from_age(4.0), BDH_PIAGET_STAGE_PREOPERATIONAL, "4: preoperational");
+    assert_eq(bdh_piaget_stage_from_age(9.0), BDH_PIAGET_STAGE_CONCRETE_OPERATIONAL, "9: concrete operational");
+    assert_eq(bdh_piaget_stage_from_age(15.0), BDH_PIAGET_STAGE_FORMAL_OPERATIONAL, "15: formal operational");
+
+    test_group("development::test_piaget_invalid_age");
+    assert_eq(bdh_piaget_stage_from_age(-1.0), 0 - 1, "−1: None");
+    assert_eq(bdh_piaget_stage_from_age(nan), 0 - 1, "NaN: None");
+
+    test_group("development::test_piaget_age_range");
+    assert_eq(bdh_piaget_stage_typical_age_range(BDH_PIAGET_STAGE_SENSORIMOTOR, &r), BDH_ERR_NONE, "the range");
+    var p0: f64 = load64(&r);
+    var p1: f64 = load64(&r + 8);
+    assert(_t_close(p0, 0.0, t10) == 1 && _t_close(p1, 2.0, t10) == 1, "sensorimotor: 0 to 2");
+
+    test_group("development::test_erikson_from_age_all_stages");
+    assert_eq(bdh_erikson_stage_from_age(0.5), BDH_ERIKSON_STAGE_TRUST_VS_MISTRUST, "0.5");
+    assert_eq(bdh_erikson_stage_from_age(2.0), BDH_ERIKSON_STAGE_AUTONOMY_VS_SHAME, "2");
+    assert_eq(bdh_erikson_stage_from_age(4.0), BDH_ERIKSON_STAGE_INITIATIVE_VS_GUILT, "4");
+    assert_eq(bdh_erikson_stage_from_age(8.0), BDH_ERIKSON_STAGE_INDUSTRY_VS_INFERIORITY, "8");
+    assert_eq(bdh_erikson_stage_from_age(15.0), BDH_ERIKSON_STAGE_IDENTITY_VS_ROLE_CONFUSION, "15");
+    assert_eq(bdh_erikson_stage_from_age(25.0), BDH_ERIKSON_STAGE_INTIMACY_VS_ISOLATION, "25");
+    assert_eq(bdh_erikson_stage_from_age(50.0), BDH_ERIKSON_STAGE_GENERATIVITY_VS_STAGNATION, "50");
+    assert_eq(bdh_erikson_stage_from_age(70.0), BDH_ERIKSON_STAGE_INTEGRITY_VS_DESPAIR, "70");
+
+    test_group("development::test_erikson_invalid_age");
+    assert_eq(bdh_erikson_stage_from_age(-1.0), 0 - 1, "−1: None");
+    assert_eq(bdh_erikson_stage_from_age(nan), 0 - 1, "NaN: None");
+
+    test_group("development::test_erikson_age_ranges");
+    assert_eq(bdh_erikson_stage_typical_age_range(BDH_ERIKSON_STAGE_TRUST_VS_MISTRUST, &r), BDH_ERR_NONE, "the range");
+    var e0: f64 = load64(&r);
+    var e1: f64 = load64(&r + 8);
+    assert(_t_close(e0, 0.0, t10) == 1 && _t_close(e1, 1.5, t10) == 1, "trust vs mistrust: 0 to 1.5");
+    var last = BDH_ERIKSON_STAGE_INTEGRITY_VS_DESPAIR;
+    assert_eq(bdh_erikson_stage_typical_age_range(last, &r), BDH_ERR_NONE, "the range");
+    var e2: f64 = load64(&r);
+    var e3: f64 = load64(&r + 8);
+    assert(_t_close(e2, 65.0, t10) == 1 && _t_close(e3, 100.0, t10) == 1, "integrity vs despair: 65 to 100");
+
+    test_group("development::test_piaget_age_ranges_all");
+    assert_eq(bdh_piaget_stage_typical_age_range(BDH_PIAGET_STAGE_PREOPERATIONAL, &r), BDH_ERR_NONE, "the range");
+    var pre: f64 = load64(&r + 8);
+    assert(_t_close(pre, 7.0, t10) == 1, "preoperational ends at 7");
+    assert_eq(bdh_piaget_stage_typical_age_range(BDH_PIAGET_STAGE_FORMAL_OPERATIONAL, &r), BDH_ERR_NONE, "the range");
+    var form: f64 = load64(&r);
+    assert(_t_close(form, 11.0, t10) == 1, "formal operational starts at 11");
+
+    test_group("development::test_piaget_serde_roundtrip");
+    assert(_t_enum_roundtrip(BDH_PIAGET_STAGE_CONCRETE_OPERATIONAL, sb, 0) == 1, "ConcreteOperational round-trips");
+
+    test_group("development::test_erikson_serde_roundtrip");
+    assert(_t_enum_roundtrip(BDH_ERIKSON_STAGE_IDENTITY_VS_ROLE_CONFUSION, sb, 1) == 1,
+      "IdentityVsRoleConfusion round-trips");
+
+    test_group("development::test_piaget_ranges_contiguous_and_consistent");
+    assert(_t_contiguous(0) == 1, "contiguous, and each stage starts at its range's lower bound");
+    assert_eq(bdh_piaget_stage_from_age(40.0), BDH_PIAGET_STAGE_FORMAL_OPERATIONAL, "40: still formal operational");
+
+    test_group("development::test_erikson_ranges_contiguous_and_consistent");
+    assert(_t_contiguous(1) == 1, "contiguous, and each stage starts at its range's lower bound");
+    assert_eq(bdh_erikson_stage_from_age(120.0), BDH_ERIKSON_STAGE_INTEGRITY_VS_DESPAIR, "120: integrity vs despair");
+
+    # ── the port's own checks ──
+
+    test_group("development: the range through out, None as −1 (ADR 0002 rows 3, 4 and 17)");
+    assert_eq(bdh_piaget_stage_typical_age_range(4, &r), bad, "a Piaget value that is no member");
+    assert_eq(bdh_erikson_stage_typical_age_range(0 - 1, &r), bad, "an Erikson value that is no member");
+    assert_eq(bdh_piaget_stage_typical_age_range(0, 0), bad, "a null out");
+    var mz: f64 = -0.0;
+    assert_eq(bdh_piaget_stage_from_age(mz), BDH_PIAGET_STAGE_SENSORIMOTOR, "−0 is age 0");
+    var tiny: f64 = _t_f(0x8000000000000001);        # −2^-1074
+    assert_eq(bdh_erikson_stage_from_age(tiny), 0 - 1, "the least negative subnormal: None");
+    var inf: f64 = _BDH_F64_INFINITY;
+    assert_eq(bdh_piaget_stage_from_age(inf), 0 - 1, "+∞: None");
+    var mx: f64 = _BDH_F64_MAX;
+    assert_eq(bdh_erikson_stage_from_age(mx), BDH_ERIKSON_STAGE_INTEGRITY_VS_DESPAIR, "f64::MAX: the last stage");
+    var below: f64 = _t_f(0x401BFFFFFFFFFFFF);       # 7 − 2^-50
+    assert_eq(bdh_piaget_stage_from_age(below), BDH_PIAGET_STAGE_PREOPERATIONAL, "an ulp below 7: preoperational");
+    assert(BDH_PIAGET_STAGE_SENSORIMOTOR < BDH_PIAGET_STAGE_FORMAL_OPERATIONAL, "Ord: earliest stage first");
+
+    test_group("development: the documents (ADR 0002 row 17)");
+    store64(sb + 8, 0);
+    assert_eq(bdh_piaget_stage_to_json(4, sb), bad, "to_json of a value that is no member");
+    assert_eq(bdh_erikson_stage_to_json(8, sb), bad, "and for Erikson");
+    assert_eq(load64(sb + 8), 0, "and writes nothing");
+    var j1 = "{\"IntimacyVsIsolation\":null}";
+    var q1, q2 = bdh_erikson_stage_from_json(j1, strlen(j1));
+    assert(is_ok(q1) == 1 && q2 == BDH_ERIKSON_STAGE_INTIMACY_VS_ISOLATION, "the map form");
+    var j2 = "\"Concrete\"";
+    var q3, q4 = bdh_piaget_stage_from_json(j2, strlen(j2));
+    assert(is_ok(q3) == 0 && q4 == BDH_ERR_DESERIALIZE, "a name that is no variant");
+    assert_eq(_bdh_scratch_claimed(), 0, "no work-table slot left claimed");
+
+    return assert_summary();
+}
+
+var exit_code = main();
+if (exit_code > 0) { exit_code = 1; }
+sys_exit_group(exit_code);

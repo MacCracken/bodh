@@ -2314,3 +2314,104 @@ With these, all 48 of 1.1.0's benches have their Cyrius twin.
 
 `asch_conformity`'s `1 − e^(−k · n)` cancels for a small k · n, as `burnout_risk`'s does, where the result (≈ k · n ·
 max · u) is well-conditioned. It joins that 2.1 candidate in the roadmap: `−expm1`.
+
+### 8e. Part 5: development (2026-12-03)
+
+**What ports.** `src/development.cyr` holds Piaget's and Erikson's stages:
+- `bdh_piaget_stage_typical_age_range(v, out)` and `bdh_erikson_stage_typical_age_range(v, out)`, 1.1.0's `(f64,
+  f64)` into the caller's two-f64 `out` (ADR 0002 row 3);
+- `bdh_piaget_stage_from_age(age)` and `bdh_erikson_stage_from_age(age)`, the stage or −1 for None (row 4);
+- both enums' JSON codecs.
+
+Nothing here computes: every row is class A. No ADR 0002 row is new. `src/development_data.cyr` holds PiagetStage
+(4) and EriksonStage (8), their derived `Ord` the members' integer order, and both `typical_age_range` tables.
+These are a `match self` of tuple literals, the third table shape M5 taught the generator: `rustsrc.method_tuple_table`
+reads it, and `datafile.py` writes one table an element.
+
+**Golden rows**, `development.tsv`, 1,638 in all:
+
+| Function | Rows | Ok | None |
+|---|---|---|---|
+| `PiagetStage::typical_age_range` / `EriksonStage::typical_age_range` | 4 / 8 | all | — |
+| `PiagetStage::from_age` | 668 | 656 | 12 |
+| `EriksonStage::from_age` | 704 | 692 | 12 |
+| `PiagetStage::to_json` / `from_json` | 4 / 87 | 4 texts, 21 read | 66 `Deserialize` |
+| `EriksonStage::to_json` / `from_json` | 8 / 155 | 8 texts, 41 read | 114 `Deserialize` |
+
+The grid covers:
+- each stage boundary, the half-open ranges' ends (port plan §2 item 2), at and four ulps either side;
+- `age < 0.0 || !age.is_finite()`'s edges: −0 accepted, ±2⁻¹⁰⁷⁴, ±∞, NaN, a sign-set NaN and a signalling NaN;
+- the open last stage up to f64::MAX, and seeded ages over a lifetime.
+
+**Two models.** Model 2 was written by a separate agent from the Rust source alone. It matches the whole of
+development.rs above its tests token for token with its own transcription: both enums' derives and variants, every
+range arm, and each `from_age` guard and chain. It reads all 36 literals from the source and checks every assertion
+of 1.1.0's tests against its model. It confirmed that each `from_age` threshold equals the matching range bound, and
+that the ranges are non-empty, half-open and contiguous in both enums. It agreed on every row of the first corpus
+and found no misreading by model 1. Its two gaps, a NaN with the sign bit set (as `0.0 / 0.0` gives on x86) and a
+signalling NaN, are now rows. It requires 106 branch points, all reached.
+
+**Tamper tests on the port** (each restored). All 8 changes fail rows:
+
+| Change | Rows failed |
+|---|---|
+| Piaget's 2 written `<=` | 1 |
+| Piaget refusing age 0 (`<=` in the guard) | 2 |
+| Piaget without the finiteness check | 1 |
+| Erikson refusing −0 (by the sign bit) | 1 |
+| Erikson's 12 read as 11 | 14 |
+| Erikson's last two stages swapped | 421 |
+| Piaget's range as (max, min) | 4 |
+| Erikson's max read from the min table | 8 |
+
+Each boundary tamper fails on the boundary row itself, as a half-open range check should.
+
+**Harness:** `20 modules, 0 failing | rows: 282146 ok, 0 failed, 0 measured, 0 pending, 968 accepted`, one line on
+ELF, `--bounds`, PE and aarch64. `scripts/gates.sh`: all steps exit 0 (305 s); execution coverage 187 of 187 public
+functions.
+
+**Tests:**
+- `tests/development.tcyr` has 47 checks:
+  - all 11 of development.rs's tests, the contiguity loops among them;
+  - the range through `out`, members that are no member, −0, the least negative subnormal, ±∞, f64::MAX, an ulp
+    below a boundary;
+  - the JSON edges.
+- The ledger carries 389 of 422 tests, and surface parity maps 323 items in 18 modules.
+- `tests/bodh.fcyr` reads 39 kinds: 117,000 documents a pass, 3,321 accepted and round-tripped.
+
+1.1.0 has no development bench, and nothing here computes, so there is no twin and no P7 entry.
+
+### 8f. M5 complete (2026-12-03)
+
+| Module | Golden rows | Rust tests carried | Twins (Cyrius ÷ Rust) |
+|---|---|---|---|
+| emotion | 21,632 | 30 / 30 | 3 (2.9–7.6×) |
+| stress | 17,033 | 24 / 24 | 3 (10.5–15.3×) |
+| motivation | 10,086 | 28 / 28 | 2 (7.4–7.9×) |
+| social | 6,363 | 23 / 23 | 3 (9.8–12.2×) |
+| development | 1,638 | 11 / 11 | — (no 1.1.0 bench) |
+
+The corpus is 282,146 rows ok and 968 accepted (ADR 0002 rows 8 and 16) on ELF, `--bounds`, PE and aarch64. The
+ledger carries 389 of 422 Rust tests, surface parity maps 323 items in 18 modules, and all 48 of 1.1.0's benches have
+their Cyrius twin.
+
+What M5 changed for every later milestone:
+- **Generated tables:** three more source shapes are read and generated: a `match self` of struct literals
+  (`canonical_affect`, also as constants for code that steps through the members), a `let … = match` table inside a
+  free function (the threat levels, the comparison weights), and a `match self` of tuple literals (the age ranges).
+- **Struct results and references:** an Affect, a CovariationInfo or a tuple fills the caller's `out`, written last.
+  ADR 0002 row 20 now states the rule for infallible functions: a null struct reads as one whose fields are NaN.
+- **Seeded values with full significands:** `Rng.uniform`'s values carry at most 52 significant bits below ½, so a sum
+  of three in [0, 1], or `1 − c`, never rounds. Two stress tampers passed until each grid added full 53-bit
+  significands, from motivation on from the start. The earlier modules' seeded grids still draw only from
+  `Rng.uniform` (the follow-up is to give the shared generator full significands and regenerate).
+- **bhava's call shapes:** 1,401 rows across emotion and social carry a `bhava: <fn>` note, bhava 2.0.0's own calls on
+  its own f32 arithmetic.
+- **Model 2:** each part's was written by a separate agent from the Rust source alone. Across 56,752 rows in five
+  modules it found no misreading by model 1, and every part's gaps (19, 8, 26, 14, 2) are now in the grids. It
+  independently found the two stress reorderings the tampers had exposed, and proved that the needs' mean cannot equal
+  0.8.
+
+P7's 2.1 candidates from M5 are in the roadmap. `1 − e^(−x)` in `burnout_risk` and `asch_conformity` loses every bit
+for a small x, though the result is well-conditioned; the fix is `−expm1`. `resource_depletion`'s rounded exponent
+follows the Ebbinghaus pattern.

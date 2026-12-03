@@ -270,6 +270,17 @@ functional spec, frozen in `rust-old/`; the oracle is Python with MPFR, and no R
   - **Tests:** all 23 of social.rs's tests are carried in `tests/social.tcyr`, and the fuzz harness reads
     CovariationInfo, AttributionType and ComparisonDirection.
   - **Bench:** every one of 1.1.0's 48 benches now has its Cyrius twin.
+- M5 part 5: development. **M5 is complete.**
+  - **Module:** `src/development.cyr` ports Piaget's and Erikson's stages: each `typical_age_range` into the caller's
+    two-f64 `out` ([ADR 0002](docs/adr/0002-port-api-divergences.md) row 3) and each `from_age`, the stage or −1 for
+    None (row 4). `src/development_data.cyr` holds `BdhPiagetStage` and `BdhEriksonStage` (their derived `Ord` the
+    members' integer order), generated, with their JSON codecs and both age-range tables.
+  - **Generated tables:** a `match self` of tuple literals (`typical_age_range`) is now read from the source and
+    generated, one table an element.
+  - **Golden rows:** `development.tsv`, 1,638 rows, every one class A, each stage boundary at and a few ulps either
+    side. The corpus is 282,146 rows ok and 968 accepted on three targets.
+  - **Tests:** all 11 of development.rs's tests are carried in `tests/development.tcyr`, and the fuzz harness reads
+    PiagetStage and EriksonStage.
 
 ### Fixed
 
