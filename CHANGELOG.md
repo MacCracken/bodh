@@ -190,6 +190,14 @@ functional spec, frozen in `rust-old/`; the oracle is Python with MPFR, and no R
     rows ok and 843 accepted on three targets.
   - **Tests:** all 29 of bayesian.rs's tests are carried in `tests/bayesian.tcyr`.
   - **P7:** the log-odds route near a zero result (823 ulp for a prior of 10⁻²⁶⁶) is a 2.1 candidate.
+- M4 part 2: perception.
+  - **Module:** `src/perception.cyr` ports signal detection: `SignalDetection::new` (into the caller's `out`, ADR 0002
+    row 2), d′ and the criterion c on 1.1.0's AS241 probit (its 48 coefficients generated into `src/constants.cyr` at
+    M0), and the SignalDetection JSON codec. `src/perception_data.cyr` holds `BdhGestaltPrinciple` and its
+    `relative_strength` table, generated, with its JSON codec.
+  - **Golden rows:** `perception.tsv`, 9,686 rows. The corpus is 214,485 rows ok and 852 accepted on three targets.
+  - **Tests:** all 13 of perception.rs's tests are carried in `tests/perception.tcyr`, and the fuzz harness reads
+    SignalDetection and GestaltPrinciple.
 
 ### Fixed
 

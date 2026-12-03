@@ -1,0 +1,206 @@
+# perception.tcyr — Rust 1.1.0's src/perception.rs tests, carried over (port plan M4 part 2), and the port's own checks
+# of what Cyrius adds: SignalDetection::new through `out` (ADR 0002 row 2), a principle that is no member (row 17), and
+# the two JSON codecs.
+#
+# Each 1.1.0 test is a group named `perception::<its Rust name>`, with its own reference values and tolerances. Its
+# symmetry test calls 1.1.0's private probit, which the port keeps as `_bdh_perception_probit`. Where 1.1.0 asserts
+# `is_err()`, the group asserts the variant its doc comment names. The golden rows (tests/golden/perception.tsv) pin
+# every result's bits.
+
+include "tests/lib.cyr"
+include "tests/ulp.cyr"
+
+# 1 if |a - b| < tol.
+#must_use
+fn _t_close(a: f64, b: f64, tol: f64): i64 {
+    var d: f64 = a - b;
+    var ad: f64 = f64_abs(d);
+    if (ad < tol) { return 1; }
+    return 0;
+}
+
+# 1 when the Result is Err(code).
+#must_use
+fn _t_err(t, v, code): i64 {
+    if (is_ok(t) == 1) { return 0; }
+    if (v == code) { return 1; }
+    return 0;
+}
+
+# The Ok value of a Result known to succeed (NaN otherwise, which fails any comparison).
+#must_use
+fn _t_val(t, v): f64 {
+    if (is_ok(t) == 0) {
+        var nan: f64 = _BDH_F64_NAN;
+        return nan;
+    }
+    var x: f64 = v;
+    return x;
+}
+
+# The f64 with the given bits.
+#must_use
+fn _t_f(bits): f64 {
+    var x: f64 = 0.0;
+    store64(&x, bits);
+    return x;
+}
+
+#must_use
+fn _t_d(h: f64, f: f64): f64 {
+    var t, v = bdh_d_prime(h, f);
+    return _t_val(t, v);
+}
+
+#must_use
+fn _t_c(h: f64, f: f64): f64 {
+    var t, v = bdh_criterion_c(h, f);
+    return _t_val(t, v);
+}
+
+# 1 when a GestaltPrinciple survives its JSON text: written, read back, the same member.
+#must_use
+fn _t_gestalt_roundtrip(m, sb): i64 {
+    store64(sb + 8, 0);
+    if (bdh_gestalt_principle_to_json(m, sb) != BDH_ERR_NONE) { return 0; }
+    var t, v = bdh_gestalt_principle_from_json(load64(sb), load64(sb + 8));
+    if (is_ok(t) == 1 && v == m) { return 1; }
+    return 0;
+}
+
+# Runs 1.1.0's perception.rs tests on the port.
+fn main(): i64 {
+    alloc_init();
+    var t14: f64 = _t_f(0x3D06849B86A12B9B);         # 1e-14
+    var t12: f64 = _t_f(0x3D719799812DEA11);         # 1e-12
+    var t9: f64 = _t_f(0x3E112E0BE826D695);          # 1e-9
+    var bad = BDH_ERR_INVALID_PARAMETER;
+    var sb = str_builder_new();
+
+    test_group("perception::test_d_prime_chance");
+    var dc: f64 = _t_d(0.5, 0.5);
+    var dca: f64 = f64_abs(dc);
+    assert(dca < 0.01, "equal hit and false-alarm rates: d′ about 0");
+
+    test_group("perception::test_d_prime_good_performance");
+    var dg: f64 = _t_d(0.9, 0.1);
+    assert(dg > 2.0, "hits 0.9, false alarms 0.1: d′ > 2");
+
+    test_group("perception::test_d_prime_known_reference");
+    var dk: f64 = _t_d(0.75, 0.25);
+    assert(_t_close(dk, 1.3489795003921634, t14) == 1, "d′(0.75, 0.25) = 1.3489795003921634");
+
+    test_group("perception::test_criterion_no_bias");
+    var cn: f64 = _t_c(0.8, 0.2);
+    var cna: f64 = f64_abs(cn);
+    assert(cna < 0.1, "symmetric performance: c about 0");
+
+    test_group("perception::test_criterion_conservative");
+    var cc: f64 = _t_c(0.3, 0.05);
+    assert(cc > 0.0, "few hits and few false alarms: conservative");
+    assert(_t_close(cc, 1.0846270698297568, t14) == 1, "c(0.3, 0.05) = 1.0846270698297568");
+
+    test_group("perception::test_d_prime_invalid_rates");
+    var e1, e2 = bdh_d_prime(0.0, 0.5);
+    assert(_t_err(e1, e2, bad) == 1, "a hit rate of 0: InvalidParameter");
+    var e3, e4 = bdh_d_prime(1.0, 0.5);
+    assert(_t_err(e3, e4, bad) == 1, "a hit rate of 1: InvalidParameter");
+    var e5, e6 = bdh_d_prime(0.5, 0.0);
+    assert(_t_err(e5, e6, bad) == 1, "a false-alarm rate of 0: InvalidParameter");
+    var e7, e8 = bdh_d_prime(0.5, 1.0);
+    assert(_t_err(e7, e8, bad) == 1, "a false-alarm rate of 1: InvalidParameter");
+
+    test_group("perception::test_gestalt_principle_strength");
+    var conn: f64 = bdh_gestalt_principle_relative_strength(BDH_GESTALT_PRINCIPLE_CONNECTEDNESS);
+    var clos: f64 = bdh_gestalt_principle_relative_strength(BDH_GESTALT_PRINCIPLE_CLOSURE);
+    assert(conn > clos, "connectedness outranks closure");
+
+    test_group("perception::test_gestalt_serde_roundtrip");
+    var all = 1;
+    for (var m = 0; m < _BDH_GESTALT_PRINCIPLE_COUNT; m = m + 1) {
+        if (_t_gestalt_roundtrip(m, sb) == 0) { all = 0; }
+    }
+    assert(all == 1, "every GestaltPrinciple survives to_string and from_str");
+
+    test_group("perception::test_probit_accuracy");
+    var dp: f64 = _t_d(0.975, 0.5);
+    assert(_t_close(dp, 1.959963984540054, t14) == 1, "z(0.975) − z(0.5) = 1.959963984540054");
+
+    test_group("perception::test_d_prime_reference_90_10");
+    assert(_t_close(dg, 2.563103131089201, t14) == 1, "d′(0.9, 0.1) = 2.563103131089201");
+
+    test_group("perception::test_signal_detection_serde_roundtrip");
+    var sd: BdhSignalDetection = BdhSignalDetection { 0.0, 0.0 };
+    assert_eq(BdhSignalDetection_new(&sd, 0.8, 0.2), BDH_ERR_NONE, "new(0.8, 0.2)");
+    store64(sb + 8, 0);
+    assert_eq(sd.to_json(sb), BDH_ERR_NONE, "to_string writes");
+    var back: BdhSignalDetection = BdhSignalDetection { 0.0, 0.0 };
+    assert_eq(BdhSignalDetection_from_json(&back, load64(sb), load64(sb + 8)), BDH_ERR_NONE, "from_str reads");
+    assert(memeq(&back, &sd, 16) == 1, "the same measurement");
+
+    test_group("perception::test_probit_extreme_tail_not_clamped");
+    var e300: f64 = _t_f(0x01A56E1FC2F8F359);       # 1e-300
+    var dt: f64 = _t_d(0.5, e300);
+    assert(_t_close(dt, 37.0470962993612, t9) == 1, "z(1e-300) = −37.0470962993612, not clamped");
+
+    test_group("perception::test_probit_symmetry_and_monotonicity");
+    var prev: f64 = _BDH_F64_NEG_INFINITY;
+    var mono = 1;
+    var sym = 1;
+    for (var i = 1; i < 1000; i = i + 1) {
+        var fi: f64 = f64_from(i);
+        var p: f64 = fi / 1000.0;
+        var z: f64 = _bdh_perception_probit(p);
+        if (z <= prev) { mono = 0; }
+        var q: f64 = 1.0 - p;
+        var zq: f64 = _bdh_perception_probit(q);
+        var s: f64 = z + zq;
+        if (_t_close(s, 0.0, t12) == 0) { sym = 0; }
+        prev = z;
+    }
+    assert(mono == 1, "the probit increases over i / 1000");
+    assert(sym == 1, "z(p) + z(1 − p) within 1e-12 of 0");
+
+    # ── the port's own checks ──
+
+    test_group("perception: SignalDetection's constructor (ADR 0002 row 2)");
+    var keep[16];
+    memcpy(&keep, &sd, 16);
+    assert_eq(BdhSignalDetection_new(&sd, 0.0, 0.2), bad, "a hit rate of 0");
+    assert(memeq(&keep, &sd, 16) == 1, "and out is left as it was");
+    var nz: f64 = -0.0;
+    assert_eq(BdhSignalDetection_new(&sd, 0.8, nz), bad, "a false-alarm rate of −0 is outside (0, 1)");
+    var nan: f64 = _BDH_F64_NAN;
+    assert_eq(BdhSignalDetection_new(&sd, 2.0, nan), bad, "an out-of-range hit rate and a NaN false-alarm rate");
+    assert_eq(BdhSignalDetection_new(0, 0.8, 0.2), bad, "a null out");
+    var tiny: f64 = _t_f(1);
+    assert_eq(BdhSignalDetection_new(&sd, tiny, 0.5), BDH_ERR_NONE, "2^-1074 is inside (0, 1)");
+    var dz: f64 = _t_d(tiny, 0.5);
+    assert(dz < -38.0, "z(2^-1074) is about −38.5");
+
+    test_group("perception: a principle that is no member, and the documents (ADR 0002 row 17)");
+    var nv: f64 = bdh_gestalt_principle_relative_strength(7);
+    assert(nv != nv, "the table of a value that is no member: NaN");
+    store64(sb + 8, 0);
+    assert_eq(bdh_gestalt_principle_to_json(7, sb), bad, "to_json of a value that is no member");
+    assert_eq(load64(sb + 8), 0, "and writes nothing");
+    var d1 = "{\"CommonFate\":null}";
+    var g1, g2 = bdh_gestalt_principle_from_json(d1, strlen(d1));
+    assert(is_ok(g1) == 1 && g2 == BDH_GESTALT_PRINCIPLE_COMMON_FATE, "the map form");
+    var d2 = "[0.25,0.75]";
+    assert_eq(BdhSignalDetection_from_json(&back, d2, strlen(d2)), BDH_ERR_NONE, "the sequence form");
+    var bh: f64 = back.hit_rate;
+    assert(bh == 0.25, "hit_rate first");
+    var d3 = "{\"hit_rate\":1.5,\"false_alarm_rate\":-1}";
+    assert_eq(BdhSignalDetection_from_json(&back, d3, strlen(d3)), BDH_ERR_NONE,
+      "a document skips new's check, as 1.1.0's public fields do");
+    var d4 = "{\"hit_rate\":0.5}";
+    assert_eq(BdhSignalDetection_from_json(&back, d4, strlen(d4)), BDH_ERR_DESERIALIZE, "a missing field");
+    assert_eq(_bdh_scratch_claimed(), 0, "no work-table slot left claimed");
+
+    return assert_summary();
+}
+
+var exit_code = main();
+if (exit_code > 0) { exit_code = 1; }
+sys_exit_group(exit_code);

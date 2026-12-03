@@ -48,8 +48,8 @@ Rust.
 | `memory/spreading_activation` | M3 | 9.51 | 37 | 3.9× |
 | `motivation/flow_state` | M5 | 2.39 | — | — |
 | `motivation/goal_gradient` | M5 | 3.23 | — | — |
-| `perception/criterion_c` | M4 | 17.73 | — | — |
-| `perception/d_prime` | M4 | 14.68 | — | — |
+| `perception/criterion_c` | M4 | 17.73 | 127 | 7.2× |
+| `perception/d_prime` | M4 | 14.68 | 123 | 8.4× |
 | `psychometrics/cronbachs_alpha` | M4 | 118.70 | — | — |
 | `psychometrics/profile_distance` | M4 | 2.17 | — | — |
 | `psychometrics/split_half_reliability_10x50` | M4 | 255.07 | — | — |
@@ -114,3 +114,7 @@ Rust.
   correctly rounded `ln` and one `exp`. `sequential_update` (64 ns, three items) stays on the odds loop: per item two
   validators, a division, a product and two `is_normal` bit tests. `_bdh_is_normal` as a single `#inline` comparison
   expression measured slower (76 ns) and was not kept.
+- **M4 part 2, perception** (2026-12-02): 2 of 2 twins, 7.2–8.4× Rust, at a load average of 5. At (0.9, 0.1) both
+  rates fall in the probit's central region, so each call is four degree-7 Horner folds and two divisions, no `ln`. A
+  9-argument Horner helper measured 155 ns for `d_prime`, one function a coefficient table 134 ns, and the folds written
+  out in place 123 ns (the three measured in alternation); the last is kept.

@@ -1,9 +1,10 @@
 # bodh.fcyr — the fuzz harness for the JSON readers (M1 part 3b): src/json.cyr's readers for each kind bodh 1.1.0's
 # types hold (f64, f32, usize, Vec<f64>, a struct of all four, a unit-variant enum), bdh_err_from_json, and each science
 # type's reader as its module lands (M2: StevensExponent, ReinforcementSchedule, ItemParameters, EffectSize; M3:
-# WorkingMemory, DualProcess, ChunkHistory, ProcessingLevel, CueValidity, SearchType), on documents mutated from a valid
-# one by a seeded xorshift (a bit flipped, a byte dropped or inserted from JSON's alphabet, a span doubled, the text
-# cut, another seed spliced in, deep nesting). pramana 2.0.1's tests/pramana.fcyr, cut to bodh's readers.
+# WorkingMemory, DualProcess, ChunkHistory, ProcessingLevel, CueValidity, SearchType; M4: SignalDetection,
+# GestaltPrinciple), on documents mutated from a valid one by a seeded xorshift (a bit flipped, a byte dropped or
+# inserted from JSON's alphabet, a span doubled, the text cut, another seed spliced in, deep nesting). pramana 2.0.1's
+# tests/pramana.fcyr, cut to bodh's readers.
 #
 # For each it checks:
 # - a refusal is BDH_ERR_DESERIALIZE, never a crash or another code (no document here is big enough to make memory
@@ -16,7 +17,7 @@
 
 include "tests/lib.cyr"
 
-var FZ_KINDS = 17;
+var FZ_KINDS = 19;
 var FZ_OUT = 768;
 var fz_x = 88172645463325252;
 var fz_fail = 0;
@@ -132,6 +133,13 @@ fn fz_dec(k, buf, n, out): i64 {
         store64(out, yv);
         return BDH_ERR_NONE;
     }
+    if (k == 17) { return BdhSignalDetection_from_json(out, buf, n); }
+    if (k == 18) {
+        var gt, gv = bdh_gestalt_principle_from_json(buf, n);
+        if (is_ok(gt) == 0) { return gv; }
+        store64(out, gv);
+        return BDH_ERR_NONE;
+    }
     if (k == 10) {
         var et, ev = bdh_effect_size_from_json(buf, n);
         if (is_ok(et) == 0) { return ev; }
@@ -190,6 +198,8 @@ fn fz_enc(k, out, sb): i64 {
     if (k == 14) { return bdh_processing_level_to_json(load64(out), sb); }
     if (k == 15) { return bdh_cue_validity_to_json(load64(out), sb); }
     if (k == 16) { return bdh_search_type_to_json(load64(out), sb); }
+    if (k == 17) { return BdhSignalDetection_to_json(out, sb); }
+    if (k == 18) { return bdh_gestalt_principle_to_json(load64(out), sb); }
     if (k == 10) { return bdh_effect_size_to_json(load64(out), sb); }
     return bdh_err_to_json(load64(out), sb);
 }
@@ -215,6 +225,8 @@ fn fz_seed(k): i64 {
     if (k == 14) { return "\"Semantic\""; }
     if (k == 15) { return "{ \"Neutral\":null }"; }
     if (k == 16) { return "\"Conjunction\""; }
+    if (k == 17) { return "{\"false_alarm_rate\":2e-1,\"zz\":null,\"hit_rate\":0.8}"; }
+    if (k == 18) { return "\"CommonRegion\""; }
     if (k == 9) { return "{\"guessing\":0.2,\"zz\":[1,{}],\"difficulty\":-1.25e-3,\"discrimination\":17}"; }
     return "{\"ComputationError\":\"overflow \\u00e9 \\ud83d\\ude00\"}";
 }

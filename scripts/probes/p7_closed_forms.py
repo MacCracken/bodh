@@ -11,7 +11,8 @@ worse than a few ulp is a 2.1 candidate.
     python3 -I -B scripts/probes/p7_closed_forms.py [module ...]     # default: every module listed below
 
 M2 part 1: psychophysics; part 2: learning; part 3: decision; part 4: irt; part 5: bridge. M3 part 1: cognition;
-part 2: memory; part 3: attention. M4 part 1: bayesian. Each later part adds its module's truths."""
+part 2: memory; part 3: attention. M4 part 1: bayesian; part 2: perception. Each later part adds
+its module's truths."""
 import ctypes
 import math
 import struct
@@ -30,6 +31,7 @@ from emit import m_decision as DEC  # noqa: E402
 from emit import m_irt as IRT  # noqa: E402
 from emit import m_learning as LRN  # noqa: E402
 from emit import m_memory as MEM  # noqa: E402
+from emit import m_perception as PER  # noqa: E402
 from emit import m_psychophysics as PSY  # noqa: E402
 from emit.model import Refusal  # noqa: E402
 
@@ -54,6 +56,8 @@ _m.mpfr_set_si.argtypes = [_P, ctypes.c_long, ctypes.c_int]
 _m.mpfr_log1p.argtypes = [_P, _P, ctypes.c_int]
 _m.mpfr_set.argtypes = [_P, _P, ctypes.c_int]
 _m.mpfr_sqrt.argtypes = [_P, _P, ctypes.c_int]
+_m.mpfr_erfc.argtypes = [_P, _P, ctypes.c_int]
+_m.mpfr_const_pi.argtypes = [_P, ctypes.c_int]
 _m.mpfr_clear.argtypes = [_P]
 _m.mpfr_get_emin_min.restype = ctypes.c_long
 _m.mpfr_get_emax_max.restype = ctypes.c_long
@@ -495,6 +499,28 @@ def t_sequential(p, *flat):                      # O·Π LR / (1 + O·Π LR), O 
         W.d(2, a); W.d(3, b); W.op("div", 2, 2, 3); W.op("mul", 1, 1, 2)
     _m.mpfr_set_ui(B(_REGS[2]), 1, R); W.op("add", 2, 2, 1); W.op("div", 0, 1, 2)
     return None
+
+
+def _invnorm(k, p):                              # register k: Φ⁻¹(p) at 256 bits (Newton on erfc from the model)
+    W.d(k, PER.probit(p))                        # within 6 ulp: five quadratic steps pass 256 bits
+    _m.mpfr_set_ui(B(_REGS[3]), 2, R); W.op("sqrt", 3, 3)                           # √2
+    _m.mpfr_const_pi(B(_REGS[6]), R); _m.mpfr_mul_2si(B(_REGS[6]), B(_REGS[6]), 1, R); W.op("sqrt", 6, 6)   # √(2π)
+    for _ in range(5):
+        W.op("div", 4, k, 3); W.op("neg", 4, 4); W.op("erfc", 4, 4)
+        _m.mpfr_mul_2si(B(_REGS[4]), B(_REGS[4]), -1, R)                             # Φ(z) = erfc(−z/√2) / 2
+        W.d(5, p); W.op("sub", 4, 4, 5)                                              # Φ(z) − p
+        W.op("mul", 5, k, k); _m.mpfr_mul_2si(B(_REGS[5]), B(_REGS[5]), -1, R); W.op("neg", 5, 5); W.op("exp", 5, 5)
+        W.op("div", 5, 5, 6)                                                         # φ(z)
+        W.op("div", 4, 4, 5); W.op("sub", k, k, 4)
+
+
+def t_dprime(h, fa):                             # Φ⁻¹(h) − Φ⁻¹(f)
+    _invnorm(1, h); _invnorm(2, fa); W.op("sub", 0, 1, 2)
+
+
+def t_criterion(h, fa):                          # −(Φ⁻¹(h) + Φ⁻¹(f)) / 2
+    _invnorm(1, h); _invnorm(2, fa); W.op("add", 0, 1, 2)
+    _m.mpfr_mul_2si(B(_REGS[0]), B(_REGS[0]), -1, R); W.op("neg", 0, 0)
 
 
 W = Wide()
@@ -979,8 +1005,39 @@ def bayesian():
     report("sequential_update", "1.1.0's there-and-back chains", errs, zt)
 
 
+MODEL_PERCEPTION = {
+    "d_prime": (PER.d_prime, t_dprime),
+    "criterion_c": (PER.criterion_c, t_criterion),
+}
+
+
+def perception():
+    import random
+    g = random.Random(0x70CA)
+    n = 5000
+    study = {
+        "d_prime": [((g.uniform(0.5, 0.99), g.uniform(0.01, 0.5)), None) for _ in range(n)],
+        "criterion_c": [((g.uniform(0.5, 0.99), g.uniform(0.01, 0.5)), None) for _ in range(n)],
+    }
+    rows = golden("perception")
+    for name in MODEL_PERCEPTION:
+        errs, zt = measure(name, study[name], MODEL_PERCEPTION)
+        report(name, "a study's range", errs, zt)
+        errs, zt = measure(name, rows[name], MODEL_PERCEPTION)
+        report(name, "golden rows", errs, zt)
+    # The probit alone: d′(p, ½) is z(p) − 0 bit for bit.
+    sweep = [((p, 0.5), None) for p in PER.probit_sweep()]
+    errs, zt = measure("d_prime", sweep, MODEL_PERCEPTION)
+    report("probit", "the golden sweep, as d′(p, ½)", errs, zt)
+    # Near a zero result d′ and c subtract two probits of nearly equal size: ill-conditioned in the rates themselves.
+    near = [((0.3 * (1.0 + j * 2.0 ** -k), 0.3), None) for k in range(4, 50, 3) for j in (1, 3)]
+    errs, zt = measure("d_prime", near, MODEL_PERCEPTION)
+    report("d_prime", "h = f·(1 + j·2^-k), f = 0.3", errs, zt)
+
+
 MODULES = {"psychophysics": psychophysics, "learning": learning, "decision": decision, "irt": irt, "bridge": bridge,
-           "cognition": cognition, "memory": memory, "attention": attention, "bayesian": bayesian}
+           "cognition": cognition, "memory": memory, "attention": attention, "bayesian": bayesian,
+           "perception": perception}
 
 
 def main(argv):

@@ -1560,3 +1560,107 @@ conservative_updating is two correctly rounded `ln` and one `exp`.
   precision: a 2.1 candidate in the roadmap.
 - **The golden rows' maxima** (up to 10¹⁵ ulp) are all at subnormal likelihoods or priors, where a product underflows
   before the division.
+
+### 7b. Part 2: perception (2026-12-02)
+
+**What ports.** `src/perception.cyr` holds:
+- `BdhSignalDetection` (two f64s) with `BdhSignalDetection_new(out, h, f)`, which fills the caller's `out` and returns
+  a code (ADR 0002 row 2), and its JSON codec (a document skips `new`'s check, as 1.1.0's public fields do);
+- `bdh_d_prime` and `bdh_criterion_c`, `new`'s checks then 1.1.0's private probit, `_bdh_perception_probit`.
+
+`src/perception_data.cyr` holds GestaltPrinciple (7 members), its names and its `relative_strength` table, generated
+from the source, with the enum's JSON codec. The probit's 48 AS241 coefficients were generated into
+`src/constants.cyr` at M0 (`_BDH_PERCEPTION_PROBIT_<A–F>_<k>`).
+
+The probit is Wichura's AS241 in 1.1.0's order: the central rational function in `0.180625 − q²` for `|p − ½| ≤
+0.425`, else `r = √(−ln(tail))` of the nearer tail, split at `r ≤ 5`. Each of its six Horner folds is written out in
+place, eight statements folding from 0 as `acc * x + c`, two roundings a step. Measured in alternation at a load
+average of 5, d′(0.9, 0.1) took 155 ns with a 9-argument Horner helper, 134 ns with one function a table and 123 ns in
+place. As single expressions the folds were too long for `#inline` (32 tokens) and for the formatter.
+
+Details the rows pin: `new`'s order (both rates finite, hit rate first, then each in (0, 1), −0 refused); the splits
+from both sides; 1 − p exact above ½; the far tails to 2⁻¹⁰⁷⁴ (z ≈ −38.5) and 1 − 2⁻⁵³; c's `-0.5 * (zh + zf)`.
+
+No ADR 0002 row is new; row 2 already names `SignalDetection::new`.
+
+**Golden rows**, `perception.tsv`, 9,686 in all:
+
+| Function | Class | Rows | Ok | InvalidParameter |
+|---|---|---|---|---|
+| `SignalDetection::new` | A | 725 | 356 | 369 |
+| `d_prime` | C | 4,125 | 3,756 | 369 |
+| `criterion_c` | C | 4,125 | 3,756 | 369 |
+| `GestaltPrinciple::relative_strength` | A | 7 | 7 | — |
+| `SignalDetection::to_json` / `from_json` | A | 137 / 422 | 137 texts, 239 read | 183 `Deserialize` (9 under row 16) |
+| `GestaltPrinciple::to_json` / `from_json` | A | 7 / 138 | 7 texts, 36 read | 102 `Deserialize` |
+
+The probit's sweep, each point as `d′(p, ½)` (which is z(p) bit for bit) and `d′(½, p)`:
+- `|p − ½| = 0.425` from both sides, four ulps either way of 0.925 and 0.075 and of `0.5 ± 0.425`;
+- the tail split `r = 5` below ½ (64 ulps either way of e⁻²⁵) and above ½ (the 2⁻⁵³ spacing of 1 − p around it);
+- powers of two from 2⁻² to 2⁻¹⁰⁷⁴, 10⁻¹ to 10⁻³²³, and 1 − 2⁻ᵏ up to 1 − 2⁻⁵³;
+- 1.1.0's 999-point symmetry sweep, and symmetric pairs (p, 1 − p).
+
+**Tamper tests on the port** (each restored). All eight changes fail rows:
+
+| Change | Rows failed (d′ + c) |
+|---|---|
+| the central split `<= 0.425` written `<` | 12 |
+| the tail split `r <= 5.0` written `<` | 364 |
+| the central `q · A / B` written `q · (A / B)` | 1,455 |
+| `0.180625 − q²` written `(0.425 − |q|)(0.425 + |q|)` | 1,985 |
+| d′ written `−(zf − zh)` (the sign of a zero) | 16 |
+| c written `0 − (zh + zf)/2` (the sign of a zero) | 118 |
+| one coefficient (A₇ read as A₆) | 4,479 |
+| the far tail's `r − 5` off by an ulp | 464 |
+
+**Two models.** Model 2 was written by a separate agent from the Rust source alone. With the token scanner it compares
+`new`, `d_prime`, `criterion_c` and `probit` (with its inner `horner`) token for token with its own transcription,
+checks the `use` lines, that the file has one struct, one enum, two `impl`s and the six coefficient consts, and reads
+the 48 coefficients and the probit's other literals from the source, each rounded once from its exact decimal. Its
+arithmetic is exact rationals rounded once per operation, the Horner step rounding the product then the sum, with
+MPFR for ln and its own bracketed sqrt. It agrees on every row and requires 119 branch points and check-order cases,
+all reached. Among them, found by bisecting on the probit's own tests, the closest inputs either side of each split:
+- |q| = 0.425: below ½, 0.075 is central (|q| exactly 0.425) and 0.07499999999999998 is in the tail; above ½,
+  0.9249999999999999 is central and 0.925 in the tail;
+- r = 5: below ½, 1.3887943864963948e-11 gives r exactly 5.0 and the next tail down is past it; above ½,
+  0.999999999986112 and 0.9999999999861121.
+
+It found no gap. It notes that the probit never returns −0, so d′ is never −0, and c = 0 is always −0. Its 14 tamper
+tests on copies of the corpus each fail at the right line (a flipped bit in each probit region, both zero signs, an
+error variant, new's fields, a table value, both row-16 note errors, a JSON key, a class), and on copies of
+perception.rs it catches a coefficient moved by an ulp (and, as it should, not a digit change below half an ulp) and
+the tail split's `<=` written `<`.
+
+**Harness:** `14 modules, 0 failing | rows: 214485 ok, 0 failed, 0 measured, 0 pending, 852 accepted`, one line on
+ELF, `--bounds`, PE and aarch64. `scripts/gates.sh`: all steps exit 0 (231 s); execution coverage 106 of 106 public
+functions.
+
+**Tests:**
+- `tests/perception.tcyr` has 37 checks:
+  - all 13 of perception.rs's tests, the symmetry sweep on the private probit;
+  - `new` through `out`: a refusal leaves `out` as it was, −0 refused, a null out, 2⁻¹⁰⁷⁴ taken (z ≈ −38.5);
+  - a principle that is no member (NaN, a to_json refusal that writes nothing), the enum's map form, the struct's
+    sequence form, a document that skips `new`'s check, a missing field.
+- The ledger carries 248 of 422 tests, and surface parity maps 159 items in 12 modules.
+- `tests/bodh.fcyr` reads 19 kinds: 57,000 documents a pass, 2,430 accepted and round-tripped.
+
+**Bench** (`tests/perception.bcyr`, x86_64, at a load average of 5):
+
+| Twin | Rust | Cyrius | Ratio |
+|---|---|---|---|
+| `d_prime(0.9, 0.1)` | 14.68 ns | 123 ns | 8.4× |
+| `criterion_c(0.9, 0.1)` | 17.73 ns | 127 ns | 7.2× |
+
+Both rates fall in the probit's central region: four degree-7 folds and two divisions, no ln.
+
+**P7** (`p7_closed_forms.py perception`; the truth Φ⁻¹ at 256 bits by Newton's method on MPFR's erfc):
+
+| Function | A study's range | The golden sweep |
+|---|---|---|
+| the probit, as `d′(p, ½)` | — | 5.84 ulp (1,494 points) |
+| `d_prime` | 3.77 ulp | — |
+| `criterion_c` | 3,090 ulp where h ≈ 1 − f | — |
+
+- **The probit** is M0's measurement again (`port-parity.md` §3, P7: 5.9 ulp), already a 2.1 candidate.
+- **d′ and c near 0** subtract two probits of nearly equal size, so they are ill-conditioned in the rates themselves;
+  their absolute error stays at the probit's few ulps. Recorded, not proposed.

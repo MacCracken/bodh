@@ -27,7 +27,7 @@ SRC = ROOT / "src"
 # The modules ported so far, in the plan's order. A milestone adds its modules here with their SURFACE entries.
 # math.rs has no public item (its shims are crate-private); it is listed so the table shows it.
 PORTED = ["error", "math", "psychophysics", "learning", "decision", "irt", "bridge", "cognition", "memory", "attention",
-          "bayesian"]
+          "bayesian", "perception"]
 # Modules in progress, part by part: an item without a SURFACE entry is listed as pending, not failed, until the
 # module moves to PORTED at its milestone's gate.
 PARTIAL = {}
@@ -188,6 +188,23 @@ SURFACE = {
     "bayesian::base_rate_neglect": ["fn bdh_base_rate_neglect"],
     "bayesian::conservative_updating": ["fn bdh_conservative_updating"],
     "bayesian::sequential_update": ["fn bdh_sequential_update"],
+    # perception.rs (M4 part 2; GestaltPrinciple generated into src/perception_data.cyr; ADR 0002 rows 2 and 17)
+    "perception::SignalDetection": ["struct BdhSignalDetection"],
+    "perception::SignalDetection.new": ["fn BdhSignalDetection_new"],
+    "perception::SignalDetection#Debug": "plan D11: not carried",
+    "perception::SignalDetection#Clone": "a struct copy (16 bytes) clones it",
+    "perception::SignalDetection#PartialEq": "the tests compare fields; `memeq` on the 16 bytes where no rate is NaN",
+    "perception::SignalDetection#Serialize": ["method BdhSignalDetection.to_json"],
+    "perception::SignalDetection#Deserialize": ["fn BdhSignalDetection_from_json"],
+    "perception::d_prime": ["fn bdh_d_prime"],
+    "perception::criterion_c": ["fn bdh_criterion_c"],
+    "perception::GestaltPrinciple": ["enum BdhGestaltPrinciple", "fn bdh_gestalt_principle_name"],
+    "perception::GestaltPrinciple.relative_strength": ["fn bdh_gestalt_principle_relative_strength"],
+    "perception::GestaltPrinciple#Debug": "plan D11: not carried; bdh_gestalt_principle_name gives the name",
+    "perception::GestaltPrinciple#Clone": "a member is a word: copying it clones it (Copy likewise)",
+    "perception::GestaltPrinciple#PartialEq": "members compare as integers (`==`; Eq likewise)",
+    "perception::GestaltPrinciple#Serialize": ["fn bdh_gestalt_principle_to_json"],
+    "perception::GestaltPrinciple#Deserialize": ["fn bdh_gestalt_principle_from_json"],
 }
 
 DERIVES = {"Debug", "Clone", "PartialEq", "Serialize", "Deserialize", "Error"}

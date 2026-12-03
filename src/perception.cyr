@@ -1,0 +1,234 @@
+# perception.cyr — signal detection theory and Gestalt grouping (port of Rust 1.1.0's src/perception.rs): the
+# SignalDetection measurement, d′ and the criterion c on the AS241 probit, and the Gestalt principles' relative
+# strengths.
+#
+# Each function is 1.1.0's, in its operation order and check order, on the correctly rounded ln (src/crmath.cyr; ADR
+# 0003) and the builtin sqrt (correctly rounded by IEEE 754): d′'s and c's golden rows are class C at 0 ulp. A fallible
+# function returns a value-form Result (ADR 0002 row 1); SignalDetection::new fills the caller's `out` and returns a
+# code (row 2).
+#
+# The probit is 1.1.0's private `probit`, Wichura's AS241 (PPND16), as `_bdh_perception_probit`. Its 48 coefficients
+# are generated into src/constants.cyr from the source's text (`_BDH_PERCEPTION_PROBIT_<A–F>_<k>`), never retyped.
+# GestaltPrinciple's members, names and `relative_strength` table are generated into src/perception_data.cyr.
+
+# Rust's `SignalDetection`: a signal detection measurement, 16 bytes, two f64s in 1.1.0's field order. Its fields are
+# public, so one built directly or read from JSON skips `new`'s (0, 1) check; d′ and c check their inputs every time.
+struct BdhSignalDetection {
+    # Proportion of signal trials correctly identified (0-1).
+    hit_rate: f64;
+    # Proportion of noise trials incorrectly identified as signal (0-1).
+    false_alarm_rate: f64;
+}
+
+# 1.1.0's `SignalDetection::new` as a code: BDH_ERR_INVALID_PARAMETER for a null out, then if either rate is not
+# finite (hit rate first), then if the hit rate, then the false-alarm rate, is outside (0, 1) (−0 is outside); else
+# BDH_ERR_NONE with out filled.
+#must_use
+fn BdhSignalDetection_new(out: *BdhSignalDetection, hit_rate: f64, false_alarm_rate: f64): i64 {
+    if (out == 0) { return BDH_ERR_INVALID_PARAMETER; }
+    var e = _bdh_perception_check(hit_rate, false_alarm_rate);
+    if (e != BDH_ERR_NONE) { return e; }
+    out.hit_rate = hit_rate;
+    out.false_alarm_rate = false_alarm_rate;
+    return BDH_ERR_NONE;
+}
+
+# SignalDetection::new's checks, in its order: both rates finite (hit rate first), then each in (0, 1).
+#must_use
+#pure
+fn _bdh_perception_check(hit_rate: f64, false_alarm_rate: f64): i64 {
+    var e = _bdh_validate_finite(hit_rate);
+    if (e != BDH_ERR_NONE) { return e; }
+    e = _bdh_validate_finite(false_alarm_rate);
+    if (e != BDH_ERR_NONE) { return e; }
+    if (hit_rate <= 0.0 || hit_rate >= 1.0) { return BDH_ERR_INVALID_PARAMETER; }
+    if (false_alarm_rate <= 0.0 || false_alarm_rate >= 1.0) { return BDH_ERR_INVALID_PARAMETER; }
+    return BDH_ERR_NONE;
+}
+
+# 1.1.0's private `probit`, Φ⁻¹(p) by Wichura's AS241: for |p − ½| ≤ 0.425 the central rational function in
+# 0.180625 − q²; else r = √(−ln(tail)) of the nearer tail (1 − p exact for p ≥ ½), the intermediate function in r − 1.6
+# for r ≤ 5 and the far one in r − 5 past it, negated below ½. The caller guarantees p in (0, 1). Each polynomial is
+# 1.1.0's `horner` written out: its coefficients highest degree first, folded from 0 as `acc * x + c`, two roundings a
+# step (no fused multiply-add); in place, so no fold costs a call.
+#must_use
+#pure
+fn _bdh_perception_probit(p: f64): f64 {
+    var q: f64 = p - 0.5;
+    var aq: f64 = f64_abs(q);
+    if (aq <= 0.425) {
+        var qq: f64 = q * q;
+        var rc: f64 = 0.180625 - qq;
+        var na: f64 = 0.0 * rc;
+        na = na + _BDH_PERCEPTION_PROBIT_A_0;
+        na = na * rc + _BDH_PERCEPTION_PROBIT_A_1;
+        na = na * rc + _BDH_PERCEPTION_PROBIT_A_2;
+        na = na * rc + _BDH_PERCEPTION_PROBIT_A_3;
+        na = na * rc + _BDH_PERCEPTION_PROBIT_A_4;
+        na = na * rc + _BDH_PERCEPTION_PROBIT_A_5;
+        na = na * rc + _BDH_PERCEPTION_PROBIT_A_6;
+        na = na * rc + _BDH_PERCEPTION_PROBIT_A_7;
+        var nb: f64 = 0.0 * rc;
+        nb = nb + _BDH_PERCEPTION_PROBIT_B_0;
+        nb = nb * rc + _BDH_PERCEPTION_PROBIT_B_1;
+        nb = nb * rc + _BDH_PERCEPTION_PROBIT_B_2;
+        nb = nb * rc + _BDH_PERCEPTION_PROBIT_B_3;
+        nb = nb * rc + _BDH_PERCEPTION_PROBIT_B_4;
+        nb = nb * rc + _BDH_PERCEPTION_PROBIT_B_5;
+        nb = nb * rc + _BDH_PERCEPTION_PROBIT_B_6;
+        nb = nb * rc + _BDH_PERCEPTION_PROBIT_B_7;
+        var num: f64 = q * na;
+        var z: f64 = num / nb;
+        return z;
+    }
+    var tail: f64 = p;
+    if (q >= 0.0) { tail = 1.0 - p; }
+    var lt: f64 = _bdh_cr_ln(tail);
+    var nl: f64 = -lt;
+    var r: f64 = f64_sqrt(nl);
+    var x: f64 = 0.0;
+    if (r <= 5.0) {
+        var r1: f64 = r - 1.6;
+        var nc: f64 = 0.0 * r1;
+        nc = nc + _BDH_PERCEPTION_PROBIT_C_0;
+        nc = nc * r1 + _BDH_PERCEPTION_PROBIT_C_1;
+        nc = nc * r1 + _BDH_PERCEPTION_PROBIT_C_2;
+        nc = nc * r1 + _BDH_PERCEPTION_PROBIT_C_3;
+        nc = nc * r1 + _BDH_PERCEPTION_PROBIT_C_4;
+        nc = nc * r1 + _BDH_PERCEPTION_PROBIT_C_5;
+        nc = nc * r1 + _BDH_PERCEPTION_PROBIT_C_6;
+        nc = nc * r1 + _BDH_PERCEPTION_PROBIT_C_7;
+        var nd: f64 = 0.0 * r1;
+        nd = nd + _BDH_PERCEPTION_PROBIT_D_0;
+        nd = nd * r1 + _BDH_PERCEPTION_PROBIT_D_1;
+        nd = nd * r1 + _BDH_PERCEPTION_PROBIT_D_2;
+        nd = nd * r1 + _BDH_PERCEPTION_PROBIT_D_3;
+        nd = nd * r1 + _BDH_PERCEPTION_PROBIT_D_4;
+        nd = nd * r1 + _BDH_PERCEPTION_PROBIT_D_5;
+        nd = nd * r1 + _BDH_PERCEPTION_PROBIT_D_6;
+        nd = nd * r1 + _BDH_PERCEPTION_PROBIT_D_7;
+        x = nc / nd;
+    } else {
+        var r2: f64 = r - 5.0;
+        var ne: f64 = 0.0 * r2;
+        ne = ne + _BDH_PERCEPTION_PROBIT_E_0;
+        ne = ne * r2 + _BDH_PERCEPTION_PROBIT_E_1;
+        ne = ne * r2 + _BDH_PERCEPTION_PROBIT_E_2;
+        ne = ne * r2 + _BDH_PERCEPTION_PROBIT_E_3;
+        ne = ne * r2 + _BDH_PERCEPTION_PROBIT_E_4;
+        ne = ne * r2 + _BDH_PERCEPTION_PROBIT_E_5;
+        ne = ne * r2 + _BDH_PERCEPTION_PROBIT_E_6;
+        ne = ne * r2 + _BDH_PERCEPTION_PROBIT_E_7;
+        var nf: f64 = 0.0 * r2;
+        nf = nf + _BDH_PERCEPTION_PROBIT_F_0;
+        nf = nf * r2 + _BDH_PERCEPTION_PROBIT_F_1;
+        nf = nf * r2 + _BDH_PERCEPTION_PROBIT_F_2;
+        nf = nf * r2 + _BDH_PERCEPTION_PROBIT_F_3;
+        nf = nf * r2 + _BDH_PERCEPTION_PROBIT_F_4;
+        nf = nf * r2 + _BDH_PERCEPTION_PROBIT_F_5;
+        nf = nf * r2 + _BDH_PERCEPTION_PROBIT_F_6;
+        nf = nf * r2 + _BDH_PERCEPTION_PROBIT_F_7;
+        x = ne / nf;
+    }
+    if (q < 0.0) {
+        var nx: f64 = -x;
+        return nx;
+    }
+    return x;
+}
+
+# Rust's `d_prime`: the sensitivity `d′ = z(hit rate) − z(false-alarm rate)`, z the probit (0 at chance).
+# InvalidParameter as SignalDetection::new's; rates of exactly 0 or 1 are refused (correct them first, e.g. Hautus's
+# log-linear `(hits + 0.5) / (signal trials + 1)`).
+#must_use
+#pure
+fn bdh_d_prime(hit_rate: f64, false_alarm_rate: f64): Result {
+    var e = _bdh_perception_check(hit_rate, false_alarm_rate);
+    if (e != BDH_ERR_NONE) { return Err(e); }
+    var zh: f64 = _bdh_perception_probit(hit_rate);
+    var zf: f64 = _bdh_perception_probit(false_alarm_rate);
+    var d: f64 = zh - zf;
+    return Ok(d);
+}
+
+# Rust's `criterion_c`: the response bias `c = −0.5 · (z(hit rate) + z(false-alarm rate))`: 0 unbiased, positive
+# conservative, negative liberal. InvalidParameter as SignalDetection::new's.
+#must_use
+#pure
+fn bdh_criterion_c(hit_rate: f64, false_alarm_rate: f64): Result {
+    var e = _bdh_perception_check(hit_rate, false_alarm_rate);
+    if (e != BDH_ERR_NONE) { return Err(e); }
+    var zh: f64 = _bdh_perception_probit(hit_rate);
+    var zf: f64 = _bdh_perception_probit(false_alarm_rate);
+    var s: f64 = zh + zf;
+    var half: f64 = -0.5;
+    var c: f64 = half * s;
+    return Ok(c);
+}
+
+# ── JSON (ADR 0004) ─────────────────────────────────────────────────────────────────────────────
+
+impl BdhSignalDetection {
+    # Appends the measurement's serde_json text, `{"hit_rate":0.8,"false_alarm_rate":0.2}`: its fields in order, each
+    # f64's shortest text, `null` for NaN and ±∞. BDH_ERR_NONE, BDH_ERR_OUT_OF_MEMORY when sb can't grow, or
+    # BDH_ERR_INVALID_PARAMETER for a null measurement or builder.
+    #must_use
+    fn to_json(self, sb): i64 {
+        if (self == 0 || sb == 0) { return BDH_ERR_INVALID_PARAMETER; }
+        var h: f64 = self.hit_rate;
+        var fa: f64 = self.false_alarm_rate;
+        var e = _bdh_json_w_key(sb, "hit_rate", 1);
+        if (e == BDH_ERR_NONE) { e = _bdh_json_w_f64(sb, h); }
+        if (e == BDH_ERR_NONE) { e = _bdh_json_w_key(sb, "false_alarm_rate", 0); }
+        if (e == BDH_ERR_NONE) { e = _bdh_json_w_f64(sb, fa); }
+        if (e == BDH_ERR_NONE) { e = _bdh_json_w_lit(sb, "}"); }
+        return e;
+    }
+}
+
+# A SignalDetection document's two f64 fields, by serde derive's struct rules, into out, written only when both read.
+#must_use
+fn _bdh_signal_detection_from_doc(doc, out): i64 {
+    var names[16];
+    store64(&names, "hit_rate");
+    store64(&names + 8, "false_alarm_rate");
+    var slots[16];
+    var e = _bdh_json_struct(_bdh_json_root(doc), &names, 2, &slots);
+    if (e != BDH_ERR_NONE) { return e; }
+    var vals[16];
+    e = _bdh_json_f64(load64(&slots), &vals);
+    if (e == BDH_ERR_NONE) { e = _bdh_json_f64(load64(&slots + 8), &vals + 8); }
+    if (e != BDH_ERR_NONE) { return e; }
+    store64(out, load64(&vals));
+    store64(out + 8, load64(&vals + 8));
+    return BDH_ERR_NONE;
+}
+
+# Reads a SignalDetection document, buf[0, len), into out: the map form `{"hit_rate":…,"false_alarm_rate":…}` (unknown
+# members skipped) or the sequence form `[h, f]`, each rate any JSON number (null refused), as serde_json does; nothing
+# is checked beyond that, as in 1.1.0 (its fields are public). BDH_ERR_NONE, BDH_ERR_DESERIALIZE for any document
+# serde_json refuses (ADR 0002 row 16 for bayan's whole-document refusals), BDH_ERR_OUT_OF_MEMORY, or
+# BDH_ERR_INVALID_PARAMETER for a null out, a null buffer with len > 0 or a negative len. out is written only on
+# success.
+#must_use
+fn BdhSignalDetection_from_json(out: *BdhSignalDetection, buf, len): i64 {
+    if (out == 0) { return BDH_ERR_INVALID_PARAMETER; }
+    return _bdh_json_decode(buf, len, &_bdh_signal_detection_from_doc, out);
+}
+
+# Appends a GestaltPrinciple's serde_json text, its unit variant `"CommonFate"`. BDH_ERR_NONE, BDH_ERR_OUT_OF_MEMORY, or
+# BDH_ERR_INVALID_PARAMETER for a value that is no member or a null builder (ADR 0002 row 17).
+#must_use
+fn bdh_gestalt_principle_to_json(v, sb): i64 {
+    return _bdh_json_w_enum(sb, bdh_gestalt_principle_name(v));
+}
+
+# Reads a GestaltPrinciple document, buf[0, len): Ok(the member) for `"Name"` or `{"Name":null}`,
+# Err(BDH_ERR_DESERIALIZE) for any document serde_json refuses, Err(BDH_ERR_OUT_OF_MEMORY), or
+# Err(BDH_ERR_INVALID_PARAMETER) for a null buffer with len > 0 or a negative len.
+#must_use
+fn bdh_gestalt_principle_from_json(buf, len): Result {
+    var t, v = _bdh_json_read_enum(buf, len, &bdh_gestalt_principle_name, _BDH_GESTALT_PRINCIPLE_COUNT);
+    if (is_ok(t) == 0) { return Err(v); }
+    return Ok(v);
+}

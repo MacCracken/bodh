@@ -53,7 +53,9 @@
 # - `attention` rows (M3 part 3): src/attention.cyr, class C at 0 ulp (inhibition_of_return, attentional_blink), B at
 #   0 ulp, A (CueValidity's and SearchType's JSON);
 # - `bayesian` rows (M4 part 1): src/bayesian.cyr, class C at 0 ulp (conservative_updating, sequential_update on both
-#   of its paths), B at 0 ulp (Bayes' theorem, the ratio and odds conversions, base-rate neglect).
+#   of its paths), B at 0 ulp (Bayes' theorem, the ratio and odds conversions, base-rate neglect);
+# - `perception` rows (M4 part 2): src/perception.cyr, class C at 0 ulp (d′ and c on the AS241 probit), A
+#   (SignalDetection::new and its JSON, GestaltPrinciple's table and JSON).
 
 include "tests/ulp.cyr"
 include "src/constants.cyr"
@@ -81,6 +83,8 @@ include "src/memory.cyr"
 include "src/attention_data.cyr"
 include "src/attention.cyr"
 include "src/bayesian.cyr"
+include "src/perception_data.cyr"
+include "src/perception.cyr"
 
 alloc_init();
 
@@ -1265,6 +1269,65 @@ fn _par_bayesian(fp, fl): i64 {
     return 0;
 }
 
+# ── perception ──────────────────────────────────────────────────────────────────────
+# `perception` rows (M4 part 2): src/perception.cyr against 1.1.0's perception.rs.
+
+fn _par_perception(fp, fl): i64 {
+    var er = _par_enum_rows(fp, fl, "perception::GestaltPrinciple::", "GestaltPrinciple", &bdh_gestalt_principle_name,
+      _BDH_GESTALT_PRINCIPLE_COUNT, &bdh_gestalt_principle_relative_strength, "relative_strength");
+    if (er != 0) { return er; }
+    var sd[16];
+    if (_par_eq(fp, fl, "perception::SignalDetection::from_json") == 1) {
+        var n = _par_in_doc(0);
+        if (n < 0) { return 0 - 1; }
+        var e = BdhSignalDetection_from_json(&sd, _par_doc_buf, n);
+        if (e != BDH_ERR_NONE) {
+            _par_got_err(e);
+            return 1;
+        }
+        _par_got_f(load64(&sd));
+        _par_got_f(load64(&sd + 8));
+        return 1;
+    }
+    if (_par_in_n < 2) { return 0; }
+    var x: f64 = _par_in(0);
+    var y: f64 = _par_in(1);
+    if (_par_eq(fp, fl, "perception::SignalDetection::to_json") == 1) {
+        store64(&sd, _par_in(0));
+        store64(&sd + 8, _par_in(1));
+        if (_par_json_sb == 0) { _par_json_sb = str_builder_new(); }
+        store64(_par_json_sb + 8, 0);
+        var ej = BdhSignalDetection_to_json(&sd, _par_json_sb);
+        if (ej != BDH_ERR_NONE) {
+            _par_got_err(ej);
+        } else {
+            _par_got_text(load64(_par_json_sb), load64(_par_json_sb + 8));
+        }
+        return 1;
+    }
+    if (_par_eq(fp, fl, "perception::SignalDetection::new") == 1) {
+        var en = BdhSignalDetection_new(&sd, x, y);
+        if (en != BDH_ERR_NONE) {
+            _par_got_err(en);
+            return 1;
+        }
+        _par_got_f(load64(&sd));
+        _par_got_f(load64(&sd + 8));
+        return 1;
+    }
+    if (_par_eq(fp, fl, "perception::d_prime") == 1) {
+        var t1, v1 = bdh_d_prime(x, y);
+        _par_got_result(t1, v1);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "perception::criterion_c") == 1) {
+        var t2, v2 = bdh_criterion_c(x, y);
+        _par_got_result(t2, v2);
+        return 1;
+    }
+    return 0;
+}
+
 # ── routing and hooks ───────────────────────────────────────────────────────────────
 
 # Routes a row to its module's dispatcher. 0 (pending) for a module or function with no Cyrius code yet: the science
@@ -1284,6 +1347,7 @@ fn _par_dispatch(mp, ml, fp, fl): i64 {
     if (_par_eq(mp, ml, "memory") == 1) { return _par_memory(fp, fl); }
     if (_par_eq(mp, ml, "attention") == 1) { return _par_attention(fp, fl); }
     if (_par_eq(mp, ml, "bayesian") == 1) { return _par_bayesian(fp, fl); }
+    if (_par_eq(mp, ml, "perception") == 1) { return _par_perception(fp, fl); }
     return 0;
 }
 
@@ -1431,6 +1495,7 @@ fn _par_c_bound(fp, fl): i64 {
     if (fl > 8 && memeq(fp, "memory::", 8) == 1) { return 0; }
     if (fl > 11 && memeq(fp, "attention::", 11) == 1) { return 0; }
     if (fl > 10 && memeq(fp, "bayesian::", 10) == 1) { return 0; }
+    if (fl > 12 && memeq(fp, "perception::", 12) == 1) { return 0; }
     return 0 - 1;
 }
 

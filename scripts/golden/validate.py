@@ -38,7 +38,12 @@ Written apart from gen.py on purpose, with other methods wherever there is a cho
   (a −0.0 accuracy gives +0.0). bayesian's fns, its private helpers too, are matched against rust-old/src token by
   token, each whole from signature to closing brace (base_rate_neglect's `0.5` read there); sequential_update takes both
   of 1.1.0's paths as written, the odds product while `ratio.is_normal() && odds.is_normal()`, else the log-odds sum
-  from the first pair, and every output is compared bit for bit, NaN's and zeros' signs included.
+  from the first pair, and every output is compared bit for bit, NaN's and zeros' signs included. perception's fns,
+  probit too, are matched likewise, AS241's 48 coefficients and probit's literals read there and each rounded once from
+  its exact decimal; probit's Horner folds round each product and each sum (no fused multiply-add), its ln is MPFR's,
+  its sqrt irt's, and the rows must reach the closest arguments either side of `|q| <= 0.425` and of `r <= 5.0`, below
+  ½ and above ½; SignalDetection's text and documents are checked as irt's struct's, GestaltPrinciple's rows by
+  UnitEnumRows.
 
 Every module's rows are also checked for format: header, row count, classes, and the class each fn must have."""
 import math
@@ -52,7 +57,7 @@ sys.path.insert(0, str(HERE))
 import mpfr_ref  # noqa: E402
 
 MODULES = ["constants", "math", "error", "json", "psychophysics", "learning", "decision", "irt", "bridge",
-           "cognition", "memory", "attention", "bayesian"]
+           "cognition", "memory", "attention", "bayesian", "perception"]
 U64 = (1 << 64) - 1
 
 # ── tokens ──
@@ -4959,6 +4964,408 @@ def check_bayesian(root, rows, notes):
     return fails, read
 
 
+# perception.rs, one fn each, probit too: comparisons by f_cmp, `-x` by neg, `q.abs()` by f_abs, every `+ − × ÷` exact
+# and rounded once, math::ln MPFR's, math::sqrt irt_sqrt (the integer square root's candidate, proved by bracketing).
+# perception_from_source matches each fn's whole text, signature to closing brace, token for token against
+# rust-old/src (strings blank), and reads there, as PC_LIT placeholders, probit's six `const [f64; 8]` arrays (AS241's
+# 48 coefficients, `_`-separated, with exponents), its six other literals and criterion_c's `0.5`; each is its exact
+# decimal rounded once to nearest, ties to even (lit_f64). horner's `acc * x + c` folds from +0.0, the product rounded,
+# then the sum: no fused multiply-add. probit never returns −0.0 (q is +0.0 only at p = ½, where q · A(r) / B(r) is
+# +0.0), so d′ is +0.0 at h = f and never −0.0, and criterion_c's `-0.5 * (z_hit + z_fa)` is −0.0 wherever the sum is
+# +0.0, never +0.0. Every error is InvalidParameter, so new's check order is shown by coverage (ByRow's step), not by a
+# variant.
+
+PC = "perception::"
+PC_SRC = {}             # filled by check_perception: "coeffs" {A … F: 8 f64s}, "lits" {name: f64}, "bounds" {bits: …}
+PC_LIT = ("id", "LITERAL")      # in a PC_SOURCE text, a placeholder for one float literal, read from the source
+PC_ARRAYS = "ABCDEF"
+PC_PROBIT_LITS = ("half", "central", "r0", "split", "mid", "far")   # probit's literals after its arrays, in text order
+PC_SOURCE = {  # fn: its whole text as 1.1.0 writes it (strings blank)
+    "new": """pub fn new(hit_rate: f64, false_alarm_rate: f64) -> Result<Self> {
+        validate_finite(hit_rate, "")?; validate_finite(false_alarm_rate, "")?;
+        if hit_rate <= 0.0 || hit_rate >= 1.0 { return Err(BodhError::InvalidParameter("".into(),)); }
+        if false_alarm_rate <= 0.0 || false_alarm_rate >= 1.0 {
+            return Err(BodhError::InvalidParameter("".into(),)); }
+        Ok(Self { hit_rate, false_alarm_rate, }) }""",
+    "d_prime": """pub fn d_prime(hit_rate: f64, false_alarm_rate: f64) -> Result<f64> {
+        let sd = SignalDetection::new(hit_rate, false_alarm_rate)?;
+        let z_hit = probit(sd.hit_rate); let z_fa = probit(sd.false_alarm_rate);
+        Ok(z_hit - z_fa) }""",
+    "criterion_c": """pub fn criterion_c(hit_rate: f64, false_alarm_rate: f64) -> Result<f64> {
+        let sd = SignalDetection::new(hit_rate, false_alarm_rate)?;
+        let z_hit = probit(sd.hit_rate); let z_fa = probit(sd.false_alarm_rate);
+        Ok(-LITERAL * (z_hit + z_fa)) }""",
+    "probit": "fn probit(p: f64) -> f64 {"
+              + "".join(f"const {a}: [f64; 8] = [" + "LITERAL, " * 8 + "];" for a in PC_ARRAYS) + """
+        #[inline(always)]
+        fn horner(coeffs: &[f64; 8], x: f64) -> f64 { coeffs.iter().fold(0.0, |acc, &c| acc * x + c) }
+        let q = p - LITERAL;
+        if q.abs() <= LITERAL { let r = LITERAL - q * q; return q * horner(&A, r) / horner(&B, r); }
+        let tail = if q < 0.0 { p } else { 1.0 - p };
+        let r = math::sqrt(-math::ln(tail));
+        let x = if r <= LITERAL { let r = r - LITERAL; horner(&C, r) / horner(&D, r) }
+            else { let r = r - LITERAL; horner(&E, r) / horner(&F, r) };
+        if q < 0.0 { -x } else { x } }""",
+}
+PC_USE = "use crate::math; use serde::{Deserialize, Serialize}; use crate::error::{BodhError, Result, validate_finite};"
+PC_PUB = {"SignalDetection::new", "d_prime", "criterion_c", "GestaltPrinciple::relative_strength"}
+
+
+def perception_from_source(root):
+    """From rust-old/src/perception.rs's library code, with lex: the `use` lines that open it (PC_USE); its items, which
+    must be one struct (SignalDetection), one enum (GestaltPrinciple), one `impl` of each, the six consts of probit and
+    the fns of PC_SOURCE with probit's inner horner and the enum's table fn; each PC_SOURCE fn found once and equal
+    token for token to its text, PC_LIT matching one float literal, read there; SignalDetection's fields (struct_fields)
+    and GestaltPrinciple's variants and `relative_strength` table (unit_enum_from_source). Returns (the pub fns, {fn:
+    its literals' texts in text order}, the fields, the variants, the table)."""
+    toks = library_tokens(root, "perception")
+    want = lex(PC_USE)
+    assert toks[:len(want)] == want, f"the use lines: {' '.join(v for _k, v in toks[:len(want)])}"
+    for item in ("static", "trait", "macro_rules", "type", "mod", "unsafe"):
+        assert ("id", item) not in toks, f"a `{item}` in perception.rs"
+    after = lambda kw: [toks[i + 1][1] for i in range(len(toks) - 1) if toks[i] == ("id", kw)]     # noqa: E731
+    assert after("struct") == ["SignalDetection"], f"the structs {after('struct')}"
+    assert after("enum") == ["GestaltPrinciple"], f"the enums {after('enum')}"
+    assert after("impl") == ["SignalDetection", "GestaltPrinciple"], f"the impl blocks {after('impl')}"
+    assert sorted(after("fn")) == sorted(list(PC_SOURCE) + ["horner", "relative_strength"]), f"the fns {after('fn')}"
+    assert after("const") == list(PC_ARRAYS), f"the consts {after('const')}"
+    pub, lits = pub_fns(toks), {}
+    for name, text in PC_SOURCE.items():
+        _b, e = fn_body(toks, name)
+        k = next(i for i in range(len(toks) - 1) if toks[i] == ("id", "fn") and toks[i + 1] == ("id", name))
+        k -= toks[k - 1] == ("id", "pub")
+        want = lex(text)
+        got = toks[k:e + 1]
+        assert len(got) == len(want) and all(w == g or w == PC_LIT and g[0] == "num" for w, g in zip(want, got)), \
+            f"{name}: rust-old/src reads `{' '.join(v for _k, v in got)}`"
+        lits[name] = [g[1] for w, g in zip(want, got) if w == PC_LIT]
+    fields = struct_fields(toks, "SignalDetection")
+    variants, table = unit_enum_from_source(root, "perception", "GestaltPrinciple", "relative_strength")
+    return pub, lits, fields, variants, table
+
+
+def pc_horner(coeffs, x):
+    """`coeffs.iter().fold(0.0, |acc, &c| acc * x + c)`: from +0.0, highest degree first, each step's product rounded,
+    then its sum."""
+    acc = 0.0
+    for c in coeffs:
+        acc = ieee_add(ieee_mul(acc, x), c, F64)
+    return acc
+
+
+def pc_region(p):
+    """probit's branch for p: ("central", q, None) when `q.abs() <= 0.425`, else ("intermediate tail" | "far tail", q,
+    r) by `r <= 5.0`, where q is `p - 0.5` and r `math::sqrt(-math::ln(tail))`."""
+    lit = PC_SRC["lits"]
+    q = ieee_sub(p, lit["half"])
+    if f_cmp(f_abs(q), "<=", lit["central"]):
+        return "central", q, None
+    tail = p if f_cmp(q, "<", 0.0) else ieee_sub(1.0, p)        # `if q < 0.0 { p } else { 1.0 - p }`
+    r = irt_sqrt(neg(ln(tail)))                                 # tail ≤ 0.075: −ln(tail) is positive and finite
+    return ("intermediate tail" if f_cmp(r, "<=", lit["split"]) else "far tail"), q, r
+
+
+PC_PROBIT = {}          # p's bits → (z, region, q, r): probit is a pure fn of p, so each argument is computed once
+
+
+def pc_probit(p):
+    w = bits(p)
+    if w not in PC_PROBIT:
+        lit, cf = PC_SRC["lits"], PC_SRC["coeffs"]
+        region, q, r = pc_region(p)
+        if region == "central":
+            rr = ieee_sub(lit["r0"], ieee_mul(q, q))                                    # `0.180_625 - q * q`
+            z = ieee_div(ieee_mul(q, pc_horner(cf["A"], rr)), pc_horner(cf["B"], rr))  # `(q * A(r)) / B(r)`
+        else:
+            num, den, shift = ("C", "D", lit["mid"]) if region == "intermediate tail" else ("E", "F", lit["far"])
+            rr = ieee_sub(r, shift)                                                     # the shadowing `r - 1.6`, …
+            x = ieee_div(pc_horner(cf[num], rr), pc_horner(cf[den], rr))
+            z = neg(x) if f_cmp(q, "<", 0.0) else x                                     # `if q < 0.0 { -x } else { x }`
+        PC_PROBIT[w] = (z, region, q, r)
+    return PC_PROBIT[w]
+
+
+def pc_new(h, f, row):
+    """SignalDetection::new: validate_finite on each rate, then each rate's `x <= 0.0 || x >= 1.0` (−0.0 refused, as it
+    equals 0.0); every refusal InvalidParameter. Returns (hit_rate, false_alarm_rate)."""
+    row.check("hit_rate finite", v_finite, h)
+    row.check("false_alarm_rate finite", v_finite, f)
+    for step, x in (("hit_rate range", h), ("false_alarm_rate range", f)):
+        row.step = step
+        if f_cmp(x, "<=", 0.0) or f_cmp(x, ">=", 1.0):
+            raise Refusal(IP)
+    row.step = "ok"
+    return h, f
+
+
+def pc_z(h, f, row):
+    """`let sd = SignalDetection::new(h, f)?;`, then `probit(sd.hit_rate)` and `probit(sd.false_alarm_rate)`."""
+    sd = pc_new(h, f, row)
+    out = [pc_probit(x) for x in sd]
+    row.info["probit"] = [(x,) + t[1:] for x, t in zip(sd, out)]
+    return out[0][0], out[1][0]
+
+
+def pc_d_prime(h, f, row):
+    z_hit, z_fa = pc_z(h, f, row)
+    return ieee_sub(z_hit, z_fa)                                    # `z_hit - z_fa`
+
+
+def pc_criterion_c(h, f, row):
+    z_hit, z_fa = pc_z(h, f, row)
+    return ieee_mul(neg(PC_SRC["lits"]["c_half"]), ieee_add(z_hit, z_fa, F64))   # `-0.5 * (z_hit + z_fa)`
+
+
+PC_FNS = {  # fn: (class, model, the error variants it can return); each takes two f64s
+    PC + "SignalDetection::new": ("A", pc_new, {IP}),
+    PC + "d_prime": ("C", pc_d_prime, {IP}),
+    PC + "criterion_c": ("C", pc_criterion_c, {IP}),
+}
+PC_SD = PC + "SignalDetection::"
+PC_JSON = {PC_SD + "to_json": "A", PC_SD + "from_json": "A"}
+PC_RATES = ("hit_rate", "false_alarm_rate")
+PC_CHECK_EDGES = (
+    [f"{rate} {what} refused" for rate in PC_RATES for what in ("+0.0", "-0.0", "1", "NaN", "+inf", "-inf", "< 0",
+                                                                 "> 1")]
+    + [f"{rate} {what} accepted" for rate in PC_RATES for what in ("the least subnormal", "1 - 2^-53")]
+    + ["a hit_rate range refusal with a non-finite false_alarm_rate",
+       "a hit_rate range refusal with a false_alarm_rate range refusal",
+       "a non-finite hit_rate with a non-finite false_alarm_rate",
+       "a non-finite hit_rate with an out-of-range false_alarm_rate"])
+PC_BOUND_EDGES = ["p < 1/2: the greatest p outside the central region", "p < 1/2: the least p in the central region",
+                  "p > 1/2: the greatest p in the central region", "p > 1/2: the least p outside the central region",
+                  "p < 1/2: the greatest p in the far tail", "p < 1/2: the least p in the intermediate tail",
+                  "p > 1/2: the greatest p in the intermediate tail", "p > 1/2: the least p in the far tail",
+                  "p the least subnormal", "p f64::MIN_POSITIVE", "p 1 - 2^-53"]
+PC_PROBIT_EDGES = ["central, p < 1/2", "central, p > 1/2", "central, p = 1/2 (q = +0.0)", "intermediate tail, p < 1/2",
+                   "intermediate tail, p > 1/2", "far tail, p < 1/2", "far tail, p > 1/2",
+                   "|q| exactly 0.425 (central)", "r exactly 5.0 (intermediate tail)"] + PC_BOUND_EDGES
+PC_EDGES = {  # fn: the branch points and check-order cases the rows must reach (pc_edges' names)
+    "SignalDetection::new": PC_CHECK_EDGES,
+    "d_prime": PC_CHECK_EDGES + PC_PROBIT_EDGES + ["d' +0.0 at h == f", "d' < 0", "d' > 0"],
+    "criterion_c": PC_CHECK_EDGES + PC_PROBIT_EDGES + ["c -0.0 at h == f == 1/2",
+                                                       "c -0.0 from a symmetric pair (h != f)", "c > 0 (conservative)",
+                                                       "c < 0 (liberal)"],
+}
+def pc_flip(lo, hi, pred):
+    """(the greatest p with pred false, the least with pred true) for a pred monotone over the positive floats between
+    lo (false) and hi (true): bisection on the bit patterns, which order positive floats as their values."""
+    a, b = bits(lo), bits(hi)
+    assert not pred(lo) and pred(hi), (lo, hi)
+    while b - a > 1:
+        m = (a + b) // 2
+        a, b = (a, m) if pred(from_bits(m)) else (m, b)
+    return from_bits(a), from_bits(b)
+
+
+def pc_bounds():
+    """{p's bits: PC_BOUND_EDGES name}: the closest arguments either side of `q.abs() <= 0.425` and of `r <= 5.0`,
+    below ½ and above ½, found by pc_flip on pc_region's own branch (each test monotone in p: q = p − 0.5 rounds
+    monotonically, ln and sqrt are correctly rounded), and the extreme arguments."""
+    central = lambda p: pc_region(p)[0] == "central"                       # noqa: E731
+    inter = lambda p: pc_region(p)[0] == "intermediate tail"               # noqa: E731
+    out_lo, in_lo = pc_flip(0.05, 0.1, central)
+    in_hi, out_hi = pc_flip(0.9, 0.95, lambda p: not central(p))
+    far_lo, int_lo = pc_flip(1e-12, 1e-10, inter)
+    int_hi, far_hi = pc_flip(0.9999999999, 0.999999999999, lambda p: not inter(p))
+    at = [out_lo, in_lo, in_hi, out_hi, far_lo, int_lo, int_hi, far_hi, from_bits(1), from_bits(1 << 52),
+          from_bits(bits(1.0) - 1)]
+    assert len({bits(p) for p in at}) == len(at) == len(PC_BOUND_EDGES)
+    return {bits(p): name for p, name in zip(at, PC_BOUND_EDGES)}
+
+
+def pc_rate_kind(x):
+    w = bits(x)
+    named = {0: "+0.0", SIGN: "-0.0", bits(1.0): "1", bits(math.inf): "+inf", bits(-math.inf): "-inf",
+             1: "the least subnormal", bits(1.0) - 1: "1 - 2^-53"}
+    if w in named:
+        return named[w]
+    if is_nan_b(w):
+        return "NaN"
+    return "< 0" if f_cmp(x, "<", 0.0) else "> 1" if f_cmp(x, ">", 1.0) else "inside"
+
+
+def pc_edges(name, args, outcome, want, row):
+    """The PC_EDGES names one row reaches, from the model's trace (`row.step`, `row.info`)."""
+    e, (h, f) = set(), args
+    inside = lambda x: f_cmp(x, ">", 0.0) and f_cmp(x, "<", 1.0)          # noqa: E731
+    if outcome == IP:
+        step, f_finite = row.step, is_finite_b(bits(f))
+        own, x, other = ("hit_rate", h, f) if step.startswith("hit_rate") else ("false_alarm_rate", f, h)
+        if inside(other):
+            e.add(f"{own} {pc_rate_kind(x)} refused")
+        if step == "false_alarm_rate finite" and not inside(h):
+            e.add("a hit_rate range refusal with a non-finite false_alarm_rate")
+        if step == "hit_rate range" and f_finite and not inside(f):
+            e.add("a hit_rate range refusal with a false_alarm_rate range refusal")
+        if step == "hit_rate finite":
+            e.add("a non-finite hit_rate with a non-finite false_alarm_rate" if not f_finite
+                  else "" if inside(f) else "a non-finite hit_rate with an out-of-range false_alarm_rate")
+        e.discard("")
+        return e
+    for rate, x in zip(PC_RATES, args):
+        if pc_rate_kind(x) in ("the least subnormal", "1 - 2^-53"):
+            e.add(f"{rate} {pc_rate_kind(x)} accepted")
+    lit = PC_SRC["lits"]
+    for p, region, q, r in row.info.get("probit", []):
+        side = "<" if f_cmp(q, "<", 0.0) else ">"
+        e.add("central, p = 1/2 (q = +0.0)" if bits(q) == 0 else f"{region}, p {side} 1/2")
+        e.add(PC_SRC["bounds"].get(bits(p), ""))
+        if region == "central" and f_cmp(f_abs(q), "==", lit["central"]):
+            e.add("|q| exactly 0.425 (central)")
+        if r is not None and f_cmp(r, "==", lit["split"]):
+            e.add("r exactly 5.0 (intermediate tail)")
+    if name == "d_prime":
+        if bits(want) == 0 and bits(h) == bits(f):
+            e.add("d' +0.0 at h == f")
+        e.add("d' < 0" if f_cmp(want, "<", 0.0) else "d' > 0" if f_cmp(want, ">", 0.0) else "")
+    elif name == "criterion_c":
+        if bits(want) == SIGN:
+            e.add("c -0.0 at h == f == 1/2" if bits(h) == bits(f) else "c -0.0 from a symmetric pair (h != f)")
+        e.add("c > 0 (conservative)" if f_cmp(want, ">", 0.0) else "c < 0 (liberal)" if f_cmp(want, "<", 0.0) else "")
+    e.discard("")
+    return e
+
+
+def check_perception(root, rows, notes):
+    """Every perception row re-derived bit for bit (class C too: 0 ulp, zeros' signs included), the ADR 0002 row 16
+    notes placed exactly (no row 8: perception has no usize), every other note a description of its call, and the
+    grid's coverage. Returns (fails, the source read and the edges reached: a description)."""
+    from urllib.parse import unquote_to_bytes
+    fails = []
+    try:
+        pub, lits, fields, variants, table = perception_from_source(root)
+    except AssertionError as exc:
+        return [f"perception.rs differs from the transcription: {exc}"], "-"
+    pl = lits["probit"]
+    if len(pl) != 8 * len(PC_ARRAYS) + len(PC_PROBIT_LITS) or len(lits["criterion_c"]) != 1:
+        return [f"perception.rs's modelled text holds {len(pl)} + {len(lits['criterion_c'])} literals read, the model "
+                f"takes {8 * len(PC_ARRAYS) + len(PC_PROBIT_LITS)} + 1"], "-"
+    PC_SRC["coeffs"] = {a: [lit_f64(t) for t in pl[8 * j:8 * j + 8]] for j, a in enumerate(PC_ARRAYS)}
+    PC_SRC["lits"] = dict(zip(PC_PROBIT_LITS, (lit_f64(t) for t in pl[8 * len(PC_ARRAYS):])))
+    PC_SRC["lits"]["c_half"] = lit_f64(lits["criterion_c"][0])
+    PC_PROBIT.clear()
+    try:
+        PC_SRC["bounds"] = pc_bounds()
+    except AssertionError as exc:
+        return [f"probit's branch points, from the coefficients and literals read: {exc}"], "-"
+    if set(pub) != PC_PUB:
+        fails.append(f"perception.rs's pub fns {sorted(pub)} differ from the modelled {sorted(PC_PUB)}")
+    if sorted(n for n, _t in fields) != sorted(PC_RATES) or any(t != "f64" for _n, t in fields):
+        return fails + [f"SignalDetection's fields {fields}: the model takes the f64s {PC_RATES}"], "-"
+    STRUCTS["SignalDetection"] = fields
+    vnames = [n for n, _ in error_variants(root)]
+    if IP[2:] not in vnames:
+        fails.append(f"{IP[2:]} is no BodhError variant in rust-old/src/error.rs")
+    gp = UnitEnumRows(PC, "GestaltPrinciple", variants, table, "relative_strength")
+    seen = {}                         # fn → its outcomes ("ok" or an E: token; "row", "accepted", "refused" for JSON)
+    edges = {}                        # fn's short name → the PC_EDGES names reached
+    nonfinite_json = sequence_json = reads = mapped = 0
+    for k, fn, cls, ins, outs in rows:
+        note = notes[k]
+        if "ADR 0002 row 8" in note:
+            fails.append(f"line {k}: an ADR 0002 row 8 note, and perception has no usize: {note[:50]!r}")
+        if fn in PC_FNS:
+            want_cls = PC_FNS[fn][0]
+        elif fn in PC_JSON or fn in gp.kind:
+            want_cls = "A"
+        else:
+            fails.append(f"line {k}: {fn} is not a perception fn")
+            continue
+        if cls != want_cls:
+            fails.append(f"line {k}: {fn} is class {cls}, must be {want_cls}")
+        if not (note.startswith(fn + "(") or note.startswith("ADR 0002 row 16: ")):
+            fails.append(f"line {k}: the note {note[:50]!r} is not a description of the {fn} call")
+        seen.setdefault(fn, set())
+        if fn in gp.kind:
+            if len(outs) != 1:
+                fails.append(f"line {k}: {fn} has {len(outs)} outputs")
+                continue
+            seen[fn].add("row")
+            fails += gp.check(k, fn, ins, outs, note)
+            continue
+        if fn == PC_SD + "from_json":
+            if len(ins) != 1 or not isinstance(ins[0], str) or not ins[0].startswith("s:"):
+                fails.append(f"line {k}: from_json takes one s: document, the row gives {ins}")
+                continue
+            doc = unquote_to_bytes(ins[0][2:])
+            want = serde_read("SignalDetection", doc)
+            reads += 1
+            if len(want) != len(outs) or not all(by_same(a, b) for a, b in zip(want, outs)):
+                fails.append(f"line {k}: from_json({doc[:60]!r}) recorded {outs}, model 2 reads {want}")
+            if want == ["E:Deserialize"]:
+                seen[fn].add("refused")
+                bayan = None
+            else:
+                seen[fn].add("accepted")
+                sequence_json += doc.lstrip(JSON_WS)[:1] == b"["
+                bayan = bayan_refusal(doc)
+            if (bayan is not None) != note.startswith("ADR 0002 row 16"):
+                fails.append(f"line {k}: from_json({doc[:60]!r}): bayan's refusal {bayan!r}, the note {note[:40]!r}")
+            mapped += bayan is not None
+            continue
+        if note.startswith("ADR"):
+            fails.append(f"line {k}: an ADR 0002 note on {fn}: {note[:40]!r}")
+        if fn == PC_SD + "to_json":
+            seen[fn].add("ok")
+            fails += struct_json_fails(k, fields, ins, outs)
+            nonfinite_json += any(isinstance(x, float) and not is_finite_b(bits(x)) for x in ins)
+            continue
+        if len(ins) != 2 or not all(isinstance(x, float) for x in ins):
+            fails.append(f"line {k}: {fn} takes two f64s, the row gives {ins}")
+            continue
+        row = ByRow()
+        try:
+            want = PC_FNS[fn][1](*ins, row)
+            outcome = "ok"
+        except Refusal as r:
+            want = outcome = str(r)
+        except AssertionError as exc:
+            fails.append(f"line {k}: {fn}{tuple(ins)}: {exc}")
+            continue
+        if fn == PC + "SignalDetection::new" and outcome == "ok":
+            want = [dict(zip(PC_RATES, want))[n] for n, _t in fields]          # the fields, in declaration order
+        want = want if isinstance(want, list) else [want]
+        if len(want) != len(outs) or not all(by_same(a, b) for a, b in zip(want, outs)):
+            tok = lambda x: f"f:{bits(x):016x} ({x!r})" if isinstance(x, float) else repr(x)    # noqa: E731
+            fails.append(f"line {k}: {fn}{tuple(ins)} = {[tok(x) for x in outs]}, the model gives "
+                         f"{[tok(x) for x in want]}")
+        seen[fn].add(outcome)
+        name = fn[len(PC):]
+        edges.setdefault(name, set()).update(pc_edges(name, ins, outcome, want[0], row))
+    # Coverage: every fn, each outcome it can have, the edges of PC_EDGES, the struct's JSON and the enum's rows.
+    for fn in list(PC_FNS) + list(PC_JSON) + list(gp.kind):
+        if fn not in seen:
+            fails.append(f"coverage: no {fn} row")
+    for fn, (_c, _m, errs) in PC_FNS.items():
+        missing = ({"ok"} | errs) - seen.get(fn, set())
+        extra = seen.get(fn, set()) - ({"ok"} | errs)
+        if missing:
+            fails.append(f"coverage: {fn} has no row for {sorted(missing)}")
+        if extra:
+            fails.append(f"coverage: {fn} returns {sorted(extra)}, which rust-old/src's code cannot")
+    for name, whats in PC_EDGES.items():
+        for what in whats:
+            if what not in edges.get(name, set()):
+                fails.append(f"coverage: no {name} row with {what}")
+    if not nonfinite_json:
+        fails.append("coverage: no SignalDetection::to_json row with a non-finite field (written null)")
+    for what in ("accepted", "refused"):
+        if what not in seen.get(PC_SD + "from_json", set()):
+            fails.append(f"coverage: SignalDetection::from_json has no {what} row")
+    if not sequence_json:
+        fails.append("coverage: SignalDetection::from_json accepts no sequence form [hit_rate, false_alarm_rate]")
+    fails += gp.coverage()
+    reached = sum(len(set(w) & edges.get(n, set())) for n, w in PC_EDGES.items())
+    read = (f"every fn's text, SignalDetection's fields ({', '.join(n for n, _t in fields)}), GestaltPrinciple's "
+            f"{len(variants)} variants and table, AS241's {len(pl) - len(PC_PROBIT_LITS)} coefficients, probit's "
+            f"`{'`, `'.join(pl[8 * len(PC_ARRAYS):])}` and criterion_c's `-{lits['criterion_c'][0]}` read "
+            f"independently; {reached} of {sum(len(w) for w in PC_EDGES.values())} branch points and check-order "
+            f"cases reached; {reads + gp.reads} documents re-read by model 2, {mapped + gp.mapped} of them bayan's "
+            f"whole-document refusals")
+    return fails, read
+
+
 STD_F64_NAMES = {name for head, name in STD if head == "f64"}
 
 
@@ -5041,6 +5448,11 @@ def main(argv):
             notes = {}
             rows = read_corpus(gold / f"{module}.tsv", module, notes)
             fails, read = check_bayesian(root, rows, notes)
+            detail = f"{len(rows)} rows re-derived ({read})"
+        elif module == "perception":
+            notes = {}
+            rows = read_corpus(gold / f"{module}.tsv", module, notes)
+            fails, read = check_perception(root, rows, notes)
             detail = f"{len(rows)} rows re-derived ({read})"
         elif module == "error":
             fails = check_error(root, rows)
