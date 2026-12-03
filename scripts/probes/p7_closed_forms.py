@@ -12,7 +12,7 @@ worse than a few ulp is a 2.1 candidate.
 
 M2 part 1: psychophysics; part 2: learning; part 3: decision; part 4: irt; part 5: bridge. M3 part 1: cognition;
 part 2: memory; part 3: attention. M4 part 1: bayesian; part 2: perception; part 3: psychometrics. M5 part 1: emotion;
-part 2: stress; part 3: motivation. Each later part adds its module's truths."""
+part 2: stress; part 3: motivation; part 4: social. Each later part adds its module's truths."""
 import ctypes
 import math
 from fractions import Fraction
@@ -36,6 +36,7 @@ from emit import m_memory as MEM  # noqa: E402
 from emit import m_motivation as MOT  # noqa: E402
 from emit import m_perception as PER  # noqa: E402
 from emit import m_psychophysics as PSY  # noqa: E402
+from emit import m_social as SOC  # noqa: E402
 from emit import m_psychometrics as PSM  # noqa: E402
 from emit import m_stress as STR  # noqa: E402
 from emit.model import Refusal  # noqa: E402
@@ -731,6 +732,34 @@ def t_flow(c, s):                                # (1 − |c − s|) · (c + s) 
 def t_gradient(p, b, g):                         # b · (1 + g · p / (1 − p + 1e-6)), the 1e-6 as rustc reads it
     p = Fraction(p)
     _set_frac(0, Fraction(b) * (1 + Fraction(g) * p / (1 - p + Fraction(1e-6))))
+    return None
+
+
+def t_asch(n, u, m, k):                          # max · (1 − e^(−k·n)) · unanimity, the exponent exact
+    _set_frac(1, -Fraction(k) * n); W.op("exp", 1, 1)
+    _m.mpfr_set_ui(B(_REGS[2]), 1, R); W.op("sub", 1, 2, 1)
+    _set_frac(2, Fraction(m) * Fraction(u)); W.op("mul", 0, 1, 2)
+    return None
+
+
+def t_impact(s, n, t):                           # s · n^t at 256 bits
+    W.u(1, n); W.d(2, t); W.op("pow", 1, 1, 2); W.d(2, s); W.op("mul", 0, 1, 2)
+    return None
+
+
+def t_diffusion(s, n, t):                        # s / n^t at 256 bits
+    W.u(1, n); W.d(2, t); W.op("pow", 1, 1, 2); W.d(2, s); W.op("div", 0, 2, 1)
+    return None
+
+
+def t_fae(k, c, d, s, b):                        # field k of (c·(1 − b), d·(1 − b), s), exact
+    v = [Fraction(c), Fraction(d), Fraction(s)][k]
+    _set_frac(0, v * (1 - Fraction(b)) if k < 2 else v)
+    return None
+
+
+def t_comparison(a, b, direction):               # weight · (other − self), exact
+    _set_frac(0, Fraction(SOC.WEIGHT[direction]) * (Fraction(b) - Fraction(a)))
     return None
 
 
@@ -1456,10 +1485,48 @@ def motivation():
         report(name, "a study's range", errs, zt)
 
 
+MODEL_SOCIAL = {
+    "asch_conformity": (SOC.asch_conformity, t_asch),
+    "social_impact": (SOC.social_impact, t_impact),
+    "social_impact_diffusion": (SOC.social_impact_diffusion, t_diffusion),
+    "fundamental_attribution_error.consensus": (lambda *a: SOC.fundamental_attribution_error(*a)[0],
+                                                lambda *a: t_fae(0, *a)),
+    "social_comparison_shift": (SOC.social_comparison_shift, t_comparison),
+}
+
+
+def social():
+    import random
+    g = random.Random(0x70CF)
+    n = 5000
+
+    def u(lo, hi):                                 # full 53-bit significands
+        return g.uniform(lo, hi) * 0.7853981633974483 / 0.7853981633974484
+
+    def cmp_case():
+        a, b = u(0, 10), u(0, 10)
+        return (a, b, "Upward" if b >= a else "Downward")
+
+    study = {
+        "asch_conformity": [((g.randint(1, 20), u(0, 1), u(0, 0.5), u(0.1, 2)), None) for _ in range(n)],
+        "social_impact": [((u(0, 20), g.randint(1, 100), u(0.05, 1)), None) for _ in range(n)],
+        "social_impact_diffusion": [((u(0, 20), g.randint(1, 100), u(0.05, 1)), None) for _ in range(n)],
+        "fundamental_attribution_error.consensus": [((u(0, 1), u(0, 1), u(0, 1), u(0, 1)), None) for _ in range(n)],
+        "social_comparison_shift": [(cmp_case(), None) for _ in range(n)],
+    }
+    for name in MODEL_SOCIAL:
+        errs, zt = measure(name, study[name], MODEL_SOCIAL)
+        report(name, "a study's range", errs, zt)
+    # Asch near a zero group effect: 1 − e^(−k·n) for a small k·n cancels, as burnout_risk's does
+    tiny = [((1, 1.0, 0.37, 10.0 ** -e), None) for e in range(1, 300, 4)]
+    errs, zt = measure("asch_conformity", tiny, MODEL_SOCIAL)
+    report("asch_conformity", "k = 10^-e, n = 1 (sweep)", errs, zt)
+
+
 MODULES = {"psychophysics": psychophysics, "learning": learning, "decision": decision, "irt": irt, "bridge": bridge,
            "cognition": cognition, "memory": memory, "attention": attention, "bayesian": bayesian,
            "perception": perception, "psychometrics": psychometrics, "emotion": emotion, "stress": stress,
-           "motivation": motivation}
+           "motivation": motivation, "social": social}
 
 
 def main(argv):

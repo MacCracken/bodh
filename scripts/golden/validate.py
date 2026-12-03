@@ -77,6 +77,22 @@ Written apart from gen.py on purpose, with other methods wherever there is a cho
   each flow threshold at and one ulp below it and NaN, the signed zeros and overflows of the sums, and the summation
   orders a mis-port could change; BasicNeeds' and TaskValue's texts and documents are checked as cognition's structs',
   NeedType's, MotivationType's and FlowChannel's rows by UnitEnumRows.
+  social's fns are matched likewise, the private validate_impact_exponent too, error.rs's validators and finite_result
+  and math.rs's exp and powf shims, every float literal read there (the range bounds, the exponent's bound,
+  social_impact's `Ok(0.0)`, kelley_attribution's three thresholds, fundamental_attribution_error's `1.0`s, the
+  comparison's consistency bounds and its three weights arm by arm, the validators' `0.0`s); each fn's checks, the
+  helper's expanded in place, parsed in text order from its transcription and compared with a reading by eye;
+  `math::exp` and `math::powf` MPFR's, `usize as f64` usize_as_f64 (the ADR 0002 row 8 notes exactly on the usizes at
+  or past 2^63). The rows must reach every refusal and check-order pair, both ends of each range (±0.0 included) and
+  of the exponent's (0, 1], num_sources 0 (Ok, the literal, after both validators) against num_targets 0 (refused),
+  the usizes 2^53, 2^53 + 1, 2^63 − 1, 2^63 and 2^64 − 1 with a truncating conversion told apart, exp's exact 1,
+  rounding to 1, underflow and the overflowing exponent, powf's exact and inexact values and its difference from
+  exp(t · ln N), finite_result firing and not, kelley_attribution's 27 classes of the three fields (below, at or
+  above 0.5, NaN) and each threshold at and one ulp below, the comparison's direction at equal abilities, every pair
+  of signed zeros, one ulp either side and overflowing differences (InvalidParameter against the direction,
+  ComputationError along it), and the associations a mis-port could change; CovariationInfo's text and documents are
+  checked as cognition's structs', AttributionType's and ComparisonDirection's rows by UnitEnumRows, and the
+  `bhava: attribution_type; ` notes must sit on kelley_attribution rows whose scores lie in [0, 1].
 
 Every module's rows are also checked for format: header, row count, classes, and the class each fn must have."""
 import itertools
@@ -92,7 +108,7 @@ import mpfr_ref  # noqa: E402
 
 MODULES = ["constants", "math", "error", "json", "psychophysics", "learning", "decision", "irt", "bridge",
            "cognition", "memory", "attention", "bayesian", "perception", "psychometrics", "emotion", "stress",
-           "motivation"]
+           "motivation", "social"]
 U64 = (1 << 64) - 1
 
 # ── tokens ──
@@ -9274,6 +9290,1214 @@ def check_motivation(root, rows, notes):
     return fails, read
 
 
+# social.rs, one fn each, its private validate_impact_exponent too: comparisons by f_cmp on the bit patterns (IEEE
+# 754's: false when either side is NaN, −0.0 equal to +0.0), every `+ − × ÷` exact and rounded once in the source's
+# association, Rust's unary `-x` a sign flip (neg) binding tighter than `as`, which binds tighter than `*`: `-k *
+# group_size as f64` is `(−k) · (group_size as f64)`, `max_conformity * size_effect * unanimity` is `(max_conformity ·
+# size_effect) · unanimity`; `usize as f64` rounded once to nearest, ties to even (usize_as_f64: 2^53 + 1 → 2^53, 2^64
+# − 1 → 2^64); `math::exp` and `math::powf` MPFR's correctly rounded exp and pow of their binary64 arguments (ADR 0003);
+# `RangeInclusive::contains` `lo <= x && x <= hi` by f_cmp (−0.0 inside [0.0, 1.0]). social_from_source matches each
+# fn's whole text, signature to closing brace, token for token against rust-old/src (strings blank), error.rs's
+# validators, `invalid`, `not_finite` and `finite_result`, and math.rs's exp and powf shims likewise, reading there, as
+# LITERAL placeholders, every float literal the model uses: the range bounds, asch_conformity's `1.0`,
+# social_impact's `Ok(0.0)`, the impact exponent's upper bound, kelley_attribution's three thresholds,
+# fundamental_attribution_error's two `1.0`s, social_comparison_shift's two consistency bounds and its three weights
+# (each `match direction` arm named, so the arms are the source's), and the validators' `0.0`s. Each fn's checks
+# (validator calls, `validate_impact_exponent(x)?` expanded from that fn's own text, `if !(lo..=hi).contains(&x)`,
+# `if x > hi`, `if n == 0 { return Err … }`) are parsed in text order from the transcription (SO_CHECKS), so the
+# model's check order is the text's.
+# Facts of 1.1.0's text the model keeps (asserted on every row): asch_conformity's exponent is ≤ 0 or −0.0 or −inf,
+# never NaN (k finite and positive, group_size as f64 finite), so size_effect lies in [0, 1] and the result is finite:
+# no finite_result is needed and none is called; social_impact's `num_sources == 0` returns the literal after both
+# validators, so a −0.0 strength with no sources is +0.0 and an invalid argument with no sources is refused;
+# powf(N, t) for N ≥ 1 and t in (0, 1] lies in [1, N], so social_impact's product cannot be NaN (finite_result fires
+# only on overflow to +inf) and social_impact_diffusion's quotient cannot overflow (it has no finite_result);
+# kelley_attribution and fundamental_attribution_error validate no field of CovariationInfo, so NaN, ±inf and values
+# outside [0, 1] flow through (a NaN consistency passes `< 0.5` and goes on; inf × (1.0 − 1.0) is NaN);
+# social_comparison_shift's raw_diff of two finite abilities is NaN never, ±inf on overflow, and zero only when they are
+# equal (x − x is +0.0, −0.0 − +0.0 is −0.0), and the direction check runs before finite_result, so an overflowing
+# raw_diff against the direction is InvalidParameter, along it ComputationError; |weight| < 1, so the product
+# overflows only when raw_diff does.
+
+SO = "social::"
+SO_SRC = {}             # filled by check_social: SO_LITS' and SO_ERROR_LITS' names → their values; "texts" their texts
+SO_LIT = ("id", "LITERAL")      # in an SO_SOURCE text, a placeholder for one float literal, read from the source
+SO_INFO = ("consensus", "distinctiveness", "consistency")      # CovariationInfo's fields, in the model's order
+SO_CONSISTENT = (("Upward", ">="), ("Downward", "<="), ("Lateral", None))  # `let consistent = match direction`, in order
+SO_WEIGHTS = ("Upward", "Lateral", "Downward")                  # `let weight = match direction`, in text order
+SO_KELLEY = ("Circumstantial", "External", "Internal")          # kelley_attribution's results, in text order
+SO_RAISE = 'return Err(BodhError::InvalidParameter("".into(),));'
+SO_RAISE_FMT = 'return Err(BodhError::InvalidParameter(alloc::format!("")));'
+SO_SOURCE = {  # fn: its whole text as 1.1.0 writes it (strings blank); validate_impact_exponent first (its checks are
+    # expanded into its callers')
+    "validate_impact_exponent": """fn validate_impact_exponent(exponent: f64) -> Result<()> {
+        validate_positive(exponent, "")?;
+        if exponent > LITERAL { """ + SO_RAISE_FMT + """ }
+        Ok(()) }""",
+    "asch_conformity": """pub fn asch_conformity(group_size: usize, unanimity: f64, max_conformity: f64, k: f64,)
+            -> Result<f64> {
+        validate_finite(unanimity, "")?;
+        validate_finite(max_conformity, "")?;
+        validate_positive(k, "")?;
+        if !(LITERAL..=LITERAL).contains(&unanimity) { """ + SO_RAISE + """ }
+        if !(LITERAL..=LITERAL).contains(&max_conformity) { """ + SO_RAISE + """ }
+        let size_effect = LITERAL - math::exp(-k * group_size as f64);
+        Ok(max_conformity * size_effect * unanimity) }""",
+    "social_impact": """pub fn social_impact(source_strength: f64, num_sources: usize, exponent: f64) -> Result<f64> {
+        validate_non_negative(source_strength, "")?;
+        validate_impact_exponent(exponent)?;
+        if num_sources == 0 { return Ok(LITERAL); }
+        finite_result(source_strength * math::powf(num_sources as f64, exponent), "",) }""",
+    "social_impact_diffusion": """pub fn social_impact_diffusion(total_impact: f64, num_targets: usize, exponent: f64,)
+            -> Result<f64> {
+        validate_non_negative(total_impact, "")?;
+        validate_impact_exponent(exponent)?;
+        if num_targets == 0 { """ + SO_RAISE + """ }
+        Ok(total_impact / math::powf(num_targets as f64, exponent)) }""",
+    "kelley_attribution": """pub fn kelley_attribution(info: &CovariationInfo) -> AttributionType {
+        if info.consistency < LITERAL { return AttributionType::""" + SO_KELLEY[0] + """; }
+        if info.consensus >= LITERAL && info.distinctiveness >= LITERAL { AttributionType::""" + SO_KELLEY[1] + """ }
+        else { AttributionType::""" + SO_KELLEY[2] + """ } }""",
+    "fundamental_attribution_error": """pub fn fundamental_attribution_error(info: &CovariationInfo, bias: f64)
+            -> Result<CovariationInfo> {
+        validate_finite(bias, "")?;
+        if !(LITERAL..=LITERAL).contains(&bias) { return Err(BodhError::InvalidParameter("".into())); }
+        Ok(CovariationInfo { consensus: info.consensus * (LITERAL - bias),
+            distinctiveness: info.distinctiveness * (LITERAL - bias), consistency: info.consistency, }) }""",
+    "social_comparison_shift": """pub fn social_comparison_shift(self_ability: f64, other_ability: f64,
+            direction: ComparisonDirection,) -> Result<f64> {
+        validate_finite(self_ability, "")?;
+        validate_finite(other_ability, "")?;
+        let raw_diff = other_ability - self_ability;
+        let consistent = match direction {"""
+                               + "".join(f"ComparisonDirection::{v} => raw_diff {op} LITERAL," if op else
+                                         f"ComparisonDirection::{v} => true," for v, op in SO_CONSISTENT) + """};
+        if !consistent { """ + SO_RAISE_FMT + """ }
+        let weight = match direction {""" + "".join(f"ComparisonDirection::{v} => -LITERAL," for v in SO_WEIGHTS)
+                               + """};
+        finite_result(weight * raw_diff, "") }""",
+}
+SO_LITS = {  # fn: the names of its LITERAL placeholders, in text order
+    "validate_impact_exponent": ("exponent_hi",),
+    "asch_conformity": ("unanimity_lo", "unanimity_hi", "max_lo", "max_hi", "size_one"),
+    "social_impact": ("zero_sources",), "social_impact_diffusion": (),
+    "kelley_attribution": ("consistency_cut", "consensus_cut", "distinctiveness_cut"),
+    "fundamental_attribution_error": ("bias_lo", "bias_hi", "one_consensus", "one_distinctiveness"),
+    "social_comparison_shift": tuple(f"consistent {v}" for v, op in SO_CONSISTENT if op)
+                               + tuple(f"weight {v}" for v in SO_WEIGHTS),
+}
+SO_USE = ("use crate::math; use serde::{Deserialize, Serialize}; use crate::error::{BodhError, Result, finite_result, "
+          "validate_finite, validate_non_negative, validate_positive,};")
+SO_ERROR_SOURCE = {  # error.rs's fns social calls, from `fn` (their `pub(crate)` aside) to the closing brace
+    "invalid": """fn invalid(name: &str, requirement: &str, value: f64) -> BodhError {
+        BodhError::InvalidParameter(format!("")) }""",
+    "validate_finite": """fn validate_finite(value: f64, name: &str) -> Result<()> {
+        if value.is_finite() { Ok(()) } else { Err(invalid(name, "", value)) } }""",
+    "validate_positive": """fn validate_positive(value: f64, name: &str) -> Result<()> {
+        validate_finite(value, name)?;
+        if value > LITERAL { Ok(()) } else { Err(invalid(name, "", value)) } }""",
+    "validate_non_negative": """fn validate_non_negative(value: f64, name: &str) -> Result<()> {
+        validate_finite(value, name)?;
+        if value >= LITERAL { Ok(()) } else { Err(invalid(name, "", value)) } }""",
+    "not_finite": """fn not_finite(name: &str, value: f64) -> BodhError {
+        BodhError::ComputationError(format!("")) }""",
+    "finite_result": """fn finite_result(value: f64, name: &str) -> Result<f64> {
+        if value.is_finite() { Ok(value) } else { Err(not_finite(name, value)) } }""",
+}
+SO_ERROR_LITS = {"invalid": (), "validate_finite": (), "validate_positive": ("pos_lo",),
+                 "validate_non_negative": ("nn_lo",), "not_finite": (), "finite_result": ()}
+SO_MATH_SOURCE = (  # math.rs's shims social calls: exp's and powf's invocations, the macro's fn and its 1- and 2-arg arms
+    "std_or_libm!( exp(x) => exp / exp );",
+    "std_or_libm!( powf(x, y) => powf / pow );",
+    """pub(crate) fn $name($($arg: f64),+) -> f64 { #[cfg(feature = "")] { std_or_libm!(@std $method $($arg),+) }
+        #[cfg(not(feature = ""))] { libm::$libm($($arg),+) } }""",
+    "(@std $method:ident $x:ident) => { $x.$method() };",
+    "(@std $method:ident $x:ident, $y:ident) => { $x.$method($y) };",
+)
+SO_PUB = {"asch_conformity", "social_impact", "social_impact_diffusion", "kelley_attribution",
+          "fundamental_attribution_error", "social_comparison_shift"}
+SO_VALIDATORS = {  # a validator call → its atomic tests (test, the bound literal's name), in error.rs's order
+    "validate_finite": [("finite", None)],
+    "validate_positive": [("finite", None), ("positive", "pos_lo")],
+    "validate_non_negative": [("finite", None), ("non-negative", "nn_lo")],
+}
+SO_CHECKS = {}          # fn: [(argument, test, bound names)] in text order; tests finite, positive, non-negative,
+# range ((lo, hi), inclusive), at most (`if x > hi` refused), nonzero (`if n == 0 { return Err … }`)
+
+
+def so_checks(text, names):
+    """The atomic tests of a transcription, in text order (see SO_CHECKS); `names` its LITERALs' names."""
+    toks, out = lex(text), []
+    lit_at = lambda i: sum(1 for t in toks[:i] if t == SO_LIT)                          # noqa: E731
+    for i in range(len(toks) - 1):
+        t = toks[i]
+        if t[0] == "id" and t[1] in SO_VALIDATORS and toks[i + 1] == ("p", "("):
+            assert toks[i + 2][0] == "id" and toks[i + 3:i + 8] == [("p", ","), ("str", ""), ("p", ")"), ("p", "?"),
+                                                                    ("p", ";")], toks[i:i + 8]
+            out += [(toks[i + 2][1], test, b) for test, b in SO_VALIDATORS[t[1]]]
+        elif t == ("id", "validate_impact_exponent") and toks[i - 1] != ("id", "fn"):
+            assert toks[i + 1] == ("p", "(") and toks[i + 2][0] == "id" \
+                and toks[i + 3:i + 6] == [("p", ")"), ("p", "?"), ("p", ";")], toks[i:i + 6]
+            out += [(toks[i + 2][1], test, b) for _x, test, b in SO_CHECKS["validate_impact_exponent"]]
+        elif toks[i:i + 4] == [("id", "if"), ("p", "!"), ("p", "("), SO_LIT]:
+            assert toks[i + 4:i + 8] == [("p", "."), ("p", "."), ("p", "="), SO_LIT], toks[i:i + 8]
+            assert toks[i + 8:i + 13] == [("p", ")"), ("p", "."), ("id", "contains"), ("p", "("), ("p", "&")] \
+                and toks[i + 13][0] == "id" and toks[i + 14] == ("p", ")"), toks[i + 8:i + 15]
+            n = lit_at(i)
+            out.append((toks[i + 13][1], "range", (names[n], names[n + 1])))
+        elif t == ("id", "if") and toks[i + 1][0] == "id" and toks[i + 2] == ("p", ">") and toks[i + 3] == SO_LIT:
+            assert toks[i + 4:i + 7] == [("p", "{"), ("id", "return"), ("id", "Err")], toks[i:i + 7]
+            out.append((toks[i + 1][1], "at most", names[lit_at(i + 3)]))
+        elif t == ("id", "if") and toks[i + 1][0] == "id" and toks[i + 2:i + 5] == [("p", "="), ("p", "="),
+                                                                                    ("num", "0")]:
+            assert toks[i + 5:i + 7] == [("p", "{"), ("id", "return")], toks[i:i + 7]
+            if toks[i + 7] == ("id", "Err"):
+                out.append((toks[i + 1][1], "nonzero", None))
+            else:
+                assert toks[i + 7:i + 9] == [("id", "Ok"), ("p", "(")], toks[i:i + 9]
+    return out
+
+
+def social_from_source(root):
+    """From rust-old/src/social.rs's library code, with lex: the `use` lines that open it (SO_USE); its items, which must
+    be the struct CovariationInfo, the enums AttributionType and ComparisonDirection, no impl, const or static, and
+    exactly the fns of SO_SOURCE; each found once and equal token for token to its text, SO_LIT matching one float
+    literal, read there; CovariationInfo's fields (struct_fields) and both enums' variants (unit_enum_from_source, no
+    table). Also error.rs's `invalid`, `not_finite`, the validators and finite_result, token for token, their bounds
+    read, and math.rs's exp and powf shims. Returns (the pub fns, {SO_LITS / SO_ERROR_LITS name: the literal's text},
+    the fields, {enum: variants})."""
+    toks = library_tokens(root, "social")
+    want = lex(SO_USE)
+    assert toks[:len(want)] == want, f"the use lines: {' '.join(v for _k, v in toks[:len(want)])}"
+    for item in ("const", "static", "trait", "macro_rules", "type", "mod", "unsafe", "impl"):
+        assert ("id", item) not in toks, f"a `{item}` in social.rs"
+    after = lambda kw: [toks[i + 1][1] for i in range(len(toks) - 1) if toks[i] == ("id", kw)]     # noqa: E731
+    assert after("struct") == ["CovariationInfo"], f"the structs {after('struct')}"
+    assert after("enum") == ["AttributionType", "ComparisonDirection"], f"the enums {after('enum')}"
+    assert sorted(after("fn")) == sorted(SO_SOURCE), f"the fns {after('fn')}"
+    pub, lits = pub_fns(toks), {}
+    SO_CHECKS.clear()
+    for name, text in SO_SOURCE.items():
+        _b, e = fn_body(toks, name)
+        k = next(i for i in range(len(toks) - 1) if toks[i] == ("id", "fn") and toks[i + 1] == ("id", name))
+        k -= toks[k - 1] == ("id", "pub")
+        texts = em_match_text(toks, k, e, text, name)
+        assert len(texts) == len(SO_LITS[name]), f"{name}: {len(texts)} literals"
+        lits.update(zip(SO_LITS[name], texts))
+        SO_CHECKS[name] = so_checks(text, SO_LITS[name])
+    etoks = library_tokens(root, "error")
+    for name, text in SO_ERROR_SOURCE.items():
+        _b, e = fn_body(etoks, name)
+        k = next(i for i in range(len(etoks) - 1) if etoks[i] == ("id", "fn") and etoks[i + 1] == ("id", name))
+        texts = em_match_text(etoks, k, e, text, f"error.rs's {name}")
+        assert len(texts) == len(SO_ERROR_LITS[name]), f"error.rs's {name}: {len(texts)} literals"
+        lits.update(zip(SO_ERROR_LITS[name], texts))
+    mtoks = library_tokens(root, "math")
+    for text in SO_MATH_SOURCE:
+        pat = lex(text)
+        hits = [i for i in range(len(mtoks) - len(pat) + 1) if mtoks[i:i + len(pat)] == pat]
+        assert len(hits) == 1, f"math.rs: `{text}` found {len(hits)} times"
+    fields = struct_fields(toks, "CovariationInfo")
+    enums = {n: unit_enum_from_source(root, "social", n, None)[0] for n in ("AttributionType", "ComparisonDirection")}
+    return pub, lits, fields, enums
+
+
+def so_validate(fn, vals, row):
+    """The fn's atomic tests in the text's order (SO_CHECKS); `row.step` names the test, `<argument> <test>`."""
+    L = SO_SRC
+    for x, test, b in SO_CHECKS[fn]:
+        v = vals[x]
+        row.step = f"{x} {test}"
+        if test == "finite":
+            v_finite(v)
+        elif test == "positive":
+            if not f_cmp(v, ">", L[b]):
+                raise Refusal(IP)
+        elif test == "non-negative":
+            if not f_cmp(v, ">=", L[b]):
+                raise Refusal(IP)
+        elif test == "range":
+            if not (f_cmp(L[b[0]], "<=", v) and f_cmp(v, "<=", L[b[1]])):
+                raise Refusal(IP)
+        elif test == "at most":
+            if f_cmp(v, ">", L[b]):
+                raise Refusal(IP)
+        elif test == "nonzero":
+            if v & U64 == 0:
+                raise Refusal(IP)
+        else:
+            raise AssertionError(f"{fn}: an unknown test {test}")
+
+
+def so_asch_conformity(n, u, m, k, row):
+    """The checks, then `size_effect = 1.0 - exp((−k) · (group_size as f64))` and `(max_conformity · size_effect) ·
+    unanimity`."""
+    so_validate("asch_conformity", {"group_size": n, "unanimity": u, "max_conformity": m, "k": k}, row)
+    row.step = "ok"
+    nf = usize_as_f64(n)
+    arg = ieee_mul(neg(k), nf)
+    ex = exp(arg)
+    se = ieee_sub(SO_SRC["size_one"], ex)
+    p = ieee_mul(m, se)
+    out = ieee_mul(p, u)
+    row.info.update(nf=nf, arg=arg, ex=ex, se=se, p=p)
+    if arg != arg or f_cmp(arg, ">", 0.0) or not (f_cmp(0.0, "<=", se) and f_cmp(se, "<=", 1.0)) \
+            or not is_finite_b(bits(out)):
+        raise AssertionError(f"asch_conformity: the exponent {arg!r}, size_effect {se!r} or the result {out!r} left "
+                             f"its range")
+    return out
+
+
+def so_social_impact(s, n, e, row):
+    """validate_non_negative(source_strength), validate_impact_exponent(exponent), `num_sources == 0` → Ok(the
+    literal), then finite_result(`source_strength * powf(num_sources as f64, exponent)`)."""
+    so_validate("social_impact", {"source_strength": s, "num_sources": n, "exponent": e}, row)
+    if n & U64 == 0:
+        row.step = "ok"
+        row.info.update(zero=True)
+        return SO_SRC["zero_sources"]
+    nf = usize_as_f64(n)
+    pw = powf(nf, e)
+    prod = ieee_mul(s, pw)
+    row.info.update(zero=False, nf=nf, pw=pw, prod=prod)
+    if not (f_cmp(1.0, "<=", pw) and f_cmp(pw, "<=", nf)) or prod != prod:
+        raise AssertionError(f"social_impact: powf {pw!r} outside [1, N] or a NaN product {prod!r}")
+    row.step = "finite_result"
+    out = finite_result(prod)
+    row.step = "ok"
+    return out
+
+
+def so_social_impact_diffusion(t, n, e, row):
+    """validate_non_negative(total_impact), validate_impact_exponent(exponent), `num_targets == 0` refused, then
+    `total_impact / powf(num_targets as f64, exponent)`; no finite_result."""
+    so_validate("social_impact_diffusion", {"total_impact": t, "num_targets": n, "exponent": e}, row)
+    row.step = "ok"
+    nf = usize_as_f64(n)
+    pw = powf(nf, e)
+    out = ieee_div(t, pw)
+    row.info.update(nf=nf, pw=pw)
+    if not (f_cmp(1.0, "<=", pw) and f_cmp(pw, "<=", nf)) or not is_finite_b(bits(out)):
+        raise AssertionError(f"social_impact_diffusion: powf {pw!r} outside [1, N] or the quotient {out!r} not finite")
+    return out
+
+
+def so_kelley_attribution(cons, dist, consist, row):
+    """`if consistency < 0.5 { Circumstantial }`, then `if consensus >= 0.5 && distinctiveness >= 0.5 { External } else
+    { Internal }`, by f_cmp (a NaN fails every comparison)."""
+    L = SO_SRC
+    if f_cmp(consist, "<", L["consistency_cut"]):
+        v = SO_KELLEY[0]
+    elif f_cmp(cons, ">=", L["consensus_cut"]) and f_cmp(dist, ">=", L["distinctiveness_cut"]):
+        v = SO_KELLEY[1]
+    else:
+        v = SO_KELLEY[2]
+    return f"e:AttributionType.{v}"
+
+
+def so_fundamental_attribution_error(cons, dist, consist, bias, row):
+    """validate_finite(bias), `!(0.0..=1.0).contains(&bias)` refused, then `consensus * (1.0 - bias)`,
+    `distinctiveness * (1.0 - bias)` and consistency as it is: [consensus, distinctiveness, consistency]."""
+    so_validate("fundamental_attribution_error", {"bias": bias}, row)
+    row.step = "ok"
+    L = SO_SRC
+    fc = ieee_sub(L["one_consensus"], bias)
+    fd = ieee_sub(L["one_distinctiveness"], bias)
+    row.info.update(fc=fc, fd=fd)
+    return [ieee_mul(cons, fc), ieee_mul(dist, fd), consist]
+
+
+def so_social_comparison_shift(s, o, d, row):
+    """Both validate_finite, `raw_diff = other_ability - self_ability`, the direction's consistency test (`>= 0.0`,
+    `<= 0.0` or true), then finite_result(`weight * raw_diff`), the weight the arm's negated literal."""
+    so_validate("social_comparison_shift", {"self_ability": s, "other_ability": o}, row)
+    L = SO_SRC
+    raw = ieee_sub(o, s)
+    op = dict(SO_CONSISTENT)[d]
+    consistent = True if op is None else f_cmp(raw, op, L[f"consistent {d}"])
+    row.info.update(raw=raw, consistent=consistent)
+    if raw != raw:
+        raise AssertionError(f"social_comparison_shift: a NaN raw_diff from finite abilities {s!r}, {o!r}")
+    row.step = "direction"
+    if not consistent:
+        raise Refusal(IP)
+    w = neg(L[f"weight {d}"])
+    shift = ieee_mul(w, raw)
+    row.info.update(w=w, shift=shift)
+    row.step = "finite_result"
+    out = finite_result(shift)
+    row.step = "ok"
+    return out
+
+
+SO_FNS = {  # fn: (class, input shape, model, the error variants it can return); shapes: u a usize, f an f64, I
+    # CovariationInfo's three fields in declaration order (read from the source), d a ComparisonDirection
+    SO + "asch_conformity": ("C", "ufff", so_asch_conformity, {IP}),
+    SO + "social_impact": ("C", "fuf", so_social_impact, {IP, CE}),
+    SO + "social_impact_diffusion": ("C", "fuf", so_social_impact_diffusion, {IP}),
+    SO + "kelley_attribution": ("A", "I", so_kelley_attribution, set()),
+    SO + "fundamental_attribution_error": ("B", "If", so_fundamental_attribution_error, {IP}),
+    SO + "social_comparison_shift": ("B", "ffd", so_social_comparison_shift, {IP, CE}),
+}
+SO_JSON = {SO + "CovariationInfo::to_json": "A", SO + "CovariationInfo::from_json": "A"}
+SO_ENUMS = ("AttributionType", "ComparisonDirection")
+SO_ARGS = {  # fn: its arguments' names, in the model's order (also the signature's, CovariationInfo's fields aside)
+    "asch_conformity": ("group_size", "unanimity", "max_conformity", "k"),
+    "social_impact": ("source_strength", "num_sources", "exponent"),
+    "social_impact_diffusion": ("total_impact", "num_targets", "exponent"),
+    "kelley_attribution": SO_INFO, "fundamental_attribution_error": SO_INFO + ("bias",),
+    "social_comparison_shift": ("self_ability", "other_ability", "direction"),
+}
+SO_USIZE = {"asch_conformity": "group_size", "social_impact": "num_sources", "social_impact_diffusion": "num_targets"}
+SO_CHECKED = ("asch_conformity", "social_impact", "social_impact_diffusion", "fundamental_attribution_error",
+              "social_comparison_shift")
+SO_TESTS = {  # fn: 1.1.0's own test calls (social.rs's mod tests), each with its assertion on the result; an int is a
+    # usize, a text a float literal, a capitalised word a ComparisonDirection; CovariationInfo in SO_INFO's order
+    "asch_conformity": [
+        ((3, "1.0", "0.37", "0.3"), lambda o: o > so_call("asch_conformity", (1, "1.0", "0.37", "0.3"))),
+        ((1, "1.0", "0.37", "0.3"), lambda o: o < so_call("asch_conformity", (3, "1.0", "0.37", "0.3"))),
+        ((5, "1.0", "0.37", "0.3"), lambda o: abs(so_call("asch_conformity", (20, "1.0", "0.37", "0.3")) - o) < 0.1),
+        ((20, "1.0", "0.37", "0.3"), lambda o: abs(o - so_call("asch_conformity", (5, "1.0", "0.37", "0.3"))) < 0.1),
+        ((5, "0.5", "0.37", "0.3"), lambda o: o < so_call("asch_conformity", (5, "1.0", "0.37", "0.3"))),
+        ((0, "1.0", "0.37", "0.3"), lambda o: abs(o) < 1e-10),
+        ((4, "1.0", "0.37", "0.3"), lambda o: 0.2 < o < 0.37)],
+    "social_impact": [
+        (("10.0", 4, "0.5"), lambda o: abs(o - 20.0) < 1e-10), (("10.0", 0, "0.5"), lambda o: abs(o) < 1e-10),
+        (("1.0", 3, "0.5"), lambda o: o - so_call("social_impact", ("1.0", 1, "0.5"))
+         > so_call("social_impact", ("1.0", 10, "0.5")) - so_call("social_impact", ("1.0", 8, "0.5"))),
+        (("1.0", 1, "0.5"), lambda o: isinstance(o, float)), (("1.0", 8, "0.5"), lambda o: isinstance(o, float)),
+        (("1.0", 10, "0.5"), lambda o: isinstance(o, float)),
+        (("1.0", 4, "-2.0"), lambda o: o == IP), (("1.0", 4, "1.5"), lambda o: o == IP),
+        (("-1.0", 4, "0.5"), lambda o: o == IP)],
+    "social_impact_diffusion": [  # test_social_impact_diffusion's total is social_impact(10.0, 4, 0.5) = 20.0 exactly
+        (("20.0", 1, "0.5"), lambda o: o > so_call("social_impact_diffusion", ("20.0", 4, "0.5"))),
+        (("20.0", 4, "0.5"), lambda o: abs(o - 10.0) < 1e-12), (("20.0", 4, "0.0"), lambda o: o == IP)],
+    "kelley_attribution": [
+        (("0.9", "0.9", "0.9"), lambda o: o == "e:AttributionType.External"),
+        (("0.1", "0.1", "0.9"), lambda o: o == "e:AttributionType.Internal"),
+        (("0.9", "0.9", "0.1"), lambda o: o == "e:AttributionType.Circumstantial"),
+        (("0.1", "0.9", "0.1"), lambda o: o == "e:AttributionType.Circumstantial")],
+    "fundamental_attribution_error": [
+        (("0.9", "0.9", "0.9", "1.0"), lambda o: so_kelley_attribution(*o, ByRow()) == "e:AttributionType.Internal"),
+        (("0.9", "0.9", "0.9", "0.0"), lambda o: abs(o[0] - 0.9) < 1e-10)],
+    "social_comparison_shift": [
+        (("5.0", "8.0", "Upward"), lambda o: o < 0.0), (("5.0", "3.0", "Downward"), lambda o: o > 0.0),
+        (("5.0", "5.0", "Lateral"), lambda o: abs(o) < 1e-10), (("5.0", "3.0", "Upward"), lambda o: o == IP),
+        (("3.0", "5.0", "Downward"), lambda o: o == IP), (("5.0", "3.0", "Lateral"), lambda o: isinstance(o, float))],
+}
+
+
+def so_value(t):
+    """A SO_TESTS argument as the model takes it."""
+    if isinstance(t, int):
+        return t
+    if t[:1].isalpha():
+        return t
+    return neg(lit_f64(t[1:])) if t.startswith("-") else lit_f64(t)
+
+
+def so_call(name, texts):
+    """The model's result (or refusal token) on a SO_TESTS argument list."""
+    try:
+        return SO_FNS[SO + name][2](*[so_value(t) for t in texts], ByRow())
+    except Refusal as r:
+        return str(r)
+
+
+def so_check_names(fn):
+    """The refusal, boundary and check-order names of a fn's atomic tests (SO_CHECKS): each test refusing with a later
+    test of another argument failing too, and each such pair whose argument comes earlier in the signature."""
+    out, checks, T = [], SO_CHECKS[fn], SO_SRC["texts"]
+    for x, test, b in checks:
+        if test == "finite":
+            out += [f"{x} {k} refused" for k in EM_KINDS]
+        elif test == "positive":
+            out += [f"{x} +0.0 refused", f"{x} -0.0 refused", f"{x} < 0 refused", f"{x} the least subnormal accepted"]
+        elif test == "non-negative":
+            out += [f"{x} < 0 refused", f"{x} the greatest negative subnormal refused", f"{x} -0.0 accepted",
+                    f"{x} +0.0 accepted"]
+        elif test == "range":
+            lt, ht = T[b[0]], T[b[1]]
+            out += [f"{x} < {lt} refused", f"{x} one ulp below {lt} refused", f"{x} exactly {lt} accepted",
+                    f"{x} one ulp above {lt} accepted", f"{x} one ulp below {ht} accepted",
+                    f"{x} exactly {ht} accepted", f"{x} one ulp above {ht} refused", f"{x} > {ht} refused"]
+            if bits(SO_SRC[b[0]]) == 0:
+                out.append(f"{x} -0.0 accepted")
+        elif test == "at most":
+            ht = T[b]
+            out += [f"{x} exactly {ht} accepted", f"{x} one ulp below {ht} accepted", f"{x} one ulp above {ht} refused",
+                    f"{x} > {ht} refused"]
+        elif test == "nonzero":
+            out.append(f"{x} 0 refused")
+    order = SO_ARGS[fn]
+    for i, (x, t, _b) in enumerate(checks):
+        later = [(y, u) for y, u, _c in checks[i + 1:] if y != x]
+        out += [f"refused by {x} {t} with a later check failing"] if later else []
+        out += [f"refused by {x} {t} before {y} {u}, which fails too" for y, u in later
+                if order.index(y) < order.index(x)]
+    return list(dict.fromkeys(out))
+
+
+def so_fails(test, b, v):
+    """Whether atomic test `test` refuses v on its own (a sign, range or bound test only on a finite v)."""
+    L = SO_SRC
+    if test == "nonzero":
+        return v & U64 == 0
+    if test == "finite":
+        return not is_finite_b(bits(v))
+    if not is_finite_b(bits(v)):
+        return False
+    if test == "positive":
+        return not f_cmp(v, ">", L[b])
+    if test == "non-negative":
+        return not f_cmp(v, ">=", L[b])
+    if test == "range":
+        return not (f_cmp(L[b[0]], "<=", v) and f_cmp(v, "<=", L[b[1]]))
+    return f_cmp(v, ">", L[b])
+
+
+def so_check_edges(fn, vals, outcome, row):
+    """The so_check_names one row reaches."""
+    e, checks, T, L = set(), SO_CHECKS[fn], SO_SRC["texts"], SO_SRC
+    steps = [f"{y} {u}" for y, u, _b in checks]
+    if outcome == "ok" or row.step not in steps:
+        if outcome != "ok" and row.step in (None, "ok"):
+            raise AssertionError(f"{fn} refused {outcome} outside its checks")
+        for x, test, b in checks:
+            v = vals[x]
+            if test == "positive" and bits(v) == 1:
+                e.add(f"{x} the least subnormal accepted")
+            elif test == "non-negative":
+                e.add({SIGN: f"{x} -0.0 accepted", 0: f"{x} +0.0 accepted"}.get(bits(v), ""))
+            elif test == "range":
+                lt, ht = T[b[0]], T[b[1]]
+                e.add({bits(L[b[0]]): f"{x} exactly {lt} accepted", bits(mv_next(L[b[0]], True)): f"{x} one ulp above "
+                       f"{lt} accepted", bits(mv_next(L[b[1]], False)): f"{x} one ulp below {ht} accepted",
+                       bits(L[b[1]]): f"{x} exactly {ht} accepted"}.get(bits(v), ""))
+                if bits(L[b[0]]) == 0 and bits(v) == SIGN:
+                    e.add(f"{x} -0.0 accepted")
+            elif test == "at most":
+                ht = T[b]
+                e.add({bits(L[b]): f"{x} exactly {ht} accepted",
+                       bits(mv_next(L[b], False)): f"{x} one ulp below {ht} accepted"}.get(bits(v), ""))
+        e.discard("")
+        return e
+    x, test = row.step.split(" ", 1)
+    v = vals[x]
+    b = next(c for y, u, c in checks if (y, u) == (x, test))
+    if test == "finite":
+        e.add(f"{x} {em_field_kind(v)} refused")
+    elif test == "positive":
+        e.add({0: f"{x} +0.0 refused", SIGN: f"{x} -0.0 refused"}.get(bits(v), f"{x} < 0 refused"))
+    elif test == "non-negative":
+        e.add(f"{x} < 0 refused")
+        if bits(v) == SIGN | 1:
+            e.add(f"{x} the greatest negative subnormal refused")
+    elif test == "range":
+        lt, ht = T[b[0]], T[b[1]]
+        if f_cmp(v, "<", L[b[0]]):
+            e.add(f"{x} < {lt} refused")
+            if bits(v) == bits(mv_next(L[b[0]], False)):
+                e.add(f"{x} one ulp below {lt} refused")
+        else:
+            e.add(f"{x} > {ht} refused")
+            if bits(v) == bits(mv_next(L[b[1]], True)):
+                e.add(f"{x} one ulp above {ht} refused")
+    elif test == "at most":
+        e.add(f"{x} > {T[b]} refused")
+        if bits(v) == bits(mv_next(L[b], True)):
+            e.add(f"{x} one ulp above {T[b]} refused")
+    elif test == "nonzero":
+        e.add(f"{x} 0 refused")
+    at, order = steps.index(row.step), SO_ARGS[fn]
+    for y, u, c in checks[at + 1:]:
+        if y != x and so_fails(u, c, vals[y]):
+            e.add(f"refused by {x} {test} with a later check failing")
+            if order.index(y) < order.index(x):
+                e.add(f"refused by {x} {test} before {y} {u}, which fails too")
+    return e
+
+
+def so_trunc(n):
+    """A mis-port's `usize as f64`: n truncated to 53 significant bits (toward zero), not rounded to nearest."""
+    n &= U64
+    cut = max(n.bit_length() - 53, 0)
+    return float((n >> cut) << cut)
+
+
+def so_usize_names(x, zero_ok):
+    return [f"{x} 0"] * zero_ok + [f"{x} 1", f"{x} rounded by `as f64`, and a truncating conversion changes the result", f"{x} 2^53: `as f64` exact", f"{x} 2^53 + 1: `as f64` ties to even, 2^53",
+            f"{x} past 2^53, `as f64` inexact", f"{x} 2^63 - 1: `as f64` rounds up to 2^63", f"{x} 2^63",
+            f"{x} 2^64 - 1: `as f64` rounds up to 2^64"]
+
+
+def so_usize_edges(x, n):
+    n &= U64
+    nf = usize_as_f64(n)
+    e = {0: f"{x} 0", 1: f"{x} 1", 1 << 53: f"{x} 2^53: `as f64` exact",
+         (1 << 53) + 1: f"{x} 2^53 + 1: `as f64` ties to even, 2^53", (1 << 63) - 1: f"{x} 2^63 - 1: `as f64` rounds up "
+         f"to 2^63", 1 << 63: f"{x} 2^63", U64: f"{x} 2^64 - 1: `as f64` rounds up to 2^64"}.get(n)
+    out = {e} if e else set()
+    if Fraction(nf) != n:
+        out.add(f"{x} past 2^53, `as f64` inexact")
+    if n == (1 << 53) + 1 and nf != float(1 << 53) or n == U64 and nf != 2.0 ** 64 \
+            or n == (1 << 63) - 1 and nf != 2.0 ** 63:
+        raise AssertionError(f"usize_as_f64({n}) = {nf!r}")
+    return out
+
+
+def so_neg_expm1(x):
+    """−expm1(x) rounded once, for 0 < |x| ≤ 2^-20: the series −Σ_{k=1..8} x^k / k! (the tail below 2^-180 |x|)."""
+    q, term, s = Fraction(x), Fraction(1), Fraction(0)
+    for k in range(1, 9):
+        term = term * q / k
+        s += term
+    return round_rational(-s, F64)
+
+
+def so_pow_exact(nf, e, pw):
+    """Whether powf(nf, e) = pw is exact (nf^e representable), for nf ≥ 1 and e in (0, 1]: e = m / 2^j, so pw^(2^j) =
+    nf^m; checked directly for j ≤ 6, and for a power of two nf = 2^a as a · m ≡ 0 (mod 2^j)."""
+    q = Fraction(e)
+    m, den = q.numerator, q.denominator
+    j = den.bit_length() - 1
+    a = Fraction(nf)
+    if a.denominator == 1 and a.numerator & (a.numerator - 1) == 0:
+        return (a.numerator.bit_length() - 1) * m % den == 0
+    if j <= 6 and a.denominator == 1 and a.numerator < 1 << 70:
+        return Fraction(pw) ** den == a ** m
+    return False
+
+
+SO_K_CLASSES = ("low", "high", "NaN")
+
+
+def so_kclass(x, cut):
+    return "NaN" if x != x else "low" if f_cmp(x, "<", cut) else "high"
+
+
+def so_kelley_names():
+    """kelley_attribution's edge names: each class of the three fields (below the threshold, at or above it, NaN),
+    with the variant the model gives on a witness, and the thresholds' boundary names."""
+    L, T = SO_SRC, SO_SRC["texts"]
+    names = []
+    wit = {"low": lambda c: mv_next(c, False), "high": lambda c: c, "NaN": lambda c: math.nan}
+    for cc, ca, cd in itertools.product(SO_K_CLASSES, repeat=3):
+        args = (wit[ca](L["consensus_cut"]), wit[cd](L["distinctiveness_cut"]), wit[cc](L["consistency_cut"]))
+        v = so_kelley_attribution(*args, ByRow())[len("e:AttributionType."):]
+        names.append(f"consistency {cc}, consensus {ca}, distinctiveness {cd}: {v}")
+    ct, at, dt = T["consistency_cut"], T["consensus_cut"], T["distinctiveness_cut"]
+    names += [f"consistency one ulp below {ct}: Circumstantial", f"consistency exactly {ct}: not Circumstantial",
+              f"consensus exactly {at}, the others high: External",
+              f"consensus one ulp below {at}, the others high: Internal",
+              f"distinctiveness exactly {dt}, the others high: External",
+              f"distinctiveness one ulp below {dt}, the others high: Internal",
+              "consistency -0.0: Circumstantial", "consistency -inf: Circumstantial",
+              "consistency +inf, the others high: External", "consensus +inf, distinctiveness -inf: Internal"]
+    return names
+
+
+SO_DIRS = ("Upward", "Lateral", "Downward")
+SO_ZEROS = ((0, "+0.0"), (SIGN, "-0.0"))
+
+
+def so_shift_names():
+    """social_comparison_shift's direction names, for the arms read (SO_CONSISTENT)."""
+    names = []
+    for d, op in SO_CONSISTENT:
+        for sb, st in SO_ZEROS:
+            for ob, ot in SO_ZEROS:
+                raw = ieee_sub(from_bits(ob), from_bits(sb))
+                out = ieee_mul(neg(SO_SRC[f"weight {d}"]), raw)
+                names.append(f"{d}, self {st}, other {ot}: raw {'-' if bits(raw) else '+'}0.0, "
+                             f"{'-' if bits(out) else '+'}0.0")
+        names.append(f"{d}, equal nonzero abilities: raw +0.0, {'-' if bits(neg(SO_SRC[f'weight {d}'])) else '+'}0.0")
+        up_ok = op in (None, ">=")
+        down_ok = op in (None, "<=")
+        names += [f"{d}, other > self: {'Ok' if up_ok else 'refused'}", f"{d}, other < self: "
+                  f"{'Ok' if down_ok else 'refused'}",
+                  f"{d}, other one ulp above self: {'Ok' if up_ok else 'refused'}",
+                  f"{d}, other one ulp below self: {'Ok' if down_ok else 'refused'}",
+                  f"{d}, raw_diff +inf: {'ComputationError' if up_ok else 'InvalidParameter (the direction first)'}",
+                  f"{d}, raw_diff -inf: {'ComputationError' if down_ok else 'InvalidParameter (the direction first)'}"]
+    return names
+
+
+SO_EDGES = {  # fn: the branch points the rows must reach (so_edges' names); the check names (so_check_names), the usize
+    # names, kelley_attribution's classes, the comparison's direction names and the 1.1.0 test calls are added by
+    # check_social from the source read
+    "asch_conformity": [
+        "group_size 0: the exponent -0.0, exp 1, size_effect +0.0", "a -0.0 result",
+        "a +0.0 result from a nonzero group (unanimity or max_conformity ±0.0)",
+        "a nonzero exponent whose exp rounds to 1: size_effect +0.0", "0 < exp < 1 (normal)",
+        "exp underflows to a subnormal", "exp underflows to +0.0 (a finite exponent): size_effect 1",
+        "the exponent overflows to -inf: size_effect 1", "size_effect rounds to 1 with exp > 0",
+        "cancellation: 1.0 - exp differs from -expm1 (a tiny exponent)", "-k × n rounds",
+        "unanimity 1 and max_conformity 1: size_effect itself",
+        "the order matters: (max × size) × unanimity differs from max × (size × unanimity)",
+        "the order matters: (max × size) × unanimity differs from (max × unanimity) × size",
+        "a subnormal result", "nonzero factors whose product underflows to ±0.0",
+        "the exponent's exact value is not -k·n (a rounded group size)"],
+    "social_impact": [
+        "num_sources 0: Ok(+0.0), the literal", "num_sources 0, source_strength -0.0: +0.0, not -0.0",
+        "num_sources 0 with a refused source_strength: refused, not Ok(0.0)",
+        "num_sources 0 with a refused exponent: refused, not Ok(0.0)",
+        "num_sources 1: the strength exactly", "exponent 1: N exactly", "powf exact, N > 1, exponent < 1",
+        "powf inexact", "source_strength -0.0, N ≥ 1: -0.0", "source_strength +0.0, N ≥ 1: +0.0",
+        "the product overflows: ComputationError (finite_result)",
+        "the product overflows with exponent 1 (s × N): ComputationError", "a product in [2^1023, f64::MAX]: Ok",
+        "the product rounds", "a subnormal product", "the least subnormal exponent: powf rounds to 1 (N > 1)",
+        "exponent one ulp below 1: powf(N, t) is not N (N > 1)",
+        "powf(N, t) differs from exp(t · ln N)"],
+    "social_impact_diffusion": [
+        "num_targets 1: total_impact exactly", "exponent 1: total_impact ÷ N",
+        "total_impact -0.0: -0.0", "total_impact +0.0: +0.0", "the quotient rounds", "an exact quotient, N > 1",
+        "the quotient underflows to a subnormal", "a nonzero quotient that underflows to +0.0",
+        "total_impact f64::MAX: finite", "the least subnormal exponent: total_impact exactly (N > 1)",
+        "exponent one ulp below 1: powf(N, t) is not N (N > 1)",
+        "÷ powf(N, t) differs from × powf(N, -t)", "powf(N, t) differs from exp(t · ln N)"],
+    "kelley_attribution": [],
+    "fundamental_attribution_error": [
+        "bias +0.0: the fields unchanged", "bias -0.0: the fields unchanged", "bias 1: a positive field +0.0",
+        "bias 1: a negative field -0.0", "bias 1: an infinite field NaN (inf × +0.0)",
+        "an infinite field, bias < 1: ±inf", "a NaN field: NaN", "consistency NaN: passed through",
+        "consistency ±inf: passed through", "consistency -0.0: passed through",
+        "consistency outside [0, 1]: passed through", "a field outside [0, 1] (no clamp)", "a -0.0 field: -0.0",
+        "1.0 - bias rounds", "1.0 - bias absorbs a nonzero bias: unchanged", "bias one ulp below 1: the factor 2^-53",
+        "the product rounds", "a subnormal product", "a nonzero product that underflows to ±0.0",
+        "x × (1.0 - bias) differs from x - x × bias"],
+    "social_comparison_shift": [
+        "raw_diff rounds", "the shift rounds", "a subnormal shift", "a nonzero shift that underflows to ±0.0",
+        "the greatest raw_diffs (≥ 2^1023): a finite shift",
+        "the order matters: w × (o - s) differs from w × o - w × s"],
+}
+_SO_NAN, _SO_INF = math.nan, math.inf
+SO_GAPS = {}  # fn: [(a branch point worth a row that the corpus does not reach yet, a witness: the model's
+# arguments in SO_ARGS' order, its outputs)]; reported, not failed; check_social runs each witness through the
+# model. None now: the 14 it listed are rows of the corpus, and required.
+
+
+def so_edges(name, args, outcome, want, row):
+    """The SO_EDGES names (and the generated ones) one row reaches, from the model's trace (`row.step`, `row.info`)."""
+    vals = dict(zip(SO_ARGS[name], args))
+    e = so_check_edges(name, vals, outcome, row) if name in SO_CHECKED else set()
+    for texts, _pred in SO_TESTS.get(name, ()):
+        tv = [so_value(t) for t in texts]
+        if len(tv) == len(args) and all(bits(a) == bits(b) if isinstance(a, float) else a == b
+                                        for a, b in zip(tv, args)):
+            e.add(f"the 1.1.0 test call ({', '.join(str(t) for t in texts)})")
+    info, L, MAX = row.info, SO_SRC, STD[("f64", "MAX")]
+    finite = lambda *xs: all(is_finite_b(bits(x)) for x in xs)                     # noqa: E731
+    sub = em_subnormal
+    big = Fraction(2) ** 1023
+    if name == "social_impact" and outcome != "ok" and args[1] & U64 == 0 and row.step != "finite_result":
+        e.add(f"num_sources 0 with a refused {row.step.split(' ')[0]}: refused, not Ok(0.0)")
+    if name == "social_impact" and outcome == CE:
+        e.add("the product overflows: ComputationError (finite_result)")
+        if math.isinf(row.info["prod"]) and bits(args[2]) == bits(1.0):
+            e.add("the product overflows with exponent 1 (s × N): ComputationError")
+    if name == "social_comparison_shift" and "raw" in info:
+        s, o, d = args
+        raw = info["raw"]
+        verdict = {"ok": "Ok", IP: "refused", CE: "ComputationError"}[outcome]
+        if outcome == IP and row.step == "direction":
+            if math.isinf(raw):
+                e.add(f"{d}, raw_diff {'-' if raw < 0 else '+'}inf: InvalidParameter (the direction first)")
+            verdict = "refused"
+        if outcome == CE:
+            e.add(f"{d}, raw_diff {'-' if raw < 0 else '+'}inf: ComputationError")
+        if f_cmp(o, ">", s):
+            e.add(f"{d}, other > self: {verdict}" if verdict != "ComputationError" else "")
+            if bits(o) == bits(mv_next(s, True)):
+                e.add(f"{d}, other one ulp above self: {verdict}")
+        elif f_cmp(o, "<", s):
+            e.add(f"{d}, other < self: {verdict}" if verdict != "ComputationError" else "")
+            if bits(o) == bits(mv_next(s, False)):
+                e.add(f"{d}, other one ulp below self: {verdict}")
+        if outcome == "ok":
+            if s == 0.0 and o == 0.0:
+                e.add(f"{d}, self {'-' if bits(s) else '+'}0.0, other {'-' if bits(o) else '+'}0.0: raw "
+                      f"{'-' if bits(raw) else '+'}0.0, {'-' if bits(want) else '+'}0.0")
+            elif f_cmp(s, "==", o):
+                e.add(f"{d}, equal nonzero abilities: raw {'-' if bits(raw) else '+'}0.0, {'-' if bits(want) else '+'}0.0")
+    e.discard("")
+    if outcome != "ok":
+        return e
+    if name in SO_USIZE:
+        e |= so_usize_edges(SO_USIZE[name], args[1] if name != "asch_conformity" else args[0])
+    if name == "asch_conformity":
+        n, u, m, k = args
+        nf, arg, ex, se, p = (info[x] for x in ("nf", "arg", "ex", "se", "p"))
+        if n & U64 == 0 and bits(arg) == SIGN and bits(ex) == bits(1.0) and bits(se) == 0:
+            e.add("group_size 0: the exponent -0.0, exp 1, size_effect +0.0")
+        if bits(want) == SIGN:
+            e.add("a -0.0 result")
+        if bits(want) == 0 and n & U64 != 0 and (u == 0.0 or m == 0.0):
+            e.add("a +0.0 result from a nonzero group (unanimity or max_conformity ±0.0)")
+        if f_cmp(arg, "<", 0.0) and bits(ex) == bits(1.0):
+            e.add("a nonzero exponent whose exp rounds to 1: size_effect +0.0")
+        if f_cmp(ex, "<", 1.0) and is_normal_b(bits(ex)):
+            e.add("0 < exp < 1 (normal)")
+        if sub(ex):
+            e.add("exp underflows to a subnormal")
+        if ex == 0.0 and finite(arg):
+            e.add("exp underflows to +0.0 (a finite exponent): size_effect 1")
+        if arg == -math.inf:
+            e.add("the exponent overflows to -inf: size_effect 1")
+        if bits(se) == bits(1.0) and f_cmp(ex, ">", 0.0):
+            e.add("size_effect rounds to 1 with exp > 0")
+        if f_cmp(arg, "<", 0.0) and finite(arg) and Fraction(f_abs(arg)) <= Fraction(1, 1 << 20) \
+                and bits(so_neg_expm1(arg)) != bits(se):
+            e.add("cancellation: 1.0 - exp differs from -expm1 (a tiny exponent)")
+        if finite(arg) and arg != 0.0 and Fraction(arg) != -Fraction(k) * Fraction(nf):
+            e.add("-k × n rounds")
+        if finite(arg) and Fraction(nf) != n & U64 and Fraction(arg) != -Fraction(k) * (n & U64):
+            e.add("the exponent's exact value is not -k·n (a rounded group size)")
+        if bits(u) == bits(1.0) and bits(m) == bits(1.0) and bits(want) == bits(se):
+            e.add("unanimity 1 and max_conformity 1: size_effect itself")
+        if not same(ieee_mul(m, ieee_mul(se, u)), want):
+            e.add("the order matters: (max × size) × unanimity differs from max × (size × unanimity)")
+        if not same(ieee_mul(ieee_mul(m, u), se), want):
+            e.add("the order matters: (max × size) × unanimity differs from (max × unanimity) × size")
+        if bits(so_trunc(n)) != bits(nf):
+            alt = ieee_mul(ieee_mul(m, ieee_sub(SO_SRC["size_one"], exp(ieee_mul(neg(k), so_trunc(n))))), u)
+            if not same(alt, want):
+                e.add("group_size rounded by `as f64`, and a truncating conversion changes the result")
+        if sub(want):
+            e.add("a subnormal result")
+        if want == 0.0 and m != 0.0 and se != 0.0 and u != 0.0:
+            e.add("nonzero factors whose product underflows to ±0.0")
+    elif name == "social_impact":
+        s, n, ex_ = args
+        if info["zero"]:
+            if bits(want) == bits(L["zero_sources"]) == 0:
+                e.add("num_sources 0: Ok(+0.0), the literal")
+            if bits(s) == SIGN and bits(want) == 0:
+                e.add("num_sources 0, source_strength -0.0: +0.0, not -0.0")
+            return e
+        nf, pw = info["nf"], info["pw"]
+        if bits(pw) == bits(1.0) and n & U64 == 1 and bits(want) == bits(s):
+            e.add("num_sources 1: the strength exactly")
+        if bits(ex_) == bits(1.0) and bits(pw) == bits(nf) and n & U64 > 1:
+            e.add("exponent 1: N exactly")
+        if n & U64 > 1 and f_cmp(ex_, "<", 1.0):
+            e.add("powf exact, N > 1, exponent < 1" if so_pow_exact(nf, ex_, pw) else "powf inexact")
+        if bits(s) == SIGN:
+            e.add("source_strength -0.0, N ≥ 1: -0.0" if bits(want) == SIGN else "")
+        if bits(s) == 0:
+            e.add("source_strength +0.0, N ≥ 1: +0.0" if bits(want) == 0 else "")
+        if Fraction(want) >= big:
+            e.add("a product in [2^1023, f64::MAX]: Ok")
+        if Fraction(want) != Fraction(s) * Fraction(pw):
+            e.add("the product rounds")
+        if sub(want):
+            e.add("a subnormal product")
+        if bits(ex_) == 1 and n & U64 > 1 and bits(pw) == bits(1.0):
+            e.add("the least subnormal exponent: powf rounds to 1 (N > 1)")
+        if bits(ex_) == bits(1.0) - 1 and n & U64 > 1 and bits(pw) != bits(nf):
+            e.add("exponent one ulp below 1: powf(N, t) is not N (N > 1)")
+        if bits(exp(ieee_mul(ex_, ln(nf)))) != bits(pw):
+            e.add("powf(N, t) differs from exp(t · ln N)")
+        if bits(so_trunc(n)) != bits(nf) and not same(finite_result(ieee_mul(s, powf(so_trunc(n), ex_))), want):
+            e.add("num_sources rounded by `as f64`, and a truncating conversion changes the result")
+    elif name == "social_impact_diffusion":
+        t, n, ex_ = args
+        nf, pw = info["nf"], info["pw"]
+        if n & U64 == 1 and bits(want) == bits(t):
+            e.add("num_targets 1: total_impact exactly")
+        if bits(ex_) == bits(1.0) and n & U64 > 1 and bits(want) == bits(ieee_div(t, nf)):
+            e.add("exponent 1: total_impact ÷ N")
+        if bits(t) == SIGN:
+            e.add("total_impact -0.0: -0.0" if bits(want) == SIGN else "")
+        if bits(t) == 0:
+            e.add("total_impact +0.0: +0.0" if bits(want) == 0 else "")
+        if t != 0.0 and n & U64 > 1:
+            e.add("the quotient rounds" if Fraction(want) != Fraction(t) / Fraction(pw) else "an exact quotient, N > 1")
+        if sub(want):
+            e.add("the quotient underflows to a subnormal")
+        if t != 0.0 and want == 0.0:
+            e.add("a nonzero quotient that underflows to +0.0")
+        if t == MAX:
+            e.add("total_impact f64::MAX: finite")
+        if bits(ex_) == 1 and n & U64 > 1 and bits(want) == bits(t):
+            e.add("the least subnormal exponent: total_impact exactly (N > 1)")
+        if bits(ex_) == bits(1.0) - 1 and n & U64 > 1 and bits(pw) != bits(nf):
+            e.add("exponent one ulp below 1: powf(N, t) is not N (N > 1)")
+        if not same(ieee_mul(t, powf(nf, neg(ex_))), want):
+            e.add("÷ powf(N, t) differs from × powf(N, -t)")
+        if bits(exp(ieee_mul(ex_, ln(nf)))) != bits(pw):
+            e.add("powf(N, t) differs from exp(t · ln N)")
+        if bits(so_trunc(n)) != bits(nf) and not same(ieee_div(t, powf(so_trunc(n), ex_)), want):
+            e.add("num_targets rounded by `as f64`, and a truncating conversion changes the result")
+    elif name == "kelley_attribution":
+        cons, dist, consist = args
+        v = want[len("e:AttributionType."):]
+        cuts = (L["consistency_cut"], L["consensus_cut"], L["distinctiveness_cut"])
+        cc, ca, cd = (so_kclass(x, c) for x, c in zip((consist, cons, dist), cuts))
+        e.add(f"consistency {cc}, consensus {ca}, distinctiveness {cd}: {v}")
+        T = L["texts"]
+        ct, at, dt = T["consistency_cut"], T["consensus_cut"], T["distinctiveness_cut"]
+        if bits(consist) == bits(mv_next(cuts[0], False)) and v == "Circumstantial":
+            e.add(f"consistency one ulp below {ct}: Circumstantial")
+        if bits(consist) == bits(cuts[0]) and v != "Circumstantial":
+            e.add(f"consistency exactly {ct}: not Circumstantial")
+        if cc == "high" and cd == "high":
+            if bits(cons) == bits(cuts[1]) and v == "External":
+                e.add(f"consensus exactly {at}, the others high: External")
+            if bits(cons) == bits(mv_next(cuts[1], False)) and v == "Internal":
+                e.add(f"consensus one ulp below {at}, the others high: Internal")
+        if cc == "high" and ca == "high":
+            if bits(dist) == bits(cuts[2]) and v == "External":
+                e.add(f"distinctiveness exactly {dt}, the others high: External")
+            if bits(dist) == bits(mv_next(cuts[2], False)) and v == "Internal":
+                e.add(f"distinctiveness one ulp below {dt}, the others high: Internal")
+        if bits(consist) == SIGN and v == "Circumstantial":
+            e.add("consistency -0.0: Circumstantial")
+        if consist == -math.inf and v == "Circumstantial":
+            e.add("consistency -inf: Circumstantial")
+        if consist == math.inf and ca == cd == "high" and v == "External":
+            e.add("consistency +inf, the others high: External")
+        if cons == math.inf and dist == -math.inf and v == "Internal":
+            e.add("consensus +inf, distinctiveness -inf: Internal")
+    elif name == "fundamental_attribution_error":
+        cons, dist, consist, bias = args
+        fc, fd = info["fc"], info["fd"]
+        outs = want
+        pairs = ((cons, fc, outs[0]), (dist, fd, outs[1]))
+        if bits(bias) == 0 and all(same(x, y) for x, _f, y in pairs):
+            e.add("bias +0.0: the fields unchanged")
+        if bits(bias) == SIGN and all(same(x, y) for x, _f, y in pairs):
+            e.add("bias -0.0: the fields unchanged")
+        if not same(outs[2], consist):
+            raise AssertionError("fundamental_attribution_error: consistency changed")
+        if consist != consist:
+            e.add("consistency NaN: passed through")
+        elif math.isinf(consist):
+            e.add("consistency ±inf: passed through")
+        elif bits(consist) == SIGN:
+            e.add("consistency -0.0: passed through")
+        elif f_cmp(consist, "<", 0.0) or f_cmp(consist, ">", 1.0):
+            e.add("consistency outside [0, 1]: passed through")
+        for x, f, y in pairs:
+            if bits(bias) == bits(1.0):
+                if f_cmp(x, ">", 0.0) and finite(x) and bits(y) == 0:
+                    e.add("bias 1: a positive field +0.0")
+                if f_cmp(x, "<", 0.0) and finite(x) and bits(y) == SIGN:
+                    e.add("bias 1: a negative field -0.0")
+                if math.isinf(x) and y != y:
+                    e.add("bias 1: an infinite field NaN (inf × +0.0)")
+            elif math.isinf(x) and math.isinf(y):
+                e.add("an infinite field, bias < 1: ±inf")
+            if x != x and y != y:
+                e.add("a NaN field: NaN")
+            if finite(x) and (f_cmp(x, "<", 0.0) or f_cmp(x, ">", 1.0)):
+                e.add("a field outside [0, 1] (no clamp)")
+            if bits(x) == SIGN and bits(y) == SIGN:
+                e.add("a -0.0 field: -0.0")
+            if Fraction(f) != 1 - Fraction(bias):
+                e.add("1.0 - bias rounds")
+            if bias != 0.0 and bits(f) == bits(1.0) and same(x, y):
+                e.add("1.0 - bias absorbs a nonzero bias: unchanged")
+            if bits(bias) == bits(1.0) - 1 and Fraction(f) == Fraction(1, 1 << 53):
+                e.add("bias one ulp below 1: the factor 2^-53")
+            if finite(x, y) and Fraction(y) != Fraction(x) * Fraction(f):
+                e.add("the product rounds")
+            if sub(y):
+                e.add("a subnormal product")
+            if y == 0.0 and x != 0.0 and f != 0.0 and finite(x):
+                e.add("a nonzero product that underflows to ±0.0")
+            if not same(ieee_sub(x, ieee_mul(x, bias)), y):
+                e.add("x × (1.0 - bias) differs from x - x × bias")
+    elif name == "social_comparison_shift":
+        s, o, d = args
+        raw, w = info["raw"], info["w"]
+        if Fraction(raw) != Fraction(o) - Fraction(s):
+            e.add("raw_diff rounds")
+        if Fraction(want) != Fraction(w) * Fraction(raw):
+            e.add("the shift rounds")
+        if sub(want):
+            e.add("a subnormal shift")
+        if want == 0.0 and raw != 0.0:
+            e.add("a nonzero shift that underflows to ±0.0")
+        if Fraction(f_abs(raw)) >= big:
+            e.add("the greatest raw_diffs (≥ 2^1023): a finite shift")
+        alt = ieee_sub(ieee_mul(w, o), ieee_mul(w, s))
+        if not same(alt, want):
+            e.add("the order matters: w × (o - s) differs from w × o - w × s")
+    e.discard("")
+    return e
+
+
+def so_args(fn, ins, fields, dirs):
+    """(the row's inputs as the model's arguments, None) or (None, why they are not the fn's shape): `u` a usize (the
+    token's i64 bits read back), `f` one f64, `I` CovariationInfo's fields in declaration order (read from the source),
+    handed on in SO_INFO's order, `d` an `e:ComparisonDirection.<V>`."""
+    args, c = [], 0
+    for s in SO_FNS[fn][1]:
+        if s == "I":
+            decl = [n for n, _t in fields]
+            vals = ins[c:c + len(decl)]
+            if len(vals) != len(decl) or not all(isinstance(x, float) for x in vals):
+                return None, f"not {len(decl)} f64 fields at {c}"
+            got = dict(zip(decl, vals))
+            args += [got[n] for n in SO_INFO]
+            c += len(decl)
+        elif s == "u":
+            if c >= len(ins) or type(ins[c]) is not int or not -(1 << 63) <= ins[c] < 1 << 63:
+                return None, f"no usize at {c}"
+            args.append(ins[c] & U64)
+            c += 1
+        elif s == "f":
+            if c >= len(ins) or not isinstance(ins[c], float):
+                return None, f"no f64 at {c}"
+            args.append(ins[c])
+            c += 1
+        else:
+            pre = "e:ComparisonDirection."
+            if c >= len(ins) or not isinstance(ins[c], str) or not ins[c].startswith(pre) or ins[c][len(pre):] not in dirs:
+                return None, f"no ComparisonDirection variant of rust-old/src at {c}"
+            args.append(ins[c][len(pre):])
+            c += 1
+    return (args, None) if c == len(ins) else (None, "tokens past the last argument")
+
+
+def check_social(root, rows, notes):
+    """Every social row re-derived bit for bit (class C too: asch_conformity at 0 ulp against MPFR's exp, the two impact
+    fns against MPFR's pow; zeros' signs included, any NaN for any NaN; the enum results by name), the ADR 0002 row 8
+    notes exactly on the rows whose usize is at or past 2^63 and the row 16 notes exactly where bayan refuses, the
+    `bhava: attribution_type; ` notes on kelley_attribution with inputs in [0, 1], every other note a description of
+    its call, and the grid's coverage. Returns (fails, the source read and the edges reached: a description)."""
+    from urllib.parse import unquote_to_bytes
+    fails = []
+    try:
+        pub, lits, fields, enums = social_from_source(root)
+    except AssertionError as exc:
+        return [f"social.rs (or error.rs / math.rs) differs from the transcription: {exc}"], "-"
+    SO_SRC.clear()
+    SO_SRC.update({name: lit_f64(text) for name, text in lits.items()})
+    SO_SRC["texts"] = dict(lits)
+    if set(pub) != SO_PUB:
+        fails.append(f"social.rs's pub fns {sorted(pub)} differ from the modelled {sorted(SO_PUB)}")
+    if sorted(enums["AttributionType"]) != sorted(SO_KELLEY):
+        return fails + [f"AttributionType's variants {enums['AttributionType']}: kelley_attribution gives "
+                        f"{SO_KELLEY}"], "-"
+    dirs = enums["ComparisonDirection"]
+    if sorted(dirs) != sorted(v for v, _op in SO_CONSISTENT) or sorted(dirs) != sorted(SO_WEIGHTS):
+        return fails + [f"ComparisonDirection's variants {dirs}: the matches' arms are {SO_CONSISTENT}, "
+                        f"{SO_WEIGHTS}"], "-"
+    if sorted(n for n, _t in fields) != sorted(SO_INFO) or any(t != "f64" for _n, t in fields):
+        return fails + [f"CovariationInfo's fields {fields}: the model takes the f64s {SO_INFO}"], "-"
+    STRUCTS["CovariationInfo"] = fields
+    want_checks = {
+        "asch_conformity": [("unanimity", "finite"), ("max_conformity", "finite"), ("k", "finite"), ("k", "positive"),
+                            ("unanimity", "range"), ("max_conformity", "range")],
+        "social_impact": [("source_strength", "finite"), ("source_strength", "non-negative"), ("exponent", "finite"),
+                          ("exponent", "positive"), ("exponent", "at most")],
+        "social_impact_diffusion": [("total_impact", "finite"), ("total_impact", "non-negative"),
+                                    ("exponent", "finite"), ("exponent", "positive"), ("exponent", "at most"),
+                                    ("num_targets", "nonzero")],
+        "fundamental_attribution_error": [("bias", "finite"), ("bias", "range")],
+        "social_comparison_shift": [("self_ability", "finite"), ("other_ability", "finite")],
+        "kelley_attribution": []}
+    for name, w in want_checks.items():          # the parse against a reading by eye, so a parser slip cannot hide
+        if [(x, t) for x, t, _b in SO_CHECKS[name]] != w:
+            fails.append(f"{name}'s checks parse as {SO_CHECKS[name]}, read by eye as {w}")
+    for name in SO_CHECKED:
+        if not set(x for x, _t, _b in SO_CHECKS[name]) <= set(SO_ARGS[name]):
+            fails.append(f"{name} checks {SO_CHECKS[name]}, outside its arguments {SO_ARGS[name]}")
+    vnames = [n for n, _ in error_variants(root)]
+    for code in (IP, CE):
+        if code[2:] not in vnames:
+            fails.append(f"{code[2:]} is no BodhError variant in rust-old/src/error.rs")
+    for name, calls in SO_TESTS.items():                    # the model against 1.1.0's own assertions, row or no row
+        for texts, pred in calls:
+            got = so_call(name, texts)
+            try:
+                held = pred(got)
+            except TypeError:
+                held = False
+            if not held:
+                fails.append(f"{name}{texts} = {got!r} fails 1.1.0's test assertion")
+    edges_want = {n: list(w) for n, w in SO_EDGES.items()}
+    for name in SO_CHECKED:
+        edges_want[name] = so_check_names(name) + edges_want[name]
+    for name, x in SO_USIZE.items():                        # social_impact_diffusion refuses 0 (a check name)
+        edges_want[name] += so_usize_names(x, name != "social_impact_diffusion")
+    edges_want["kelley_attribution"] += so_kelley_names()
+    edges_want["social_comparison_shift"] += so_shift_names()
+    for name, calls in SO_TESTS.items():
+        edges_want[name] += [f"the 1.1.0 test call ({', '.join(str(t) for t in texts)})" for texts, _p in calls]
+    em = {n: UnitEnumRows(SO, n, enums[n], {}, None) for n in SO_ENUMS}
+    seen = {}                         # fn → its outcomes ("ok", an E: token; "row", "accepted", "refused" for JSON)
+    edges = {}                        # fn's short name → the edge names reached
+    big8 = set()                      # the usize fns with a row whose usize is at or past 2^63
+    nonfinite_json, sequence_json = set(), set()
+    reads = mapped = adr8 = bhava = 0
+    for k, fn, cls, ins, outs in rows:
+        note = notes[k]
+        unit = next((m for m in em.values() if fn in m.kind), None)
+        if fn in SO_FNS:
+            want_cls = SO_FNS[fn][0]
+        elif fn in SO_JSON or unit is not None:
+            want_cls = "A"
+        else:
+            fails.append(f"line {k}: {fn} is not a social fn")
+            continue
+        if cls != want_cls:
+            fails.append(f"line {k}: {fn} is class {cls}, must be {want_cls}")
+        call = note
+        if note.startswith("ADR 0002 row 8: ") and "; " in note:
+            call = note.split("; ", 1)[1]
+        elif note.startswith("bhava: ") and "; " in note:
+            shape, call = note[len("bhava: "):].split("; ", 1)
+            if shape != "attribution_type" or fn != SO + "kelley_attribution":
+                fails.append(f"line {k}: the note's bhava call {shape!r} on {fn}")
+            elif not all(isinstance(x, float) and f_cmp(0.0, "<=", x) and f_cmp(x, "<=", 1.0) for x in ins):
+                fails.append(f"line {k}: a bhava attribution_type row with a score outside [0, 1]: {ins}")
+            bhava += 1
+        if not (call.startswith(fn + "(") or note.startswith("ADR 0002 row 16: ")):
+            fails.append(f"line {k}: the note {note[:50]!r} is not a description of the {fn} call")
+        seen.setdefault(fn, set())
+        if unit is not None:
+            if note.startswith("ADR 0002 row 8"):
+                fails.append(f"line {k}: an ADR 0002 row 8 note on {fn}")
+            if len(outs) != 1:
+                fails.append(f"line {k}: {fn} has {len(outs)} outputs")
+                continue
+            seen[fn].add("row")
+            fails += unit.check(k, fn, ins, outs, note)
+            continue
+        struct, _, method = fn[len(SO):].rpartition("::")
+        if method == "from_json":
+            if note.startswith("ADR 0002 row 8"):
+                fails.append(f"line {k}: an ADR 0002 row 8 note on {fn}")
+            if len(ins) != 1 or not isinstance(ins[0], str) or not ins[0].startswith("s:"):
+                fails.append(f"line {k}: from_json takes one s: document, the row gives {ins}")
+                continue
+            doc = unquote_to_bytes(ins[0][2:])
+            want = serde_read(struct, doc)
+            reads += 1
+            if len(want) != len(outs) or not all(dc_same(a, b) for a, b in zip(want, outs)):
+                fails.append(f"line {k}: {fn}({doc[:60]!r}) recorded {outs}, model 2 reads {want}")
+            if want == ["E:Deserialize"]:
+                seen[fn].add("refused")
+                bayan = None
+            else:
+                seen[fn].add("accepted")
+                if doc.lstrip(JSON_WS)[:1] == b"[":
+                    sequence_json.add(struct)
+                bayan = bayan_refusal(doc)
+            if (bayan is not None) != note.startswith("ADR 0002 row 16"):
+                fails.append(f"line {k}: {fn}({doc[:60]!r}): bayan's refusal {bayan!r}, the note {note[:40]!r}")
+            mapped += bayan is not None
+            continue
+        if note.startswith("ADR 0002 row 16"):
+            fails.append(f"line {k}: an ADR 0002 row 16 note on {fn}: {note[:40]!r}")
+        if method == "to_json":
+            if note.startswith("ADR"):
+                fails.append(f"line {k}: an ADR 0002 note on {fn}: {note[:40]!r}")
+            seen[fn].add("ok")
+            fails += struct_json_fails(k, fields, ins, outs)
+            if any(isinstance(x, float) and not is_finite_b(bits(x)) for x in ins):
+                nonfinite_json.add(struct)
+            continue
+        args, why = so_args(fn, ins, fields, dirs)
+        if args is None:
+            fails.append(f"line {k}: {fn}: the inputs {ins[:8]} are not its shape: {why}")
+            continue
+        name = fn[len(SO):]
+        # ADR 0002 row 8: exactly the rows whose usize argument is at or past 2^63 (1.1.0's value kept).
+        big = name in SO_USIZE and args[SO_ARGS[name].index(SO_USIZE[name])] >= 1 << 63
+        if big != note.startswith("ADR 0002 row 8"):
+            fails.append(f"line {k}: {fn}{tuple(ins)}: a usize ≥ 2^63 is {big}, the note {note[:40]!r}")
+        adr8 += big
+        if big:
+            big8.add(name)
+        row = ByRow()
+        try:
+            want = SO_FNS[fn][2](*args, row)
+            outcome = "ok"
+        except Refusal as r:
+            want = outcome = str(r)
+        except AssertionError as exc:
+            fails.append(f"line {k}: {fn}{tuple(ins)}: {exc}")
+            continue
+        if outcome == "ok" and name == "fundamental_attribution_error":
+            got = [dict(zip(SO_INFO, want))[n] for n, _t in fields]                 # the fields, in declaration order
+        else:
+            got = [want]
+        if len(got) != len(outs) or not all(dc_same(a, b) for a, b in zip(got, outs)):
+            tok = lambda x: f"f:{bits(x):016x} ({x!r})" if isinstance(x, float) else repr(x)    # noqa: E731
+            fails.append(f"line {k}: {fn}{tuple(ins)} = {[tok(x) for x in outs]}, the model gives "
+                         f"{[tok(x) for x in got]}")
+        seen[fn].add(outcome)
+        try:
+            edges.setdefault(name, set()).update(so_edges(name, args, outcome, want, row))
+        except AssertionError as exc:
+            fails.append(f"line {k}: {fn}{tuple(ins)}: {exc}")
+    # Coverage: every fn, each outcome it can have, the edges, row 8 on each usize fn, bhava, the JSON rows.
+    for fn in list(SO_FNS) + list(SO_JSON) + [f for m in em.values() for f in m.kind]:
+        if fn not in seen:
+            fails.append(f"coverage: no {fn} row")
+    for fn, (_c, _s, _m, errs) in SO_FNS.items():
+        missing = ({"ok"} | errs) - seen.get(fn, set())
+        extra = seen.get(fn, set()) - ({"ok"} | errs)
+        if missing:
+            fails.append(f"coverage: {fn} has no row for {sorted(missing)}")
+        if extra:
+            fails.append(f"coverage: {fn} returns {sorted(extra)}, which rust-old/src's code cannot")
+    for name in SO_USIZE:
+        if name not in big8:
+            fails.append(f"coverage: no {name} row with a usize at or past 2^63 (ADR 0002 row 8)")
+    if bhava == 0:
+        fails.append("coverage: no `bhava: attribution_type` row")
+    gap_names = {name: [w for w, _a, _o in items] for name, items in SO_GAPS.items()}
+    for name, items in SO_GAPS.items():
+        for what, args, outs in items:
+            row = ByRow()
+            try:
+                got, oc = SO_FNS[SO + name][2](*args, row), "ok"
+            except Refusal as r:
+                got = oc = str(r)
+            try:
+                reached = so_edges(name, list(args), oc, got, row)
+            except AssertionError as exc:
+                reached = {f"(the trace: {exc})"}
+            if what not in edges_want.get(name, ()) or what not in reached \
+                    or not same_tokens(outs, got if isinstance(got, list) else [got]):
+                fails.append(f"SO_GAPS' {name}: {what}: the witness {args} gives {got}, reaching {sorted(reached)}")
+    for name, whats in edges_want.items():
+        for what in whats:
+            if what not in edges.get(name, set()) and what not in gap_names.get(name, ()):
+                fails.append(f"coverage: no {name} row with {what}")
+    if "CovariationInfo" not in nonfinite_json:
+        fails.append("coverage: no CovariationInfo::to_json row with a non-finite field (written null)")
+    for what in ("accepted", "refused"):
+        if what not in seen.get(SO + "CovariationInfo::from_json", set()):
+            fails.append(f"coverage: CovariationInfo::from_json has no {what} row")
+    if "CovariationInfo" not in sequence_json:
+        fails.append("coverage: CovariationInfo::from_json accepts no sequence form")
+    for m in em.values():
+        fails += m.coverage()
+    total = sum(len(set(w)) for w in edges_want.values())
+    reached = sum(len(set(w) & edges.get(n, set())) for n, w in edges_want.items())
+    gaps = [f"{n}: {w}" for n, ws in gap_names.items() for w in ws if w not in edges.get(n, set())]
+    T = SO_SRC["texts"]
+    weights = ", ".join(f"{v} -{T['weight ' + v]}" for v in SO_WEIGHTS)
+    read = (f"every fn's text, validate_impact_exponent's too, error.rs's validators and finite_result and math.rs's "
+            f"exp and powf shims, CovariationInfo's fields, AttributionType's and ComparisonDirection's variants, the "
+            f"range bounds [{T['unanimity_lo']}, {T['unanimity_hi']}], [{T['max_lo']}, {T['max_hi']}] and "
+            f"[{T['bias_lo']}, {T['bias_hi']}], the exponent's bound `{T['exponent_hi']}`, social_impact's "
+            f"`Ok({T['zero_sources']})`, kelley's thresholds `{T['consistency_cut']}`, `{T['consensus_cut']}`, "
+            f"`{T['distinctiveness_cut']}` and the weights {weights} read independently; {reached} of {total} branch "
+            f"points and check-order cases reached"
+            + (f", {len(gaps)} known gaps not yet ({'; '.join(gaps)})" if gaps else "")
+            + f"; {bhava} bhava attribution_type; {reads + sum(m.reads for m in em.values())} documents re-read by "
+              f"model 2, {mapped + sum(m.mapped for m in em.values())} of them bayan's whole-document refusals; {adr8} "
+              f"usize rows past 2^63 noted as ADR 0002 row 8")
+    return fails, read
+
+
 STD_F64_NAMES = {name for head, name in STD if head == "f64"}
 
 
@@ -9381,6 +10605,11 @@ def main(argv):
             notes = {}
             rows = read_corpus(gold / f"{module}.tsv", module, notes)
             fails, read = check_motivation(root, rows, notes)
+            detail = f"{len(rows)} rows re-derived ({read})"
+        elif module == "social":
+            notes = {}
+            rows = read_corpus(gold / f"{module}.tsv", module, notes)
+            fails, read = check_social(root, rows, notes)
             detail = f"{len(rows)} rows re-derived ({read})"
         elif module == "error":
             fails = check_error(root, rows)

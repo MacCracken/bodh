@@ -27,7 +27,7 @@ SRC = ROOT / "src"
 # The modules ported so far, in the plan's order. A milestone adds its modules here with their SURFACE entries.
 # math.rs has no public item (its shims are crate-private); it is listed so the table shows it.
 PORTED = ["error", "math", "psychophysics", "learning", "decision", "irt", "bridge", "cognition", "memory", "attention",
-          "bayesian", "perception", "psychometrics", "emotion", "stress", "motivation"]
+          "bayesian", "perception", "psychometrics", "emotion", "stress", "motivation", "social"]
 # Modules in progress, part by part: an item without a SURFACE entry is listed as pending, not failed, until the
 # module moves to PORTED at its milestone's gate.
 PARTIAL = {}
@@ -337,6 +337,32 @@ SURFACE = {
     "motivation::FlowChannel#Deserialize": ["fn bdh_flow_channel_from_json"],
     "motivation::classify_flow_channel": ["fn bdh_classify_flow_channel"],
     "motivation::goal_gradient": ["fn bdh_goal_gradient"],
+    # social.rs (M5 part 4; AttributionType, ComparisonDirection and the comparison weights generated into
+    # src/social_data.cyr; the attribution error through `out`, ADR 0002 row 2; usize counts, row 8)
+    "social::asch_conformity": ["fn bdh_asch_conformity"],
+    "social::social_impact": ["fn bdh_social_impact"],
+    "social::social_impact_diffusion": ["fn bdh_social_impact_diffusion"],
+    "social::CovariationInfo": ["struct BdhCovariationInfo"],
+    "social::CovariationInfo#Debug": "plan D11: not carried",
+    "social::CovariationInfo#Clone": "a struct copy (24 bytes) clones it (Copy likewise)",
+    "social::CovariationInfo#PartialEq": "fields compared; `memeq` on the 24 bytes where none is NaN or ±0",
+    "social::CovariationInfo#Serialize": ["method BdhCovariationInfo.to_json"],
+    "social::CovariationInfo#Deserialize": ["fn BdhCovariationInfo_from_json"],
+    "social::AttributionType": ["enum BdhAttributionType", "fn bdh_attribution_type_name"],
+    "social::AttributionType#Debug": "plan D11: not carried; bdh_attribution_type_name gives the name",
+    "social::AttributionType#Clone": "a member is a word: copying it clones it (Copy likewise)",
+    "social::AttributionType#PartialEq": "members compare as integers (`==`; Eq likewise)",
+    "social::AttributionType#Serialize": ["fn bdh_attribution_type_to_json"],
+    "social::AttributionType#Deserialize": ["fn bdh_attribution_type_from_json"],
+    "social::kelley_attribution": ["fn bdh_kelley_attribution"],
+    "social::fundamental_attribution_error": ["fn bdh_fundamental_attribution_error"],
+    "social::ComparisonDirection": ["enum BdhComparisonDirection", "fn bdh_comparison_direction_name"],
+    "social::ComparisonDirection#Debug": "plan D11: not carried; bdh_comparison_direction_name gives the name",
+    "social::ComparisonDirection#Clone": "a member is a word: copying it clones it (Copy likewise)",
+    "social::ComparisonDirection#PartialEq": "members compare as integers (`==`; Eq likewise)",
+    "social::ComparisonDirection#Serialize": ["fn bdh_comparison_direction_to_json"],
+    "social::ComparisonDirection#Deserialize": ["fn bdh_comparison_direction_from_json"],
+    "social::social_comparison_shift": ["fn bdh_social_comparison_shift"],
 }
 
 DERIVES = {"Debug", "Clone", "PartialEq", "Serialize", "Deserialize", "Error"}

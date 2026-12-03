@@ -257,6 +257,19 @@ functional spec, frozen in `rust-old/`; the oracle is Python with MPFR, and no R
     915 accepted on three targets.
   - **Tests:** all 28 of motivation.rs's tests are carried in `tests/motivation.tcyr`, and the fuzz harness reads
     BasicNeeds, TaskValue, NeedType, MotivationType and FlowChannel.
+- M5 part 4: social.
+  - **Module:** `src/social.cyr` ports Asch conformity on the correctly rounded exp, Latané's `social_impact` and
+    `social_impact_diffusion` on the correctly rounded pow, Kelley's `kelley_attribution` (`BdhCovariationInfo`, by
+    pointer) and `fundamental_attribution_error` (into the caller's `out`), and Festinger's
+    `social_comparison_shift`, with JSON for the struct. `src/social_data.cyr` holds `BdhAttributionType` and
+    `BdhComparisonDirection`, generated, with their JSON codecs and the comparison weights.
+  - **Divergence rows:** none new. [ADR 0002](docs/adr/0002-port-api-divergences.md) row 8 refuses a count at or past
+    2⁶³; rows 2, 17 and 20 name the attribution error, the direction and the info.
+  - **Golden rows:** `social.tsv`, 6,363 rows, with bhava 2.0.0's `attribution_type` call as noted rows. The corpus
+    is 280,508 rows ok and 968 accepted on three targets.
+  - **Tests:** all 23 of social.rs's tests are carried in `tests/social.tcyr`, and the fuzz harness reads
+    CovariationInfo, AttributionType and ComparisonDirection.
+  - **Bench:** every one of 1.1.0's 48 benches now has its Cyrius twin.
 
 ### Fixed
 

@@ -58,9 +58,9 @@ Rust.
 | `psychophysics/hicks_law` | M2 | 5.75 | 27 | 4.7× |
 | `psychophysics/stevens_power_law` | M2 | 14.44 | 163 | 11.3× |
 | `psychophysics/weber_fechner` | M2 | 8.23 | 85 | 10.3× |
-| `social/asch_conformity` | M5 | 8.80 | — | — |
-| `social/social_impact` | M5 | 15.04 | — | — |
-| `social/social_impact_diffusion` | M5 | 14.93 | — | — |
+| `social/asch_conformity` | M5 | 8.80 | 86 | 9.8× |
+| `social/social_impact` | M5 | 15.04 | 183 | 12.2× |
+| `social/social_impact_diffusion` | M5 | 14.93 | 174 | 11.7× |
 | `stress/burnout_risk` | M5 | 7.46 | 78 | 10.5× |
 | `stress/resource_depletion` | M5 | 7.84 | 83 | 10.6× |
 | `stress/stress_intensity` | M5 | 2.48 | 38 | 15.3× |
@@ -142,3 +142,7 @@ Rust.
 - **M5 part 3, motivation** (2026-12-03): 2 of 2 twins, 7.4–7.9× Rust, at a load average of 4; no transcendental.
   `flow_state` (19 ns) is two validators, two range checks and five operations; `goal_gradient` (24 ns) three
   validators, a range check and five operations. **45 of 48 twins so far.**
+- **M5 part 4, social** (2026-12-03): 3 of 3 twins, 9.8–12.2× Rust, at a load average of 6.5 (the faster of two runs).
+  `asch_conformity` (86 ns) is one correctly rounded `exp`; `social_impact` (183 ns) and `social_impact_diffusion`
+  (174 ns) are each one correctly rounded `pow`, the slowest primitive, which sets their ratio. **48 of 48 twins: every
+  1.1.0 bench has its Cyrius twin.**

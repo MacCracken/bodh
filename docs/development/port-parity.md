@@ -2206,3 +2206,111 @@ functions.
 
 The autonomy index and the net value subtract nearly equal sums near a zero result, and both problems are as
 ill-conditioned in their inputs there. Recorded, not proposed.
+
+### 8d. Part 4: social (2026-12-03)
+
+**What ports.** `src/social.cyr` holds:
+- `bdh_asch_conformity(group_size, unanimity, max_conformity, k)` on the correctly rounded exp;
+- `bdh_social_impact` and `bdh_social_impact_diffusion` on the correctly rounded pow, with 1.1.0's private
+  `validate_impact_exponent` as `_bdh_social_impact_exponent`;
+- `BdhCovariationInfo` (three f64s) with `bdh_kelley_attribution(info)` and
+  `bdh_fundamental_attribution_error(info, bias, out)`;
+- `bdh_social_comparison_shift`;
+- JSON for the struct; the two enums' codecs.
+
+A count at or past 2⁶³ is refused before any work (ADR 0002 row 8). The attribution error fills the caller's
+`out`, written last, so it may be the info (row 2). A null info gives Internal from `kelley_attribution`, what NaN
+fields give (row 20). No ADR 0002 row is new. `src/social_data.cyr` holds AttributionType (3) and ComparisonDirection
+(3), and `social_comparison_shift`'s `let weight = match direction` table (−0.7, −0.3, −0.6), generated.
+
+**Golden rows**, `social.tsv`, 6,363 in all:
+
+| Function | Class | Rows | Ok | Refused |
+|---|---|---|---|---|
+| `asch_conformity` | C | 590 | 522 | 68 `InvalidParameter` |
+| `social_impact` | C | 724 | 546 | 175 `InvalidParameter`, 3 `ComputationError` |
+| `social_impact_diffusion` | C | 724 | 530 | 194 `InvalidParameter` |
+| `kelley_attribution` | A | 1,811 | all | — |
+| `fundamental_attribution_error` | B | 474 | 439 | 35 `InvalidParameter` |
+| `social_comparison_shift` | B | 1,397 | 857 | 534 `InvalidParameter`, 6 `ComputationError` |
+| `CovariationInfo::to_json` / `from_json` | A | 64 / 433 | 64 texts, 225 read | 208 `Deserialize` (9 under row 16) |
+| the two enums' `to_json` / `from_json` | A | 6 / 140 | 6 texts, 32 read | 108 `Deserialize` |
+
+88 rows hold a count at or past 2⁶³ with 1.1.0's own value, noted ADR 0002 row 8; where 1.1.0 computes a value
+there, the harness accepts the port's refusal (44 rows). 184 rows are noted `bhava: attribution_type`: bhava 2.0.0's
+call, each score clamped to [0, 1] before `kelley_attribution`.
+
+**Two models.** Model 2 was written by a separate agent from the Rust source alone. It compares every social.rs
+function, the private exponent check, error.rs's validators and `finite_result`, and math.rs's `exp` and `powf`
+shims token for token with its own transcription. It reads every literal and the weight table from the source and
+parses each function's check order from the text. Its arithmetic is exact rationals rounded once per operation, in
+the source's association, with MPFR's exp and pow. It agreed on every row of the first corpus. It ran 20 plausible
+mis-ports against the corpus; all but one were caught. The miss was a truncating `usize as f64`: every Asch row past
+2⁵³ saturated the group effect at 0 or 1. It listed 14 inputs that no row reached, each now in the grid and
+required:
+- `asch_conformity(2⁵³ + 3, 1, 1, 2⁻⁵³)`: 2⁵³ + 3 converts to 2⁵³ + 4 (ties to even), the one count a truncating
+  conversion changes;
+- the attribution error on a subnormal (2⁻¹⁰⁷⁴ · 0.5 is a tie to +0.0, which `x − x · bias` would not give) and on
+  the least normal, and consistency passed through untouched;
+- 1.1.0's own `social_impact_diffusion(20.0, 1, 0.5)`, where 1.1.0's test feeds `social_impact(10.0, 4, 0.5) = 20`
+  and model 1 had fed 10;
+- six check orders.
+
+It now requires 308 branch points and check-order cases, all reached.
+
+**Tamper tests on the port** (each restored). All 13 changes fail rows:
+
+| Change | Rows failed |
+|---|---|
+| Asch's product as `max · (size · u)` | 121 |
+| Asch's unanimity range `<` written `<=` | 2 |
+| impact without its n = 0 shortcut (`−0 · 0^t`) | 1 |
+| the impact exponent's `> 1` written `>= 1` | 33 |
+| impact without `finite_result` | 3 |
+| diffusion as `total · n^−t` | 169 |
+| Kelley's consistency `<` written `<=` | 121 |
+| Kelley's `&&` written `||` | 484 |
+| the attribution error as `c − c · b` | 171 |
+| the bias range `>` written `>=` | 5 |
+| Downward's check `<=` written `<` | 16 |
+| the comparison without `finite_result` | 6 |
+| every direction weighted as Upward | 510 |
+
+Dropping the row 8 refusal is no golden-row tamper: the port would then give 1.1.0's own value, which the row holds.
+`tests/social.tcyr` checks it.
+
+**Harness:** `19 modules, 0 failing | rows: 280508 ok, 0 failed, 0 measured, 0 pending, 968 accepted`, one line on
+ELF, `--bounds`, PE and aarch64. `scripts/gates.sh`: all steps exit 0 (265 s); execution coverage 177 of 177 public
+functions.
+
+**Tests:**
+- `tests/social.tcyr` has 60 checks:
+  - all 23 of social.rs's tests;
+  - counts at or past 2⁶³ refused, 2⁶³ − 1 taken;
+  - the attribution error through `out`: a refusal leaves `out` as it was, in place, −0 bias;
+  - a null info, the 0.5 thresholds, a direction that is no member, both `ComputationError`s;
+  - the JSON edges.
+- The ledger carries 378 of 422 tests, and surface parity maps 307 items in 17 modules.
+- `tests/bodh.fcyr` reads 37 kinds: 111,000 documents a pass, 3,309 accepted and round-tripped.
+
+**Bench** (`tests/social.bcyr`, x86_64, at a load average of 6.5, the faster of two runs):
+
+| Twin | Rust | Cyrius | Ratio |
+|---|---|---|---|
+| `asch_conformity(5, 1.0, 0.37, 0.3)` | 8.80 ns | 86 ns | 9.8× |
+| `social_impact(10.0, 5, 0.5)` | 15.04 ns | 183 ns | 12.2× |
+| `social_impact_diffusion(10.0, 8, 0.5)` | 14.93 ns | 174 ns | 11.7× |
+
+With these, all 48 of 1.1.0's benches have their Cyrius twin.
+
+**P7** (`p7_closed_forms.py social`; the truths exact, with a 256-bit exp or pow):
+
+| Function | A study's range |
+|---|---|
+| `asch_conformity` | 2.29 ulp; every bit lost for a small k · n (k = 10⁻ᵉ, n = 1 sweep) |
+| `social_impact` / `social_impact_diffusion` | 1.32 / 1.34 ulp |
+| `fundamental_attribution_error` | 1.43 ulp |
+| `social_comparison_shift` | 1.17 ulp |
+
+`asch_conformity`'s `1 − e^(−k · n)` cancels for a small k · n, as `burnout_risk`'s does, where the result (≈ k · n ·
+max · u) is well-conditioned. It joins that 2.1 candidate in the roadmap: `−expm1`.

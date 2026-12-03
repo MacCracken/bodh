@@ -1,0 +1,258 @@
+# social.cyr — social cognition (port of Rust 1.1.0's src/social.rs): Asch conformity, Latané's social impact and its
+# diffusion, Kelley's covariation attribution and the fundamental attribution error, and Festinger's social comparison.
+#
+# Each function is 1.1.0's, in its operation order and check order. `asch_conformity` takes the correctly rounded exp
+# and the two impact functions the correctly rounded pow (src/crmath.cyr; ADR 0003), class C at 0 ulp; the rest is
+# arithmetic, class A or B at 0 ulp. A fallible function returns a value-form Result (ADR 0002 row 1); a count at or
+# past 2^63 is refused with InvalidParameter before any work (row 8); `fundamental_attribution_error` fills the caller's
+# `out`, written last, so it may be the input (row 2). CovariationInfo travels by pointer (plan §8.3): a fallible
+# function refuses a null one, and `kelley_attribution` reads it as NaN fields, so gives Internal (row 20).
+#
+# AttributionType's and ComparisonDirection's members and names, and social_comparison_shift's `let weight = match
+# direction` table, are generated into src/social_data.cyr from the source's text.
+
+# Rust's `CovariationInfo`: the information dimensions of Kelley's covariation model (1967), 24 bytes, three f64s in
+# 1.1.0's field order, each 0 (low) to 1 (high).
+struct BdhCovariationInfo {
+    # Consensus: do other people respond the same way? (0 = low, 1 = high).
+    consensus: f64;
+    # Distinctiveness: does the person respond this way to other stimuli? (0 = low/responds to many, 1 = high/only this
+    # stimulus).
+    distinctiveness: f64;
+    # Consistency: does the person respond this way over time? (0 = low, 1 = high).
+    consistency: f64;
+}
+
+# ── Asch conformity ──
+
+# Rust's `asch_conformity`: conformity pressure, `max_conformity · (1 − e^(−k · n)) · unanimity` for a group of n
+# (Asch, 1956), on the correctly rounded exp. k ≈ 1 reproduces Asch's plateau by 3–4 confederates. The form rises
+# fastest at n = 1, where Asch's data are S-shaped, and its unanimity factor is linear (one dissenting partner cut
+# conformity by about three quarters). Err(InvalidParameter) for a group size at or past 2^63 (ADR 0002 row 8), then
+# if unanimity, then max_conformity, is not finite, k is not positive and finite, or unanimity, then max_conformity, is
+# outside [0, 1] (−0 is inside).
+#must_use
+#pure
+fn bdh_asch_conformity(group_size, unanimity: f64, max_conformity: f64, k: f64): Result {
+    if (group_size < 0) { return Err(BDH_ERR_INVALID_PARAMETER); }
+    var e = _bdh_validate_finite(unanimity);
+    if (e == BDH_ERR_NONE) { e = _bdh_validate_finite(max_conformity); }
+    if (e == BDH_ERR_NONE) { e = _bdh_validate_positive(k); }
+    if (e != BDH_ERR_NONE) { return Err(e); }
+    if (unanimity < 0.0 || unanimity > 1.0) { return Err(BDH_ERR_INVALID_PARAMETER); }
+    if (max_conformity < 0.0 || max_conformity > 1.0) { return Err(BDH_ERR_INVALID_PARAMETER); }
+    var n: f64 = _bdh_u64_to_f64(group_size);
+    var nk: f64 = -k;
+    var x: f64 = nk * n;
+    var ex: f64 = _bdh_cr_exp(x);
+    var size_effect: f64 = 1.0 - ex;
+    var r: f64 = max_conformity * size_effect;
+    r = r * unanimity;
+    return Ok(r);
+}
+
+# ── Latané's social impact ──
+
+# 1.1.0's private `validate_impact_exponent`: Latané's exponent must satisfy 0 < t ≤ 1. BDH_ERR_INVALID_PARAMETER when
+# it is not positive and finite, or past 1; else BDH_ERR_NONE.
+#must_use
+#pure
+fn _bdh_social_impact_exponent(exponent: f64): i64 {
+    var e = _bdh_validate_positive(exponent);
+    if (e != BDH_ERR_NONE) { return e; }
+    if (exponent > 1.0) { return BDH_ERR_INVALID_PARAMETER; }
+    return BDH_ERR_NONE;
+}
+
+# Rust's `social_impact`: the impact of n sources of strength s (Latané, 1981), `s · n^t` on the correctly rounded pow,
+# t typically ≈ 0.5 (diminishing returns per source); Ok(0) for no source. Err(InvalidParameter) for a source count at
+# or past 2^63 (ADR 0002 row 8), then if the strength is negative or not finite, or the exponent outside (0, 1];
+# Err(ComputationError) if the impact overflows.
+#must_use
+#pure
+fn bdh_social_impact(source_strength: f64, num_sources, exponent: f64): Result {
+    if (num_sources < 0) { return Err(BDH_ERR_INVALID_PARAMETER); }
+    var e = _bdh_validate_non_negative(source_strength);
+    if (e == BDH_ERR_NONE) { e = _bdh_social_impact_exponent(exponent); }
+    if (e != BDH_ERR_NONE) { return Err(e); }
+    if (num_sources == 0) { return Ok(0.0); }
+    var n: f64 = _bdh_u64_to_f64(num_sources);
+    var pw: f64 = _bdh_cr_pow(n, exponent);
+    var r: f64 = source_strength * pw;
+    e = _bdh_finite_result(r);
+    if (e != BDH_ERR_NONE) { return Err(e); }
+    return Ok(r);
+}
+
+# Rust's `social_impact_diffusion`: the impact per target when a total spreads over n targets (Latané, 1981; the
+# bystander effect), `total / n^t` on the correctly rounded pow. Err(InvalidParameter) for a target count at or past
+# 2^63 (ADR 0002 row 8), then if the total is negative or not finite, the exponent outside (0, 1], or there is no
+# target.
+#must_use
+#pure
+fn bdh_social_impact_diffusion(total_impact: f64, num_targets, exponent: f64): Result {
+    if (num_targets < 0) { return Err(BDH_ERR_INVALID_PARAMETER); }
+    var e = _bdh_validate_non_negative(total_impact);
+    if (e == BDH_ERR_NONE) { e = _bdh_social_impact_exponent(exponent); }
+    if (e != BDH_ERR_NONE) { return Err(e); }
+    if (num_targets == 0) { return Err(BDH_ERR_INVALID_PARAMETER); }
+    var n: f64 = _bdh_u64_to_f64(num_targets);
+    var pw: f64 = _bdh_cr_pow(n, exponent);
+    var r: f64 = total_impact / pw;
+    return Ok(r);
+}
+
+# ── Kelley's covariation attribution ──
+
+# Rust's `kelley_attribution`: the attribution Kelley's covariation principle (1967) gives, each dimension high at 0.5
+# and above: Circumstantial for low consistency, whatever the rest; External for high consensus and distinctiveness;
+# else Internal (the mixed patterns Kelley leaves ambiguous fall through to it). A NaN dimension compares false; a null
+# info reads as NaN fields, so gives Internal (ADR 0002 row 20).
+#must_use
+fn bdh_kelley_attribution(info: *BdhCovariationInfo): i64 {
+    if (info == 0) { return BDH_ATTRIBUTION_TYPE_INTERNAL; }
+    var consistency: f64 = info.consistency;
+    if (consistency < 0.5) { return BDH_ATTRIBUTION_TYPE_CIRCUMSTANTIAL; }
+    var consensus: f64 = info.consensus;
+    var distinctiveness: f64 = info.distinctiveness;
+    if (consensus >= 0.5 && distinctiveness >= 0.5) { return BDH_ATTRIBUTION_TYPE_EXTERNAL; }
+    return BDH_ATTRIBUTION_TYPE_INTERNAL;
+}
+
+# Rust's `fundamental_attribution_error` as a code: the covariation info with consensus and distinctiveness discounted
+# by the bias (each times `1 − bias`), consistency kept, into out, written last, so out may be info (ADR 0002 row 2). A
+# bias of 1 ignores consensus and distinctiveness, so the attribution is always internal. BDH_ERR_INVALID_PARAMETER for
+# a null info or out (row 20), then for a bias that is not finite, then outside [0, 1] (−0 is inside).
+#must_use
+fn bdh_fundamental_attribution_error(info: *BdhCovariationInfo, bias: f64, out: *BdhCovariationInfo): i64 {
+    if (info == 0 || out == 0) { return BDH_ERR_INVALID_PARAMETER; }
+    var e = _bdh_validate_finite(bias);
+    if (e != BDH_ERR_NONE) { return e; }
+    if (bias < 0.0 || bias > 1.0) { return BDH_ERR_INVALID_PARAMETER; }
+    var keep: f64 = 1.0 - bias;
+    var c: f64 = info.consensus;
+    var d: f64 = info.distinctiveness;
+    var s: f64 = info.consistency;
+    var cb: f64 = c * keep;
+    var db: f64 = d * keep;
+    out.consensus = cb;
+    out.distinctiveness = db;
+    out.consistency = s;
+    return BDH_ERR_NONE;
+}
+
+# ── Festinger's social comparison ──
+
+# Rust's `social_comparison_shift`: the self-evaluation shift from a social comparison (Festinger, 1954),
+# `weight · (other − self)` with the generated weights −0.7 (upward), −0.3 (lateral) and −0.6 (downward): positive is
+# feeling better. Upward comparisons typically lower it (contrast), downward ones raise it. Err(InvalidParameter) for a
+# direction that is no member (ADR 0002 row 17), then if self, then other, is not finite, then for a direction the
+# abilities contradict (Upward with a worse other, Downward with a better one); Err(ComputationError) if the shift
+# overflows.
+#must_use
+#pure
+fn bdh_social_comparison_shift(self_ability: f64, other_ability: f64, direction): Result {
+    if (direction < 0 || direction >= _BDH_COMPARISON_DIRECTION_COUNT) { return Err(BDH_ERR_INVALID_PARAMETER); }
+    var e = _bdh_validate_finite(self_ability);
+    if (e == BDH_ERR_NONE) { e = _bdh_validate_finite(other_ability); }
+    if (e != BDH_ERR_NONE) { return Err(e); }
+    var raw_diff: f64 = other_ability - self_ability;
+    var up = 0;
+    var down = 0;
+    if (raw_diff >= 0.0) { up = 1; }
+    if (raw_diff <= 0.0) { down = 1; }
+    if (direction == BDH_COMPARISON_DIRECTION_UPWARD && up == 0) { return Err(BDH_ERR_INVALID_PARAMETER); }
+    if (direction == BDH_COMPARISON_DIRECTION_DOWNWARD && down == 0) { return Err(BDH_ERR_INVALID_PARAMETER); }
+    var weight: f64 = _bdh_comparison_direction_weight(direction);
+    var r: f64 = weight * raw_diff;
+    e = _bdh_finite_result(r);
+    if (e != BDH_ERR_NONE) { return Err(e); }
+    return Ok(r);
+}
+
+# ── JSON (ADR 0004) ──
+
+impl BdhCovariationInfo {
+    # Appends the info's serde_json text, `{"consensus":0.8,"distinctiveness":0.3,"consistency":0.9}`: its three f64
+    # fields in order, each f64's shortest text, `null` for NaN and ±∞. BDH_ERR_NONE, BDH_ERR_OUT_OF_MEMORY when sb
+    # can't grow, or BDH_ERR_INVALID_PARAMETER for a null info or builder.
+    #must_use
+    fn to_json(self, sb): i64 {
+        if (self == 0 || sb == 0) { return BDH_ERR_INVALID_PARAMETER; }
+        var c: f64 = self.consensus;
+        var d: f64 = self.distinctiveness;
+        var s: f64 = self.consistency;
+        var e = _bdh_json_w_key(sb, "consensus", 1);
+        if (e == BDH_ERR_NONE) { e = _bdh_json_w_f64(sb, c); }
+        if (e == BDH_ERR_NONE) { e = _bdh_json_w_key(sb, "distinctiveness", 0); }
+        if (e == BDH_ERR_NONE) { e = _bdh_json_w_f64(sb, d); }
+        if (e == BDH_ERR_NONE) { e = _bdh_json_w_key(sb, "consistency", 0); }
+        if (e == BDH_ERR_NONE) { e = _bdh_json_w_f64(sb, s); }
+        if (e == BDH_ERR_NONE) { e = _bdh_json_w_lit(sb, "}"); }
+        return e;
+    }
+}
+
+# A CovariationInfo document's three f64 fields, by serde derive's struct rules, into out, written only when all read.
+#must_use
+fn _bdh_covariation_info_from_doc(doc, out): i64 {
+    var names[24];
+    store64(&names, "consensus");
+    store64(&names + 8, "distinctiveness");
+    store64(&names + 16, "consistency");
+    var slots[24];
+    var e = _bdh_json_struct(_bdh_json_root(doc), &names, 3, &slots);
+    if (e != BDH_ERR_NONE) { return e; }
+    var vals[24];
+    for (var k = 0; k < 3; k = k + 1) {
+        if (e == BDH_ERR_NONE) { e = _bdh_json_f64(load64(&slots + k * 8), &vals + k * 8); }
+    }
+    if (e != BDH_ERR_NONE) { return e; }
+    _bdh_copy_words(out, &vals, 3);
+    return BDH_ERR_NONE;
+}
+
+# Reads a CovariationInfo document, buf[0, len), into out: the map form (unknown members skipped) or the sequence form
+# of three numbers, each any JSON number (null refused), as serde_json does. BDH_ERR_NONE, BDH_ERR_DESERIALIZE for any
+# document serde_json refuses (ADR 0002 row 16 for bayan's whole-document refusals), BDH_ERR_OUT_OF_MEMORY, or
+# BDH_ERR_INVALID_PARAMETER for a null out, a null buffer with len > 0 or a negative len. out is written only on
+# success.
+#must_use
+fn BdhCovariationInfo_from_json(out: *BdhCovariationInfo, buf, len): i64 {
+    if (out == 0) { return BDH_ERR_INVALID_PARAMETER; }
+    return _bdh_json_decode(buf, len, &_bdh_covariation_info_from_doc, out);
+}
+
+# Appends an AttributionType's serde_json text, its unit variant `"External"`. BDH_ERR_NONE, BDH_ERR_OUT_OF_MEMORY, or
+# BDH_ERR_INVALID_PARAMETER for a value that is no member or a null builder (ADR 0002 row 17).
+#must_use
+fn bdh_attribution_type_to_json(v, sb): i64 {
+    return _bdh_json_w_enum(sb, bdh_attribution_type_name(v));
+}
+
+# Reads an AttributionType document, buf[0, len): Ok(the member) for `"Name"` or `{"Name":null}`,
+# Err(BDH_ERR_DESERIALIZE) for any document serde_json refuses, Err(BDH_ERR_OUT_OF_MEMORY), or
+# Err(BDH_ERR_INVALID_PARAMETER) for a null buffer with len > 0 or a negative len.
+#must_use
+fn bdh_attribution_type_from_json(buf, len): Result {
+    var t, v = _bdh_json_read_enum(buf, len, &bdh_attribution_type_name, _BDH_ATTRIBUTION_TYPE_COUNT);
+    if (is_ok(t) == 0) { return Err(v); }
+    return Ok(v);
+}
+
+# Appends a ComparisonDirection's serde_json text, its unit variant `"Upward"`. BDH_ERR_NONE, BDH_ERR_OUT_OF_MEMORY, or
+# BDH_ERR_INVALID_PARAMETER for a value that is no member or a null builder (ADR 0002 row 17).
+#must_use
+fn bdh_comparison_direction_to_json(v, sb): i64 {
+    return _bdh_json_w_enum(sb, bdh_comparison_direction_name(v));
+}
+
+# Reads a ComparisonDirection document, buf[0, len): Ok(the member) for `"Name"` or `{"Name":null}`,
+# Err(BDH_ERR_DESERIALIZE) for any document serde_json refuses, Err(BDH_ERR_OUT_OF_MEMORY), or
+# Err(BDH_ERR_INVALID_PARAMETER) for a null buffer with len > 0 or a negative len.
+#must_use
+fn bdh_comparison_direction_from_json(buf, len): Result {
+    var t, v = _bdh_json_read_enum(buf, len, &bdh_comparison_direction_name, _BDH_COMPARISON_DIRECTION_COUNT);
+    if (is_ok(t) == 0) { return Err(v); }
+    return Ok(v);
+}

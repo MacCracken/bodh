@@ -51,7 +51,9 @@ Milestones (plan §7):
     and a binary exponent instead of falling back to logs.
   - stress near a zero exposure. `burnout_risk`'s `1 − e^(−x)` cancels for a small exposure x, though the risk
     itself, ≈ x, is well-conditioned: up to 2.7·10⁴ ulp in a study's range, and every bit lost below 2⁻⁵³ (the risk
-    rounds to 0). The fix is `−expm1(−x)`, with a correctly rounded expm1. `resource_depletion` takes exp of the
+    rounds to 0). The fix is `−expm1(−x)`, with a correctly rounded expm1; `social::asch_conformity`'s
+    `1 − e^(−k · n)` has the same flaw for a small k · n (every bit lost at k = 10⁻¹⁷, n = 1) and the same fix.
+    `resource_depletion` takes exp of the
     rounded product `rate · stress · duration`, up to 72 ulp in a study's range (the Ebbinghaus pattern above; the fix
     is the product kept exact into exp).
 - **Later:** the candidate additions below, each on the oracle from day one.

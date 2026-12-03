@@ -1,0 +1,301 @@
+# social.tcyr — Rust 1.1.0's src/social.rs tests, carried over (port plan M5 part 4), and the port's own checks of what
+# Cyrius adds: counts at or past 2^63 (ADR 0002 row 8), the attribution error through `out` (row 2), CovariationInfo by
+# pointer (row 20), members that are no member (row 17), and the three JSON codecs.
+#
+# Each 1.1.0 test is a group named `social::<its Rust name>`, with its own reference values and tolerances. Where 1.1.0
+# asserts `is_err()`, the group asserts the variant its doc comment names. The golden rows (tests/golden/social.tsv)
+# pin every result's bits.
+
+include "tests/lib.cyr"
+include "tests/ulp.cyr"
+
+# 1 if |a - b| < tol.
+#must_use
+fn _t_close(a: f64, b: f64, tol: f64): i64 {
+    var d: f64 = a - b;
+    var ad: f64 = f64_abs(d);
+    if (ad < tol) { return 1; }
+    return 0;
+}
+
+# The f64 with the given bits.
+#must_use
+fn _t_f(bits): f64 {
+    var x: f64 = 0.0;
+    store64(&x, bits);
+    return x;
+}
+
+# The Ok value of a Result known to succeed (NaN otherwise, which fails any comparison).
+#must_use
+fn _t_val(t, v): f64 {
+    if (is_ok(t) == 0) {
+        var nan: f64 = _BDH_F64_NAN;
+        return nan;
+    }
+    var x: f64 = v;
+    return x;
+}
+
+# 1 when the Result is Err(code).
+#must_use
+fn _t_err(t, v, code): i64 {
+    if (is_ok(t) == 1) { return 0; }
+    if (v == code) { return 1; }
+    return 0;
+}
+
+#must_use
+fn _t_asch(n, u: f64, m: f64, k: f64): f64 {
+    var t, v = bdh_asch_conformity(n, u, m, k);
+    return _t_val(t, v);
+}
+
+#must_use
+fn _t_imp(s: f64, n, x: f64): f64 {
+    var t, v = bdh_social_impact(s, n, x);
+    return _t_val(t, v);
+}
+
+#must_use
+fn _t_dif(s: f64, n, x: f64): f64 {
+    var t, v = bdh_social_impact_diffusion(s, n, x);
+    return _t_val(t, v);
+}
+
+#must_use
+fn _t_cmp(a: f64, b: f64, d): f64 {
+    var t, v = bdh_social_comparison_shift(a, b, d);
+    return _t_val(t, v);
+}
+
+# kelley_attribution of (consensus, distinctiveness, consistency).
+#must_use
+fn _t_kel(c: f64, d: f64, s: f64): i64 {
+    var info: BdhCovariationInfo = BdhCovariationInfo { 0.0, 0.0, 0.0 };
+    info.consensus = c;
+    info.distinctiveness = d;
+    info.consistency = s;
+    return bdh_kelley_attribution(&info);
+}
+
+# 1 when an enum member survives its JSON text, through the module's codec pair (0 AttributionType, 1
+# ComparisonDirection): written, read back, the same member.
+#must_use
+fn _t_enum_roundtrip(m, sb, kind): i64 {
+    store64(sb + 8, 0);
+    if (kind == 0) {
+        if (bdh_attribution_type_to_json(m, sb) != BDH_ERR_NONE) { return 0; }
+        var t, v = bdh_attribution_type_from_json(load64(sb), load64(sb + 8));
+        if (is_ok(t) == 1 && v == m) { return 1; }
+        return 0;
+    }
+    if (bdh_comparison_direction_to_json(m, sb) != BDH_ERR_NONE) { return 0; }
+    var t2, v2 = bdh_comparison_direction_from_json(load64(sb), load64(sb + 8));
+    if (is_ok(t2) == 1 && v2 == m) { return 1; }
+    return 0;
+}
+
+# Runs 1.1.0's social.rs tests on the port.
+fn main(): i64 {
+    alloc_init();
+    var t10: f64 = _t_f(0x3DDB7CDFD9D7BDBB);         # 1e-10
+    var t12: f64 = _t_f(0x3D719799812DEA11);         # 1e-12
+    var bad = BDH_ERR_INVALID_PARAMETER;
+    var sb = str_builder_new();
+    var up = BDH_COMPARISON_DIRECTION_UPWARD;
+    var down = BDH_COMPARISON_DIRECTION_DOWNWARD;
+    var lat = BDH_COMPARISON_DIRECTION_LATERAL;
+
+    test_group("social::test_asch_conformity_increases_with_group");
+    var p3: f64 = _t_asch(3, 1.0, 0.37, 0.3);
+    var p1: f64 = _t_asch(1, 1.0, 0.37, 0.3);
+    assert(p3 > p1, "three confederates press harder than one");
+
+    test_group("social::test_asch_conformity_saturates");
+    var p5: f64 = _t_asch(5, 1.0, 0.37, 0.3);
+    var p20: f64 = _t_asch(20, 1.0, 0.37, 0.3);
+    var dp: f64 = p20 - p5;
+    var dpa: f64 = f64_abs(dp);
+    assert(dpa < 0.1, "5 against 20: a small difference");
+
+    test_group("social::test_asch_conformity_broken_unanimity");
+    var pb: f64 = _t_asch(5, 0.5, 0.37, 0.3);
+    assert(p5 > pb, "broken unanimity lowers conformity");
+
+    test_group("social::test_asch_conformity_zero_group");
+    var p0: f64 = _t_asch(0, 1.0, 0.37, 0.3);
+    var p0a: f64 = f64_abs(p0);
+    assert(p0a < t10, "no group: no pressure");
+
+    test_group("social::test_asch_conformity_reference");
+    var p4: f64 = _t_asch(4, 1.0, 0.37, 0.3);
+    assert(p4 > 0.2 && p4 < 0.37, "n = 4, k = 0.3: below Asch's 0.37");
+
+    test_group("social::test_social_impact_basic");
+    var i4: f64 = _t_imp(10.0, 4, 0.5);
+    assert(_t_close(i4, 20.0, t10) == 1, "10 · 4^0.5 = 20");
+
+    test_group("social::test_social_impact_zero_sources");
+    var i0: f64 = _t_imp(10.0, 0, 0.5);
+    var i0a: f64 = f64_abs(i0);
+    assert(i0a < t10, "no source: no impact");
+
+    test_group("social::test_social_impact_diminishing");
+    var a1: f64 = _t_imp(1.0, 1, 0.5);
+    var a3: f64 = _t_imp(1.0, 3, 0.5);
+    var a8: f64 = _t_imp(1.0, 8, 0.5);
+    var a10: f64 = _t_imp(1.0, 10, 0.5);
+    var g13: f64 = a3 - a1;
+    var g810: f64 = a10 - a8;
+    assert(g13 > g810, "concave in N");
+
+    test_group("social::test_social_impact_diffusion");
+    var per1: f64 = _t_dif(i4, 1, 0.5);
+    var per4: f64 = _t_dif(i4, 4, 0.5);
+    assert(per1 > per4, "the bystander effect");
+
+    test_group("social::test_kelley_external");
+    assert_eq(_t_kel(0.9, 0.9, 0.9), BDH_ATTRIBUTION_TYPE_EXTERNAL, "all high: external");
+
+    test_group("social::test_kelley_internal");
+    assert_eq(_t_kel(0.1, 0.1, 0.9), BDH_ATTRIBUTION_TYPE_INTERNAL, "low consensus and distinctiveness: internal");
+
+    test_group("social::test_kelley_circumstantial");
+    assert_eq(_t_kel(0.9, 0.9, 0.1), BDH_ATTRIBUTION_TYPE_CIRCUMSTANTIAL, "low consistency: circumstantial");
+
+    test_group("social::test_fundamental_attribution_error_full_bias");
+    var info: BdhCovariationInfo = BdhCovariationInfo { 0.9, 0.9, 0.9 };
+    var out: BdhCovariationInfo = BdhCovariationInfo { 0.0, 0.0, 0.0 };
+    assert_eq(bdh_fundamental_attribution_error(&info, 1.0, &out), BDH_ERR_NONE, "full bias");
+    assert_eq(bdh_kelley_attribution(&out), BDH_ATTRIBUTION_TYPE_INTERNAL, "always internal");
+
+    test_group("social::test_fundamental_attribution_error_no_bias");
+    assert_eq(bdh_fundamental_attribution_error(&info, 0.0, &out), BDH_ERR_NONE, "no bias");
+    var oc: f64 = out.consensus;
+    assert(_t_close(oc, 0.9, t10) == 1, "consensus kept");
+
+    test_group("social::test_upward_comparison_negative_shift");
+    var su: f64 = _t_cmp(5.0, 8.0, up);
+    assert(su < 0.0, "a better other: feel worse");
+
+    test_group("social::test_downward_comparison_positive_shift");
+    var sd: f64 = _t_cmp(5.0, 3.0, down);
+    assert(sd > 0.0, "a worse other: feel better");
+
+    test_group("social::test_comparison_equal_ability");
+    var se: f64 = _t_cmp(5.0, 5.0, lat);
+    var sea: f64 = f64_abs(se);
+    assert(sea < t10, "equal abilities: no shift");
+
+    test_group("social::test_covariation_info_serde_roundtrip");
+    var c1: BdhCovariationInfo = BdhCovariationInfo { 0.8, 0.3, 0.9 };
+    var c2: BdhCovariationInfo = BdhCovariationInfo { 0.0, 0.0, 0.0 };
+    store64(sb + 8, 0);
+    assert_eq(c1.to_json(sb), BDH_ERR_NONE, "to_string writes");
+    assert_eq(BdhCovariationInfo_from_json(&c2, load64(sb), load64(sb + 8)), BDH_ERR_NONE, "from_str reads");
+    assert(memeq(&c1, &c2, 24) == 1, "the same info");
+
+    test_group("social::test_attribution_type_serde_roundtrip");
+    var all0 = 1;
+    for (var k0 = 0; k0 < _BDH_ATTRIBUTION_TYPE_COUNT; k0 = k0 + 1) {
+        if (_t_enum_roundtrip(k0, sb, 0) == 0) { all0 = 0; }
+    }
+    assert(all0 == 1, "every AttributionType survives to_string and from_str");
+
+    test_group("social::test_comparison_direction_serde_roundtrip");
+    var all1 = 1;
+    for (var k1 = 0; k1 < _BDH_COMPARISON_DIRECTION_COUNT; k1 = k1 + 1) {
+        if (_t_enum_roundtrip(k1, sb, 1) == 0) { all1 = 0; }
+    }
+    assert(all1 == 1, "every ComparisonDirection survives to_string and from_str");
+
+    test_group("social::test_social_comparison_rejects_contradictory_direction");
+    var r1, r2 = bdh_social_comparison_shift(5.0, 3.0, up);
+    assert(_t_err(r1, r2, bad) == 1, "Upward with a worse other: refused");
+    var r3, r4 = bdh_social_comparison_shift(3.0, 5.0, down);
+    assert(_t_err(r3, r4, bad) == 1, "Downward with a better other: refused");
+    var r5, r6 = bdh_social_comparison_shift(5.0, 3.0, lat);
+    assert(is_ok(r5) == 1, "Lateral takes either");
+
+    test_group("social::test_social_impact_reference_and_exponent_bounds");
+    var d10: f64 = _t_dif(20.0, 4, 0.5);
+    assert(_t_close(d10, 10.0, t12) == 1, "20 / 4^0.5 = 10");
+    var x1, x2 = bdh_social_impact(1.0, 4, -2.0);
+    assert(_t_err(x1, x2, bad) == 1, "exponent −2: refused");
+    var x3, x4 = bdh_social_impact(1.0, 4, 1.5);
+    assert(_t_err(x3, x4, bad) == 1, "exponent 1.5: refused");
+    var x5, x6 = bdh_social_impact(-1.0, 4, 0.5);
+    assert(_t_err(x5, x6, bad) == 1, "negative strength: refused");
+    var x7, x8 = bdh_social_impact_diffusion(20.0, 4, 0.0);
+    assert(_t_err(x7, x8, bad) == 1, "exponent 0: refused");
+
+    test_group("social::test_kelley_mcarthur_circumstance_pattern");
+    assert_eq(_t_kel(0.1, 0.9, 0.1), BDH_ATTRIBUTION_TYPE_CIRCUMSTANTIAL, "McArthur's circumstance pattern");
+
+    # ── the port's own checks ──
+
+    test_group("social: counts at or past 2^63 (ADR 0002 row 8)");
+    var big = 1 << 63;
+    var y1, y2 = bdh_asch_conformity(big, 1.0, 0.37, 0.3);
+    assert(_t_err(y1, y2, bad) == 1, "a group size at 2^63: refused");
+    var y3, y4 = bdh_social_impact(10.0, 0 - 1, 0.5);
+    assert(_t_err(y3, y4, bad) == 1, "usize::MAX sources: refused");
+    var y5, y6 = bdh_social_impact_diffusion(10.0, big, 0.5);
+    assert(_t_err(y5, y6, bad) == 1, "2^63 targets: refused");
+    var y7, y8 = bdh_social_impact_diffusion(10.0, 0, 0.5);
+    assert(_t_err(y7, y8, bad) == 1, "no target: 1.1.0's own refusal");
+    var top: f64 = _t_asch((1 << 63) - 1, 1.0, 0.37, 0.3);
+    assert(top == 0.37, "2^63 − 1 still taken: the ceiling");
+
+    test_group("social: the attribution error through out (ADR 0002 rows 2 and 20)");
+    var keep: BdhCovariationInfo = BdhCovariationInfo { 0.0, 0.0, 0.0 };
+    memcpy(&keep, &out, 24);
+    assert_eq(bdh_fundamental_attribution_error(&info, 1.5, &out), bad, "bias 1.5: refused");
+    assert(memeq(&keep, &out, 24) == 1, "and out is left as it was");
+    var nan: f64 = _BDH_F64_NAN;
+    assert_eq(bdh_fundamental_attribution_error(&info, nan, &out), bad, "a NaN bias");
+    assert_eq(bdh_fundamental_attribution_error(0, 0.5, &out), bad, "a null info");
+    assert_eq(bdh_fundamental_attribution_error(&info, 0.5, 0), bad, "a null out");
+    assert_eq(bdh_fundamental_attribution_error(&info, 0.5, &info), BDH_ERR_NONE, "out may be info");
+    var ic: f64 = info.consensus;
+    var ist: f64 = info.consistency;
+    assert(ic == 0.45 && ist == 0.9, "consensus halved in place, consistency kept");
+    var mz: f64 = -0.0;
+    assert_eq(bdh_fundamental_attribution_error(&c1, mz, &out), BDH_ERR_NONE, "bias −0 is inside [0, 1]");
+
+    test_group("social: null info, members that are no member, the edges (ADR 0002 rows 17 and 20)");
+    assert_eq(bdh_kelley_attribution(0), BDH_ATTRIBUTION_TYPE_INTERNAL, "a null info reads as NaN fields: Internal");
+    assert_eq(_t_kel(nan, nan, nan), BDH_ATTRIBUTION_TYPE_INTERNAL, "as NaN fields give in 1.1.0");
+    assert_eq(_t_kel(0.5, 0.5, 0.5), BDH_ATTRIBUTION_TYPE_EXTERNAL, "exactly 0.5 counts as high");
+    var z1, z2 = bdh_social_comparison_shift(5.0, 3.0, 3);
+    assert(_t_err(z1, z2, bad) == 1, "a direction that is no member");
+    var mx: f64 = _BDH_F64_MAX;
+    var nmx: f64 = -mx;
+    var z3, z4 = bdh_social_comparison_shift(nmx, mx, up);
+    assert(_t_err(z3, z4, BDH_ERR_COMPUTATION_ERROR) == 1, "a difference that overflows: ComputationError");
+    var z5, z6 = bdh_social_impact(mx, 2, 1.0);
+    assert(_t_err(z5, z6, BDH_ERR_COMPUTATION_ERROR) == 1, "an impact that overflows: ComputationError");
+    var eq: f64 = _t_cmp(5.0, 5.0, up);
+    assert(eq == 0.0, "equal abilities are consistent upward");
+
+    test_group("social: the documents (ADR 0002 row 17)");
+    store64(sb + 8, 0);
+    assert_eq(bdh_attribution_type_to_json(3, sb), bad, "to_json of a value that is no member");
+    assert_eq(bdh_comparison_direction_to_json(0 - 1, sb), bad, "or a negative one");
+    assert_eq(load64(sb + 8), 0, "and writes nothing");
+    var j1 = "{\"Lateral\":null}";
+    var q1, q2 = bdh_comparison_direction_from_json(j1, strlen(j1));
+    assert(is_ok(q1) == 1 && q2 == lat, "the map form");
+    var j2 = "[1,2,3]";
+    assert_eq(BdhCovariationInfo_from_json(&c2, j2, strlen(j2)), BDH_ERR_NONE, "the sequence form");
+    var j3 = "{\"consensus\":1,\"consistency\":2}";
+    assert_eq(BdhCovariationInfo_from_json(&c2, j3, strlen(j3)), BDH_ERR_DESERIALIZE, "a missing field");
+    assert_eq(_bdh_scratch_claimed(), 0, "no work-table slot left claimed");
+
+    return assert_summary();
+}
+
+var exit_code = main();
+if (exit_code > 0) { exit_code = 1; }
+sys_exit_group(exit_code);
