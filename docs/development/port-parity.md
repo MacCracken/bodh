@@ -2097,3 +2097,112 @@ keeps one clamp, `_bdh_clamp`.
   already in the roadmap, where the fix is the product kept exact into exp.
 - **`stress_performance` near a zero performance** subtracts nearly equal quantities (`1 − q²` at q ≈ 1). The problem
   is as ill-conditioned in its inputs there. Recorded, not proposed.
+
+### 8c. Part 3: motivation (2026-12-03)
+
+**What ports.** `src/motivation.cyr` holds:
+- `BdhBasicNeeds` (three f64s) with the methods `satisfaction` and `most_deprived`, `bdh_predict_motivation(needs)`
+  and `bdh_relative_autonomy_index`;
+- `bdh_expectancy_value`, and `BdhTaskValue` (four f64s) with the method `net_value`;
+- `bdh_flow_state`, `bdh_classify_flow_channel` and `bdh_goal_gradient`;
+- JSON for both structs; the three enums' codecs.
+
+Nothing here calls a transcendental: every row is class A or B at 0 ulp. The structs travel by pointer. ADR 0002
+row 20 now states the rule its infallible functions follow: a null struct reads as one whose fields are NaN. So
+`satisfaction` and `net_value` give NaN, `most_deprived` Relatedness and `predict_motivation` IntrinsicMotivation, as
+1.1.0 does for NaN needs. No ADR 0002 row is new. `src/motivation_data.cyr` holds NeedType (3), MotivationType (6;
+its derived `Ord` is the members' integer order) and FlowChannel (4), generated.
+
+**Golden rows**, `motivation.tsv`, 10,086 in all:
+
+| Function | Class | Rows | Ok | Refused |
+|---|---|---|---|---|
+| `BasicNeeds::satisfaction` / `most_deprived` | B / A | 1,185 / 1,185 | all | — |
+| `predict_motivation` | A | 1,185 | all | — |
+| `relative_autonomy_index` | B | 578 | 560 | 18 `InvalidParameter` |
+| `expectancy_value` | B | 825 | 634 | 191 `InvalidParameter` |
+| `TaskValue::net_value` | B | 674 | all | — |
+| `flow_state` | B | 1,286 | 864 | 422 `InvalidParameter` |
+| `classify_flow_channel` | A | 1,286 | all | — |
+| `goal_gradient` | B | 587 | 552 | 35 `InvalidParameter` |
+| `BasicNeeds::to_json` / `from_json` | A | 64 / 433 | 64 texts, 224 read | 209 `Deserialize` (9 under row 16) |
+| `TaskValue::to_json` / `from_json` | A | 63 / 444 | 63 texts, 235 read | 209 `Deserialize` (9 under row 16) |
+| the three enums' `to_json` / `from_json` | A | 13 / 278 | 13 texts, 68 read | 210 `Deserialize` |
+
+The grid has seeded values with full 53-bit significands from the start (§8b), alongside `Rng.uniform`'s. It covers:
+- every tie and NaN placement of `most_deprived`;
+- `classify_flow_channel` at 0.5 from both sides;
+- the [0, 1] and [0, 1) ranges at their ends, −0 included;
+- `predict_motivation` at each band's lower bound from both sides, the needs' mean landing exactly on 0.15, 0.3,
+  0.45 and 0.6. **It can never land on 0.8.** Hitting `fl(0.8)` needs a sum s with |s − 3·fl(0.8)| ≤ 3·2⁻⁵⁴, but
+  3·fl(0.8) is an odd multiple of 2⁻⁵² and the doubles near 2.4 are multiples of 2⁻⁵¹. So the reachable means
+  either side are 0x3fe9999999999999 and 0x3fe999999999999b, and a port writing `sat <= 0.8` for `sat < 0.8` cannot
+  be told apart by any input. Model 2 proved this independently.
+
+**Two models.** Model 2 was written by a separate agent from the Rust source alone. It compares every motivation.rs
+function and error.rs's validators token for token with its own transcription. It reads every literal from the source
+and parses each function's check order from the text. Its arithmetic is exact rationals rounded once per operation in
+Rust's association, and 1.1.0's own test assertions run against it. Mutated in its own copy (18 plausible mis-ports),
+it fails rows each time. It agreed on every row of the first corpus and found no misreading by model 1. It listed 26
+inputs that no row reached, each now in the grid and required:
+- the autonomy index at `(f64::MAX, 0, 0, f64::MAX)`: both doubled terms overflow, and ∞ − ∞ is Ok(NaN), which a
+  port adding `finite_result` would refuse;
+- the goal gradient's boost overflowing against a ±0 base, 0 · ∞ = NaN;
+- needs whose exact mean is 0.8's binary64 but whose rounded mean falls below it (IntegratedRegulation);
+- sums that overflow only in Rust's order, means that underflow ÷ 3, and check orders where progress is out of range
+  as well.
+
+It now requires 314 branch points and check-order cases, all reached.
+
+**Tamper tests on the port** (each restored). All 13 changes fail rows; the first twelve did on the first corpus:
+
+| Change | Rows failed |
+|---|---|
+| satisfaction summed `a + (c + r)` | 146 |
+| most_deprived's ties not to autonomy (`<`) | 172 |
+| most_deprived checking competence first | 191 |
+| predict_motivation's 0.3 band as `<=` | 12 |
+| the autonomy index as `2(i − e) + d − j` | 275 |
+| the net value as `(s − 3c) / 3` | 409 |
+| flow's intensity as `c/2 + s/2` | 2 |
+| flow's range `<` written `<=` | 32 |
+| the flow channel's 0.5 as `>` | 27 |
+| the gradient's denominator as `1 − (p − 1e-6)` | 210 |
+| progress 1 accepted (`>` for `>=`) | 2 |
+| the autonomy index refusing a non-finite result | 10 |
+| the gradient as `base + base · boost` | 153 |
+
+**Harness:** `18 modules, 0 failing | rows: 274198 ok, 0 failed, 0 measured, 0 pending, 915 accepted`, one line on
+ELF, `--bounds`, PE and aarch64. `scripts/gates.sh`: all steps exit 0 (305 s); execution coverage 164 of 164 public
+functions.
+
+**Tests:**
+- `tests/motivation.tcyr` has 70 checks:
+  - all 28 of motivation.rs's tests;
+  - null structs read as NaN fields;
+  - the edges 1.1.0's code fixes: three-way ties, 0.5 counted high, a NaN counted low, −0 inside the range, the
+    1e-6 cap near the goal;
+  - the JSON edges.
+- The ledger carries 355 of 422 tests, and surface parity maps 283 items in 16 modules.
+- `tests/bodh.fcyr` reads 34 kinds: 102,000 documents a pass, 3,245 accepted and round-tripped.
+
+**Bench** (`tests/motivation.bcyr`, x86_64, at a load average of 4):
+
+| Twin | Rust | Cyrius | Ratio |
+|---|---|---|---|
+| `flow_state(0.7, 0.8)` | 2.39 ns | 19 ns | 7.9× |
+| `goal_gradient(0.7, 1.0, 1.5)` | 3.23 ns | 24 ns | 7.4× |
+
+**P7** (`p7_closed_forms.py motivation`; the truths exact rationals; the study's inputs carry full significands):
+
+| Function | A study's range |
+|---|---|
+| `BasicNeeds::satisfaction` | 1.67 ulp |
+| `relative_autonomy_index` | 4,100 ulp where the index nears 0 |
+| `expectancy_value` | 0.5 ulp (one product) |
+| `TaskValue::net_value` | 8,190 ulp where the net value nears 0 |
+| `flow_state` | 2.35 ulp |
+| `goal_gradient` | 2.23 ulp |
+
+The autonomy index and the net value subtract nearly equal sums near a zero result, and both problems are as
+ill-conditioned in their inputs there. Recorded, not proposed.

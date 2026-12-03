@@ -67,8 +67,19 @@ Written apart from gen.py on purpose, with other methods wherever there is a cho
   cannot move a value (coping_effectiveness', burnout_risk's) and resource_depletion's finite_result, which cannot
   fire, are asserted so on every row; SecondaryAppraisal's text and documents are checked as cognition's structs',
   PrimaryAppraisal's and CopingStrategy's rows by UnitEnumRows.
+  motivation's fns are matched likewise, error.rs's validate_finite / validate_non_negative / validate_unit too, every
+  float literal read there (the divisors, predict_motivation's five cut-offs arm by arm, the RAI weights, the range
+  bounds, the flow thresholds, goal_gradient's ε); each fn's checks, validator calls and `contains` tests alike, are
+  parsed in text order from its transcription; nothing calls finite_result, so overflow is Ok(±inf) or Ok(NaN). The
+  rows must reach every refusal and every pair of checks whose order the text fixes, both ends of each range (±0.0
+  included, progress one ulp below 1), every weak order of most_deprived's three needs with each NaN placement and the
+  ±0.0 ties, the reachable means either side of each cut-off (computed: a mean of exactly 0.8 cannot occur in binary64),
+  each flow threshold at and one ulp below it and NaN, the signed zeros and overflows of the sums, and the summation
+  orders a mis-port could change; BasicNeeds' and TaskValue's texts and documents are checked as cognition's structs',
+  NeedType's, MotivationType's and FlowChannel's rows by UnitEnumRows.
 
 Every module's rows are also checked for format: header, row count, classes, and the class each fn must have."""
+import itertools
 import math
 import struct
 import sys
@@ -80,7 +91,8 @@ sys.path.insert(0, str(HERE))
 import mpfr_ref  # noqa: E402
 
 MODULES = ["constants", "math", "error", "json", "psychophysics", "learning", "decision", "irt", "bridge",
-           "cognition", "memory", "attention", "bayesian", "perception", "psychometrics", "emotion", "stress"]
+           "cognition", "memory", "attention", "bayesian", "perception", "psychometrics", "emotion", "stress",
+           "motivation"]
 U64 = (1 << 64) - 1
 
 # ── tokens ──
@@ -8138,6 +8150,1130 @@ def check_stress(root, rows, notes):
     return fails, read
 
 
+
+# motivation.rs, one fn each: comparisons by f_cmp on the bit patterns (IEEE 754's: false when either side is NaN, −0.0
+# equal to +0.0), every `+ − × ÷` exact and rounded once in the source's association (Rust's `*` and `/` bind tighter
+# than `+` and `-`, each level left to right: `2.0 * intrinsic + identified - introjected - 2.0 * external` is
+# `((2.0·intrinsic + identified) − introjected) − 2.0·external`, `(a + c + r) / 3.0` is `((a + c) + r) ÷ 3.0`, and
+# `gradient * progress / (1.0 - progress + 1e-6)` is `(gradient·progress) ÷ ((1.0 − progress) + 1e-6)`); `f64::abs` a
+# cleared sign bit (f_abs); `RangeInclusive::contains` `lo <= x && x <= hi` and `Range::contains` `lo <= x && x < hi`
+# (RangeBounds' default contains, by f_cmp: −0.0 lies inside both). A float literal is its exact decimal rounded once
+# (lit_f64), as rustc reads it, `1e-6` included. motivation_from_source matches each fn's whole text, signature to
+# closing brace, token for token against rust-old/src (strings blank), and error.rs's `invalid`, validate_finite,
+# validate_non_negative and validate_unit likewise, reading there, as LITERAL placeholders, every float literal the
+# model uses: satisfaction's and net_value's divisors, predict_motivation's five cut-offs (each arm named, so the
+# bands are the source's), relative_autonomy_index's two weights, flow_state's range bounds, `1.0` and `2.0`,
+# classify_flow_channel's two thresholds, goal_gradient's range bounds, its `1.0`s and ε, and the validators' bounds.
+# Each fn's checks, validator calls and `if !(lo..hi).contains(&x)` tests alike, are parsed in text order from the
+# transcription (MV_CHECKS) into atomic tests (finite, non-negative, range), so the model's check order is the text's:
+# expectancy_value tests expectancy's range before value's finiteness, flow_state both finitenesses before either
+# range, goal_gradient progress's range after both signs. Every refusal is InvalidParameter, so no row tells two
+# orders apart; the check-order edges only make the grid reach them.
+# Facts of 1.1.0's text the model keeps: no motivation fn calls finite_result, so relative_autonomy_index returns
+# Ok(±inf) and Ok(NaN) when finite scores overflow (2.0 · f64::MAX; +inf − +inf), and goal_gradient Ok(+inf) or
+# Ok(NaN) when the boost overflows (a ±0.0 base times +inf); BasicNeeds' and TaskValue's methods and predict_motivation
+# validate nothing, so NaN and ±inf fields flow through: a NaN mean passes no `sat < cut-off` and is the last band, a
+# NaN need fails every `<=` it meets, so a NaN competence or relatedness gives Relatedness whatever the others are.
+# The needs' mean is fl(fl(fl(a + c) + r) ÷ 3.0), and any binary64 sum s is reachable (s, +0.0, +0.0), so the reachable
+# means are exactly {fl(s ÷ 3.0)}: mv_band_points finds, for each cut-off read, the greatest reachable mean below it and
+# the least at or above it, and whether the cut-off itself is reachable. 0.8's binary64 value T is not: fl(s ÷ 3.0) = T
+# needs |s − 3T| ≤ 3 · 2^-54 (half an ulp of T, times 3), but 3T is an odd multiple of 2^-52 and the sums near 2.4 are
+# multiples of 2^-51, so the nearest lies 2^-52 away; the means either side are T ∓ 1 ulp. The other four cut-offs are
+# reachable means.
+MV = "motivation::"
+MV_SRC = {}             # filled by check_motivation: MV_LITS' and MV_ERROR_LITS' names → their values; "bands"
+MV_LIT = ("id", "LITERAL")      # in an MV_SOURCE text, a placeholder for one float literal, read from the source
+MV_NEEDS = ("autonomy", "competence", "relatedness")                            # BasicNeeds' fields, the texts' order
+MV_TASK = ("intrinsic_value", "attainment_value", "utility_value", "cost")      # TaskValue's fields, the text's order
+MV_DEPRIVED = ("Autonomy", "Competence", "Relatedness")                         # most_deprived's arms, in text order
+MV_BANDS = ("Amotivation", "ExternalRegulation", "IntrojectedRegulation", "IdentifiedRegulation",
+            "IntegratedRegulation", "IntrinsicMotivation")      # predict_motivation's arms, in text order (last: else)
+MV_CHANNELS = ((True, True, "Flow"), (True, False, "Anxiety"), (False, True, "Boredom"), (False, False, "Apathy"))
+MV_RAISE = 'return Err(BodhError::InvalidParameter("".into(),));'
+MV_SOURCE = {  # fn: its whole text as 1.1.0 writes it (strings blank)
+    "satisfaction": """pub fn satisfaction(&self) -> f64 {
+        (self.autonomy + self.competence + self.relatedness) / LITERAL }""",
+    "most_deprived": """pub fn most_deprived(&self) -> NeedType {
+        if self.autonomy <= self.competence && self.autonomy <= self.relatedness { NeedType::Autonomy }
+        else if self.competence <= self.relatedness { NeedType::Competence } else { NeedType::Relatedness } }""",
+    "predict_motivation": """pub fn predict_motivation(needs: &BasicNeeds) -> MotivationType {
+        let sat = needs.satisfaction();"""
+                          + " else".join(f" if sat < LITERAL {{ MotivationType::{v} }}" for v in MV_BANDS[:-1])
+                          + f" else {{ MotivationType::{MV_BANDS[-1]} }} }}",
+    "relative_autonomy_index": """pub fn relative_autonomy_index(intrinsic: f64, identified: f64, introjected: f64,
+            external: f64,) -> Result<f64> {
+        validate_finite(intrinsic, "")?;
+        validate_finite(identified, "")?;
+        validate_finite(introjected, "")?;
+        validate_finite(external, "")?;
+        Ok(LITERAL * intrinsic + identified - introjected - LITERAL * external) }""",
+    "expectancy_value": """pub fn expectancy_value(expectancy: f64, value: f64) -> Result<f64> {
+        crate::error::validate_unit(expectancy, "")?;
+        validate_finite(value, "")?;
+        Ok(expectancy * value) }""",
+    "net_value": """pub fn net_value(&self) -> f64 {
+        (self.intrinsic_value + self.attainment_value + self.utility_value) / LITERAL - self.cost }""",
+    "flow_state": """pub fn flow_state(challenge: f64, skill: f64) -> Result<f64> {
+        validate_finite(challenge, "")?;
+        validate_finite(skill, "")?;
+        if !(LITERAL..=LITERAL).contains(&challenge) { """ + MV_RAISE + """ }
+        if !(LITERAL..=LITERAL).contains(&skill) { """ + MV_RAISE + """ }
+        let match_factor = LITERAL - (challenge - skill).abs();
+        let intensity = (challenge + skill) / LITERAL;
+        Ok(match_factor * intensity) }""",
+    "classify_flow_channel": """pub fn classify_flow_channel(challenge: f64, skill: f64) -> FlowChannel {
+        let high_challenge = challenge >= LITERAL;
+        let high_skill = skill >= LITERAL;
+        match (high_challenge, high_skill) {"""
+                             + "".join(f"({str(c).lower()}, {str(s).lower()}) => FlowChannel::{v}, "
+                                       for c, s, v in MV_CHANNELS) + "} }",
+    "goal_gradient": """pub fn goal_gradient(progress: f64, base_motivation: f64, gradient: f64) -> Result<f64> {
+        validate_finite(progress, "")?;
+        crate::error::validate_non_negative(base_motivation, "")?;
+        crate::error::validate_non_negative(gradient, "")?;
+        if !(LITERAL..LITERAL).contains(&progress) { """ + MV_RAISE + """ }
+        let boost = gradient * progress / (LITERAL - progress + LITERAL);
+        Ok(base_motivation * (LITERAL + boost)) }""",
+}
+MV_LITS = {  # fn: the names of its LITERAL placeholders, in text order
+    "satisfaction": ("sat_div",), "most_deprived": (),
+    "predict_motivation": tuple(f"cut {v}" for v in MV_BANDS[:-1]),        # `sat < cut` → that band
+    "relative_autonomy_index": ("w_intrinsic", "w_external"), "expectancy_value": (), "net_value": ("net_div",),
+    "flow_state": ("challenge_lo", "challenge_hi", "skill_lo", "skill_hi", "fs_one", "fs_two"),
+    "classify_flow_channel": ("high_challenge", "high_skill"),
+    "goal_gradient": ("progress_lo", "progress_hi", "gg_one", "gg_eps", "gg_base_one"),
+}
+MV_USE = "use serde::{Deserialize, Serialize}; use crate::error::{BodhError, Result, validate_finite};"
+MV_ERROR_SOURCE = {  # error.rs's fns motivation calls, from `fn` (their `pub(crate)` aside) to the closing brace
+    "invalid": """fn invalid(name: &str, requirement: &str, value: f64) -> BodhError {
+        BodhError::InvalidParameter(format!("")) }""",
+    "validate_finite": """fn validate_finite(value: f64, name: &str) -> Result<()> {
+        if value.is_finite() { Ok(()) } else { Err(invalid(name, "", value)) } }""",
+    "validate_non_negative": """fn validate_non_negative(value: f64, name: &str) -> Result<()> {
+        validate_finite(value, name)?;
+        if value >= LITERAL { Ok(()) } else { Err(invalid(name, "", value)) } }""",
+    "validate_unit": """fn validate_unit(value: f64, name: &str) -> Result<()> {
+        validate_finite(value, name)?;
+        if (LITERAL..=LITERAL).contains(&value) { Ok(()) } else { Err(invalid(name, "", value)) } }""",
+}
+MV_ERROR_LITS = {"invalid": (), "validate_finite": (), "validate_non_negative": ("nn_lo",),
+                 "validate_unit": ("unit_lo", "unit_hi")}
+MV_PUB = {"BasicNeeds::satisfaction", "BasicNeeds::most_deprived", "predict_motivation", "relative_autonomy_index",
+          "expectancy_value", "TaskValue::net_value", "flow_state", "classify_flow_channel", "goal_gradient"}
+MV_VALIDATORS = {  # a validator call → its atomic tests: (test, the bound literals' names) in error.rs's order
+    "validate_finite": [("finite", None)],
+    "validate_non_negative": [("finite", None), ("non-negative", ("nn_lo", None, None))],
+    "validate_unit": [("finite", None), ("range", ("unit_lo", "unit_hi", True))],
+}
+MV_CHECKS = {}          # fn: [(argument, "finite" | "non-negative" | "range", (lo, hi, inclusive) names)], text order
+
+
+def mv_checks(text, names):
+    """The atomic tests of a transcription, in text order: each `<validator>(<arg>, "")?;` expanded by MV_VALIDATORS,
+    and each `if !(LITERAL..LITERAL).contains(&<arg>)` (`..=` inclusive) a range test whose bounds are the fn's
+    LITERALs at those places (`names`, MV_LITS')."""
+    toks, out = lex(text), []
+    for i in range(len(toks) - 1):
+        if toks[i][0] == "id" and toks[i][1] in MV_VALIDATORS and toks[i + 1] == ("p", "("):
+            assert toks[i + 2][0] == "id" and toks[i + 3:i + 8] == [("p", ","), ("str", ""), ("p", ")"), ("p", "?"),
+                                                                    ("p", ";")], toks[i:i + 8]
+            out += [(toks[i + 2][1], test, b) for test, b in MV_VALIDATORS[toks[i][1]]]
+        elif toks[i:i + 4] == [("id", "if"), ("p", "!"), ("p", "("), MV_LIT]:
+            incl = toks[i + 6] == ("p", "=")
+            j = i + 6 + incl
+            assert toks[i + 4:i + 6] == [("p", "."), ("p", ".")] and toks[j] == MV_LIT, toks[i:j + 1]
+            assert toks[j + 1:j + 6] == [("p", ")"), ("p", "."), ("id", "contains"), ("p", "("), ("p", "&")] \
+                and toks[j + 6][0] == "id" and toks[j + 7] == ("p", ")"), toks[j:j + 8]
+            n = sum(1 for t in toks[:i] if t == MV_LIT)
+            out.append((toks[j + 6][1], "range", (names[n], names[n + 1], incl)))
+    return out
+
+
+def motivation_from_source(root):
+    """From rust-old/src/motivation.rs's library code, with lex: the `use` lines that open it (MV_USE); its items, which
+    must be the structs BasicNeeds and TaskValue, the enums NeedType, MotivationType and FlowChannel, one `impl` of each
+    struct, no const or static, and exactly the fns of MV_SOURCE; each found once and equal token for token to its
+    text, MV_LIT matching one float literal, read there; the structs' fields (struct_fields) and the enums' variants
+    (unit_enum_from_source, no table). Also error.rs's `invalid` and the validators, token for token, their bounds
+    read. Returns (the pub fns, {MV_LITS / MV_ERROR_LITS name: the literal's text}, {struct: fields},
+    {enum: variants})."""
+    toks = library_tokens(root, "motivation")
+    want = lex(MV_USE)
+    assert toks[:len(want)] == want, f"the use lines: {' '.join(v for _k, v in toks[:len(want)])}"
+    for item in ("const", "static", "trait", "macro_rules", "type", "mod", "unsafe", "math"):
+        assert ("id", item) not in toks, f"a `{item}` in motivation.rs"
+    after = lambda kw: [toks[i + 1][1] for i in range(len(toks) - 1) if toks[i] == ("id", kw)]     # noqa: E731
+    assert after("struct") == ["BasicNeeds", "TaskValue"], f"the structs {after('struct')}"
+    assert after("enum") == ["NeedType", "MotivationType", "FlowChannel"], f"the enums {after('enum')}"
+    assert after("impl") == ["BasicNeeds", "TaskValue"], f"the impl blocks {after('impl')}"
+    assert sorted(after("fn")) == sorted(MV_SOURCE), f"the fns {after('fn')}"
+    pub, lits = pub_fns(toks), {}
+    for name, text in MV_SOURCE.items():
+        _b, e = fn_body(toks, name)
+        k = next(i for i in range(len(toks) - 1) if toks[i] == ("id", "fn") and toks[i + 1] == ("id", name))
+        k -= toks[k - 1] == ("id", "pub")
+        texts = em_match_text(toks, k, e, text, name)
+        assert len(texts) == len(MV_LITS[name]), f"{name}: {len(texts)} literals"
+        lits.update(zip(MV_LITS[name], texts))
+        MV_CHECKS[name] = mv_checks(text, MV_LITS[name])
+    etoks = library_tokens(root, "error")
+    for name, text in MV_ERROR_SOURCE.items():
+        _b, e = fn_body(etoks, name)
+        k = next(i for i in range(len(etoks) - 1) if etoks[i] == ("id", "fn") and etoks[i + 1] == ("id", name))
+        texts = em_match_text(etoks, k, e, text, f"error.rs's {name}")
+        assert len(texts) == len(MV_ERROR_LITS[name]), f"error.rs's {name}: {len(texts)} literals"
+        lits.update(zip(MV_ERROR_LITS[name], texts))
+    fields = {s: struct_fields(toks, s) for s in ("BasicNeeds", "TaskValue")}
+    enums = {n: unit_enum_from_source(root, "motivation", n, None)[0]
+             for n in ("NeedType", "MotivationType", "FlowChannel")}
+    return pub, lits, fields, enums
+
+
+def mv_validate(fn, vals, row):
+    """The fn's atomic tests in the text's order (MV_CHECKS): finiteness; `value >= nn_lo` (validate_non_negative:
+    −0.0 passes); `lo <= x && x <= hi` or `lo <= x && x < hi` (validate_unit and the fns' own contains). `row.step`
+    names the test, `<argument> <test>`."""
+    L = MV_SRC
+    for x, test, b in MV_CHECKS[fn]:
+        v = vals[x]
+        row.step = f"{x} {test}"
+        if test == "finite":
+            v_finite(v)
+        elif test == "non-negative":
+            if not f_cmp(v, ">=", L[b[0]]):
+                raise Refusal(IP)
+        elif not (f_cmp(L[b[0]], "<=", v) and f_cmp(v, "<=" if b[2] else "<", L[b[1]])):
+            raise Refusal(IP)
+
+
+def mv_sum3(a, b, c):
+    return ieee_add(ieee_add(a, b, F64), c, F64)
+
+
+def mv_satisfaction(a, c, r, row):
+    """`(self.autonomy + self.competence + self.relatedness) / 3.0`: ((a + c) + r) ÷ 3.0, each rounded once."""
+    s = mv_sum3(a, c, r)
+    sat = ieee_div(s, MV_SRC["sat_div"])
+    row.info.update(sum=s, sat=sat)
+    return sat
+
+
+def mv_most_deprived(a, c, r, row):
+    """`if a <= c && a <= r { Autonomy } else if c <= r { Competence } else { Relatedness }`, by f_cmp."""
+    if f_cmp(a, "<=", c) and f_cmp(a, "<=", r):
+        v = MV_DEPRIVED[0]
+    elif f_cmp(c, "<=", r):
+        v = MV_DEPRIVED[1]
+    else:
+        v = MV_DEPRIVED[2]
+    return f"e:NeedType.{v}"
+
+
+def mv_predict_motivation(a, c, r, row):
+    """`let sat = needs.satisfaction();` then `if sat < cut_i { band_i }` in text order, else the last band."""
+    sat = mv_satisfaction(a, c, r, row)
+    for cut, v in MV_SRC["bands"]:
+        if f_cmp(sat, "<", cut):
+            return f"e:MotivationType.{v}"
+    return f"e:MotivationType.{MV_BANDS[-1]}"
+
+
+def mv_rai(i, d, j, x, row):
+    """Four validate_finite, then `((2.0 * intrinsic + identified) - introjected) - 2.0 * external`; no
+    finite_result."""
+    mv_validate("relative_autonomy_index", {"intrinsic": i, "identified": d, "introjected": j, "external": x}, row)
+    row.step = "ok"
+    L = MV_SRC
+    ti = ieee_mul(L["w_intrinsic"], i)
+    t1 = ieee_add(ti, d, F64)
+    t2 = ieee_sub(t1, j)
+    te = ieee_mul(L["w_external"], x)
+    out = ieee_sub(t2, te)
+    row.info.update(ti=ti, t1=t1, t2=t2, te=te)
+    return out
+
+
+def mv_expectancy_value(e, v, row):
+    """validate_unit(expectancy), validate_finite(value), then `expectancy * value`."""
+    mv_validate("expectancy_value", {"expectancy": e, "value": v}, row)
+    row.step = "ok"
+    return ieee_mul(e, v)
+
+
+def mv_net_value(iv, av, uv, cost, row):
+    """`((intrinsic_value + attainment_value) + utility_value) / 3.0 - cost`, each rounded once."""
+    s = mv_sum3(iv, av, uv)
+    mean = ieee_div(s, MV_SRC["net_div"])
+    row.info.update(sum=s, mean=mean)
+    return ieee_sub(mean, cost)
+
+
+def mv_flow_state(c, s, row):
+    """validate_finite(challenge), validate_finite(skill), the two range tests; `match_factor = 1.0 - |challenge -
+    skill|`, `intensity = (challenge + skill) / 2.0`, `match_factor * intensity`."""
+    mv_validate("flow_state", {"challenge": c, "skill": s}, row)
+    row.step = "ok"
+    L = MV_SRC
+    diff = ieee_sub(c, s)
+    m = ieee_sub(L["fs_one"], f_abs(diff))
+    tot = ieee_add(c, s, F64)
+    inten = ieee_div(tot, L["fs_two"])
+    row.info.update(diff=diff, m=m, tot=tot, inten=inten)
+    return ieee_mul(m, inten)
+
+
+def mv_classify_flow_channel(c, s, row):
+    """`challenge >= 0.5`, `skill >= 0.5` (a NaN is low), then the match on the pair."""
+    hc, hs = f_cmp(c, ">=", MV_SRC["high_challenge"]), f_cmp(s, ">=", MV_SRC["high_skill"])
+    row.info.update(hc=hc, hs=hs)
+    return "e:FlowChannel." + next(v for a, b, v in MV_CHANNELS if (a, b) == (hc, hs))
+
+
+def mv_goal_gradient(p, b, g, row):
+    """validate_finite(progress), validate_non_negative(base_motivation), validate_non_negative(gradient), then
+    `!(0.0..1.0).contains(&progress)`; `boost = (gradient * progress) / ((1.0 - progress) + 1e-6)`,
+    `base_motivation * (1.0 + boost)`; no finite_result."""
+    mv_validate("goal_gradient", {"progress": p, "base_motivation": b, "gradient": g}, row)
+    row.step = "ok"
+    L = MV_SRC
+    num = ieee_mul(g, p)
+    rest = ieee_sub(L["gg_one"], p)
+    den = ieee_add(rest, L["gg_eps"], F64)
+    boost = ieee_div(num, den)
+    factor = ieee_add(L["gg_base_one"], boost, F64)
+    row.info.update(num=num, rest=rest, den=den, boost=boost, factor=factor)
+    return ieee_mul(b, factor)
+
+
+MV_FNS = {  # fn: (class, input shape, model, the error variants it can return); shapes: f an f64, N BasicNeeds' three
+    # fields, T TaskValue's four, each in declaration order (read from the source)
+    MV + "BasicNeeds::satisfaction": ("B", "N", mv_satisfaction, set()),
+    MV + "BasicNeeds::most_deprived": ("A", "N", mv_most_deprived, set()),
+    MV + "predict_motivation": ("A", "N", mv_predict_motivation, set()),
+    MV + "relative_autonomy_index": ("B", "ffff", mv_rai, {IP}),
+    MV + "expectancy_value": ("B", "ff", mv_expectancy_value, {IP}),
+    MV + "TaskValue::net_value": ("B", "T", mv_net_value, set()),
+    MV + "flow_state": ("B", "ff", mv_flow_state, {IP}),
+    MV + "classify_flow_channel": ("A", "ff", mv_classify_flow_channel, set()),
+    MV + "goal_gradient": ("B", "fff", mv_goal_gradient, {IP}),
+}
+MV_STRUCTS = ("BasicNeeds", "TaskValue")
+MV_JSON = {MV + f"{s}::{m}": "A" for s in MV_STRUCTS for m in ("to_json", "from_json")}
+MV_ENUMS = ("NeedType", "MotivationType", "FlowChannel")
+MV_ARGS = {  # fn: its arguments' names, in the model's order
+    "BasicNeeds::satisfaction": MV_NEEDS, "BasicNeeds::most_deprived": MV_NEEDS, "predict_motivation": MV_NEEDS,
+    "relative_autonomy_index": ("intrinsic", "identified", "introjected", "external"),
+    "expectancy_value": ("expectancy", "value"), "TaskValue::net_value": MV_TASK,
+    "flow_state": ("challenge", "skill"), "classify_flow_channel": ("challenge", "skill"),
+    "goal_gradient": ("progress", "base_motivation", "gradient"),
+}
+MV_CHECKED = ("relative_autonomy_index", "expectancy_value", "flow_state", "goal_gradient")   # the fns with checks
+MV_TESTS = {  # fn: 1.1.0's own test calls (motivation.rs's mod tests), each with its assertion on the result
+    "BasicNeeds::satisfaction": [(("0.8", "0.6", "0.7"), lambda o: abs(o - 0.7) < 1e-10)],
+    "BasicNeeds::most_deprived": [(("0.9", "0.2", "0.5"), lambda o: o == "e:NeedType.Competence")],
+    "predict_motivation": [((t,) * 3, lambda o, v=v: o == f"e:MotivationType.{v}") for t, v in
+                           (("0.9", "IntrinsicMotivation"), ("0.05", "Amotivation"), ("0.14", "Amotivation"),
+                            ("0.15", "ExternalRegulation"), ("0.30", "IntrojectedRegulation"),
+                            ("0.45", "IdentifiedRegulation"), ("0.60", "IntegratedRegulation"),
+                            ("0.80", "IntrinsicMotivation"))],
+    "relative_autonomy_index": [(("5.0", "4.0", "2.0", "1.0"), lambda o: o > 0.0),
+                                (("1.0", "2.0", "4.0", "5.0"), lambda o: o < 0.0),
+                                (("3.0", "2.0", "1.0", "0.0"), lambda o: abs(o - 7.0) < 1e-10)],
+    "expectancy_value": [(("0.8", "10.0"), lambda o: abs(o - 8.0) < 1e-10), (("0.0", "10.0"), lambda o: abs(o) < 1e-10),
+                         (("0.7", "8.0"), lambda o: abs(o - 5.6) < 1e-10), (("-0.5", "-2.0"), lambda o: o == IP),
+                         (("0.5", "-2.0"), lambda o: abs(o + 1.0) < 1e-12)],
+    "TaskValue::net_value": [(("0.8", "0.6", "0.4", "0.3"), lambda o: abs(o - 0.3) < 1e-10),
+                             (("0.3", "0.3", "0.3", "0.8"), lambda o: o < 0.0)],
+    "flow_state": [(("0.9", "0.9"), lambda o: o > 0.8),
+                   (("0.8", "0.8"), lambda o: o > mv_call("flow_state", ("0.8", "0.2"))),
+                   (("0.8", "0.2"), lambda o: o < mv_call("flow_state", ("0.8", "0.8"))),
+                   (("0.1", "0.1"), lambda o: o < 0.2),
+                   (("-0.1", "0.5"), lambda o: o == IP), (("0.5", "1.5"), lambda o: o == IP),
+                   (("0.8", "0.6"), lambda o: abs(o - 0.56) < 1e-10)],
+    "classify_flow_channel": [(("0.8", "0.8"), lambda o: o == "e:FlowChannel.Flow"),
+                              (("0.8", "0.2"), lambda o: o == "e:FlowChannel.Anxiety"),
+                              (("0.2", "0.8"), lambda o: o == "e:FlowChannel.Boredom"),
+                              (("0.2", "0.2"), lambda o: o == "e:FlowChannel.Apathy")],
+    "goal_gradient": [(("0.2", "1.0", "1.0"), lambda o: o < mv_call("goal_gradient", ("0.8", "1.0", "1.0"))),
+                      (("0.8", "1.0", "1.0"), lambda o: o > mv_call("goal_gradient", ("0.2", "1.0", "1.0"))),
+                      (("0.0", "1.0", "1.0"), lambda o: abs(o - 1.0) < 0.01),
+                      (("1.0", "1.0", "1.0"), lambda o: o == IP),
+                      (("-0.1", "1.0", "1.0"), lambda o: o == IP), (("0.9", "1.0", "-1.0"), lambda o: o == IP),
+                      (("0.5", "-1.0", "1.0"), lambda o: o == IP),
+                      (("0.5", "1.0", "1.0"), lambda o: abs(o - (1.0 + 0.5 / (0.5 + 1e-6))) < 1e-12)],
+}
+
+
+def mv_call(name, texts):
+    """The model's result (or refusal token) on literal texts, each read as rustc reads a float literal (a leading `-`
+    is unary negation)."""
+    args = [neg(lit_f64(t[1:])) if t.startswith("-") else lit_f64(t) for t in texts]
+    try:
+        return MV_FNS[MV + name][2](*args, ByRow())
+    except Refusal as r:
+        return str(r)
+
+
+def mv_next(x, up):
+    """The binary64 neighbour of a finite x toward +inf (up) or −inf; both zeros step to ±2^-1074."""
+    if f_cmp(x, "==", 0.0):
+        return from_bits(1 if up else SIGN | 1)
+    return from_bits(bits(x) + 1 if (bits(x) >> 63 == 0) == up else bits(x) - 1)
+
+
+def mv_band_points():
+    """For each cut-off read (in text order): (its literal's text, the value, the band below, the band at and above,
+    the greatest reachable mean below it, the least reachable mean at or above it, whether the cut-off itself is a
+    reachable mean). The reachable means are {fl(s ÷ D) : s binary64} (D satisfaction's divisor), and fl(s ÷ D) is
+    monotone in s, so the scan runs over the sums around fl(cut · D)."""
+    D, out = MV_SRC["sat_div"], []
+    assert f_cmp(D, ">", 0.0), "satisfaction's divisor is not positive"
+    bands = MV_SRC["bands"]
+    for i, (cut, lower) in enumerate(bands):
+        upper = bands[i + 1][1] if i + 1 < len(bands) else MV_BANDS[-1]
+        s0 = round_rational(Fraction(cut) * Fraction(D), F64)
+        means = [ieee_div(from_bits(bits(s0) + d), D) for d in range(-16, 17)]
+        below = [q for q in means if f_cmp(q, "<", cut)]
+        above = [q for q in means if f_cmp(q, ">=", cut)]
+        assert below and above and means == sorted(means), f"the means around {cut!r} are not monotone"
+        pred, succ = max(below), min(above)
+        assert f_cmp(means[0], "<", pred) and f_cmp(succ, "<", means[-1]), f"the scan around {cut!r} is too narrow"
+        out.append((MV_SRC["texts"][f"cut {lower}"], cut, lower, upper, pred, succ, bits(succ) == bits(cut)))
+    return out
+
+
+def mv_order(names, vals):
+    """A weak order of non-NaN values as text: the names grouped by equal values (−0.0 = +0.0), ascending, `=` within
+    a group in field order, `<` between groups."""
+    keyed = sorted(zip(names, vals), key=lambda nv: order_key(nv[1]))
+    groups = []
+    for n, v in keyed:
+        if groups and order_key(groups[-1][1]) == order_key(v):
+            groups[-1][0].append(n)
+        else:
+            groups.append(([n], v))
+    return " < ".join(" = ".join(sorted(g, key=names.index)) for g, _v in groups)
+
+
+def mv_deprived_names(n, vals, want):
+    """most_deprived's edges for one row."""
+    e, v = set(), want[len("e:NeedType."):]
+    isnan = [x != x for x in vals]
+    rest = [(m, x) for m, x, bad in zip(n, vals, isnan) if not bad]
+    if not any(isnan):
+        e.add(f"{mv_order(list(n), list(vals))}: {v}")
+        for i in range(3):
+            for j in range(i + 1, 3):
+                k = 3 - i - j
+                x, y = vals[i], vals[j]
+                if f_cmp(x, "==", 0.0) and f_cmp(y, "==", 0.0) and bits(x) != bits(y) and f_cmp(vals[k], ">", 0.0):
+                    sx, sy = ("-" if bits(x) else "+"), ("-" if bits(y) else "+")
+                    e.add(f"{n[i]} {sx}0.0 and {n[j]} {sy}0.0 tie for the least: {v}")
+        if any(math.isinf(x) for x in vals):
+            e.add(f"an infinite need: {v}")
+    else:
+        nn = " and ".join(m for m, bad in zip(n, isnan) if bad)
+        tail = f", {mv_order([m for m, _x in rest], [x for _m, x in rest])}" if len(rest) > 1 else ""
+        e.add(f"{nn} NaN{tail}: {v}")
+    return e
+
+
+def mv_check_names(fn):
+    """The refusal, boundary and check-order names of a fn's atomic tests (MV_CHECKS): each test refusing with a later
+    test of another argument failing too, and each such pair whose argument comes earlier in the signature (the text's
+    order, not the arguments')."""
+    out, checks, T = [], MV_CHECKS[fn], MV_SRC["texts"]
+    for x, test, b in checks:
+        if test == "finite":
+            out += [f"{x} {k} refused" for k in EM_KINDS]
+        elif test == "non-negative":
+            out += [f"{x} < 0 refused", f"{x} the greatest negative subnormal refused", f"{x} -0.0 accepted"]
+        else:
+            lo, hi, incl = b
+            lt, ht = T[lo], T[hi]
+            out += [f"{x} < {lt} refused", f"{x} one ulp below {lt} refused", f"{x} exactly {lt} accepted",
+                    f"{x} one ulp above {lt} accepted", f"{x} one ulp below {ht} accepted", f"{x} > {ht} refused",
+                    f"{x} -f64::MAX refused", f"{x} f64::MAX refused"]
+            out += [f"{x} exactly {ht} accepted", f"{x} one ulp above {ht} refused"] if incl \
+                else [f"{x} exactly {ht} refused"]
+            if bits(MV_SRC[lo]) == 0:
+                out.append(f"{x} -0.0 accepted")
+    order = MV_ARGS[fn]
+    for i, (x, t, _b) in enumerate(checks):
+        later = [(y, u) for y, u, _c in checks[i + 1:] if y != x]
+        out += [f"refused by {x} {t} with a later check failing"] if later else []
+        out += [f"refused by {x} {t} before {y} {u}, which fails too" for y, u in later
+                if order.index(y) < order.index(x)]
+    return out
+
+
+def mv_fails(test, b, v):
+    """Whether atomic test `test` refuses v on its own (a non-negative or range test: a finite v outside)."""
+    if test == "finite":
+        return not is_finite_b(bits(v))
+    if not is_finite_b(bits(v)):
+        return False
+    if test == "non-negative":
+        return not f_cmp(v, ">=", MV_SRC[b[0]])
+    lo, hi, incl = MV_SRC[b[0]], MV_SRC[b[1]], b[2]
+    return not (f_cmp(lo, "<=", v) and f_cmp(v, "<=" if incl else "<", hi))
+
+
+def mv_check_edges(fn, vals, outcome, row):
+    """The mv_check_names one row reaches."""
+    e, checks, T, L = set(), MV_CHECKS[fn], MV_SRC["texts"], MV_SRC
+    if outcome == "ok":
+        for x, test, b in checks:
+            v = vals[x]
+            if test == "non-negative" and bits(v) == SIGN:
+                e.add(f"{x} -0.0 accepted")
+            elif test == "range":
+                lo, hi, incl = b
+                lt, ht = T[lo], T[hi]
+                e.add({bits(L[lo]): f"{x} exactly {lt} accepted", bits(mv_next(L[lo], True)): f"{x} one ulp above {lt} "
+                       f"accepted", bits(mv_next(L[hi], False)): f"{x} one ulp below {ht} accepted"}.get(bits(v), ""))
+                if incl and bits(v) == bits(L[hi]):
+                    e.add(f"{x} exactly {ht} accepted")
+                if bits(L[lo]) == 0 and bits(v) == SIGN:
+                    e.add(f"{x} -0.0 accepted")
+        e.discard("")
+        return e
+    if row.step not in [f"{y} {u}" for y, u, _b in checks]:     # a refusal past the checks: none in 1.1.0's text
+        raise AssertionError(f"{fn} refused {outcome} after its checks")
+    x, test = row.step.split(" ", 1)
+    v = vals[x]
+    if test == "finite":
+        e.add(f"{x} {em_field_kind(v)} refused")
+    elif test == "non-negative":
+        e.add(f"{x} < 0 refused")
+        if bits(v) == SIGN | 1:
+            e.add(f"{x} the greatest negative subnormal refused")
+    else:
+        lo, hi, incl = next(b for y, t, b in checks if (y, t) == (x, test))
+        lt, ht = T[lo], T[hi]
+        if f_cmp(v, "<", L[lo]):
+            e.add(f"{x} < {lt} refused")
+            if bits(v) == bits(mv_next(L[lo], False)):
+                e.add(f"{x} one ulp below {lt} refused")
+        else:
+            e.add(f"{x} > {ht} refused" if f_cmp(v, ">", L[hi]) else f"{x} exactly {ht} refused")
+            if incl and bits(v) == bits(mv_next(L[hi], True)):
+                e.add(f"{x} one ulp above {ht} refused")
+        if f_abs(v) == STD[("f64", "MAX")]:
+            e.add(f"{x} {'-' if bits(v) >> 63 else ''}f64::MAX refused")
+    at, order = [(y, t) for y, t, _b in checks].index((x, test)), MV_ARGS[fn]
+    for y, u, c in checks[at + 1:]:
+        if y != x and mv_fails(u, c, vals[y]):
+            e.add(f"refused by {x} {test} with a later check failing")
+            if order.index(y) < order.index(x):
+                e.add(f"refused by {x} {test} before {y} {u}, which fails too")
+    return e
+
+
+def mv_rounds(q, x):
+    """The binary64 result x is not the exact value q (a Fraction), for a finite x."""
+    return is_finite_b(bits(x)) and Fraction(x) != q
+
+
+def mv_once(q):
+    """The exact value q (a Fraction) rounded once to binary64 (+0.0 for zero)."""
+    return 0.0 if q == 0 else round_rational(q, F64)
+
+
+def mv_edges(name, args, outcome, want, row):
+    """The MV_EDGES names one row reaches, from the model's trace (`row.step`, `row.info`)."""
+    vals = dict(zip(MV_ARGS[name], args))
+    e = mv_check_edges(name, vals, outcome, row) if name in MV_CHECKED else set()
+    for texts, _pred in MV_TESTS.get(name, ()):
+        tv = [neg(lit_f64(t[1:])) if t.startswith("-") else lit_f64(t) for t in texts]
+        if [bits(x) for x in tv] == [bits(x) for x in args]:
+            e.add(f"the 1.1.0 test call ({', '.join(texts)})")
+    if outcome != "ok":
+        return e
+    info, L, MAX = row.info, MV_SRC, STD[("f64", "MAX")]
+    finite = lambda *xs: all(is_finite_b(bits(x)) for x in xs)                     # noqa: E731
+    isnan = lambda x: x != x                                                        # noqa: E731
+    sub = lambda x: x != 0.0 and is_finite_b(bits(x)) and Fraction(f_abs(x)) < MIN_POSITIVE_Q     # noqa: E731
+    if name == "BasicNeeds::satisfaction":
+        a, c, r = args
+        s, D = info["sum"], L["sat_div"]
+        if all(bits(x) == SIGN for x in args) and bits(want) == SIGN:
+            e.add("all needs -0.0: -0.0")
+        if all(f_cmp(x, "==", 0.0) for x in args) and any(bits(x) == 0 for x in args) \
+                and any(bits(x) == SIGN for x in args) and bits(want) == 0:
+            e.add("±0.0 needs, at least one +0.0 and one -0.0: +0.0")
+        if finite(a, c, r) and any(x != 0.0 for x in args) and bits(s) == 0 and bits(want) == 0:
+            e.add("nonzero needs that cancel: +0.0")
+        if any(isnan(x) for x in args):
+            e.add("a NaN need: NaN")
+        if math.inf in args and -math.inf in args:
+            e.add("+inf and -inf needs: NaN")
+        if any(math.isinf(x) for x in args) and math.isinf(want):
+            e.add("an infinite need: ±inf")
+        if finite(a, c, r) and math.isinf(s):
+            e.add("finite needs whose sum overflows: ±inf")
+        if not same(ieee_div(ieee_add(a, ieee_add(c, r, F64), F64), D), want):
+            e.add("the order matters: (a + c) + r differs from a + (c + r)")
+            if finite(want) != finite(ieee_div(ieee_add(a, ieee_add(c, r, F64), F64), D)):
+                e.add("the order matters: (a + c) + r overflows where a + (c + r) does not")
+        if not same(ieee_mul(s, ieee_div(1.0, D)), want):
+            e.add("÷ 3.0 differs from × (1.0 / 3.0)")
+        q = (Fraction(a) + Fraction(c) + Fraction(r)) / Fraction(D) if finite(a, c, r, s) else 0
+        if q != 0 and not same(mv_once(q), want):
+            e.add("rounded twice: differs from the exact mean rounded once")
+        if not same(mv_sum3(*(ieee_div(x, D) for x in args)), want):
+            e.add("the order matters: ((a + c) + r) ÷ 3.0 differs from a ÷ 3.0 + c ÷ 3.0 + r ÷ 3.0")
+        if finite(s) and s != 0.0 and want == 0.0:
+            e.add(f"a nonzero sum whose ÷ 3.0 underflows to {'-' if bits(want) else '+'}0.0")
+        if sub(want):
+            e.add("a subnormal mean")
+        if finite(want) and f_cmp(want, ">", 1.0):
+            e.add("a mean above 1 (no clamp)")
+        if finite(want) and f_cmp(want, "<", 0.0):
+            e.add("a negative mean (no clamp)")
+    elif name == "BasicNeeds::most_deprived":
+        e |= mv_deprived_names(MV_NEEDS, args, want)
+    elif name == "predict_motivation":
+        sat, v, top = info["sat"], want[len("e:MotivationType."):], MV_BANDS[-1]
+        e.add(f"Ok under {v}")
+        for ct, _cut, lower, upper, pred, succ, reach in L["points"]:
+            if bits(sat) == bits(pred):
+                e.add(f"the greatest reachable mean below {ct}: {lower}")
+            if bits(sat) == bits(succ):
+                e.add(f"the least reachable mean at or above {ct}{' (the cut-off itself)' if reach else ''}: {upper}")
+        if isnan(sat):
+            e.add(f"a NaN mean from +inf and -inf needs: {v}" if math.inf in args and -math.inf in args
+                  else f"a NaN need: {v}")
+        elif math.isinf(sat):
+            e.add(f"an infinite mean ({'-' if sat < 0 else '+'}inf): {v}")
+            if finite(*args):
+                e.add(f"finite needs whose sum overflows: {v}")
+        elif f_cmp(sat, "==", 0.0):
+            e.add(f"a {'-' if bits(sat) else '+'}0.0 mean: {v}")
+        elif f_cmp(sat, "<", 0.0):
+            e.add(f"a negative mean: {v}")
+        elif f_cmp(sat, ">", 1.0):
+            e.add(f"a mean above 1 (no clamp): {v}")
+        a, c, r = args
+        band = lambda q: next((b for cut, b in L["bands"] if f_cmp(q, "<", cut)), top)          # noqa: E731
+        if band(ieee_div(ieee_add(a, ieee_add(c, r, F64), F64), L["sat_div"])) != v:
+            e.add("the order matters: a + (c + r) would change the band")
+        if band(ieee_mul(info["sum"], ieee_div(1.0, L["sat_div"]))) != v:
+            e.add("× (1.0 / 3.0) would change the band")
+        if finite(*args) and finite(sat):
+            exact = (Fraction(args[0]) + Fraction(args[1]) + Fraction(args[2])) / Fraction(L["sat_div"])
+            for _ct, cut, *_rest in L["points"]:
+                if exact < Fraction(cut) <= Fraction(sat):
+                    e.add("the exact mean below a cut-off, the rounded mean at or above it")
+                if Fraction(sat) < Fraction(cut) <= exact:
+                    e.add("the exact mean at or above a cut-off, the rounded mean below it")
+    elif name == "relative_autonomy_index":
+        i, d, j, x = args
+        ti, t1, t2, te = info["ti"], info["t1"], info["t2"], info["te"]
+        if all(bits(y) == 0 for y in args):
+            e.add("all +0.0: +0.0")
+        if bits(want) == SIGN:
+            e.add("a -0.0 index")
+        if bits(want) == 0 and any(y != 0.0 for y in args):
+            e.add("nonzero scores that cancel: +0.0")
+        if math.isinf(ti):
+            e.add("2.0 × intrinsic overflows")
+        if math.isinf(te):
+            e.add("2.0 × external overflows")
+        if isnan(want):
+            e.add("Ok(NaN): +inf − +inf, no finite_result")
+        elif math.isinf(want):
+            e.add(f"Ok({'-' if want < 0 else '+'}inf): no finite_result")
+            if finite(ti, te):
+                e.add("the sum of finite terms overflows: Ok(±inf)")
+        elif f_cmp(want, ">", 0.0):
+            e.add("a positive index (autonomous)")
+        elif f_cmp(want, "<", 0.0):
+            e.add("a negative index (controlled)")
+        w_i, w_e = L["w_intrinsic"], L["w_external"]
+        if not same(ieee_add(ieee_sub(ti, te), ieee_sub(d, j), F64), want):
+            e.add("the order matters: ((2i + id) − intro) − 2e differs from (2i − 2e) + (id − intro)")
+        if not same(ieee_sub(t1, ieee_add(j, te, F64)), want):
+            e.add("the order matters: ((2i + id) − intro) − 2e differs from (2i + id) − (intro + 2e)")
+        if bits(w_i) == bits(w_e) and not same(ieee_sub(ieee_add(ieee_mul(w_i, ieee_sub(i, x)), d, F64), j), want):
+            e.add("the order matters: ((2i + id) − intro) − 2e differs from (2(i − e) + id) − intro")
+        if finite(ti, te, want):
+            q = Fraction(w_i) * Fraction(i) + Fraction(d) - Fraction(j) - Fraction(w_e) * Fraction(x)
+            if q != 0 and not same(mv_once(q), want):
+                e.add("rounded thrice: differs from the exact index rounded once")
+    elif name == "expectancy_value":
+        ex, v = args
+        if f_cmp(ex, "==", 0.0) or f_cmp(v, "==", 0.0):
+            sx = "-" if bits(ex) >> 63 else "+"
+            sv = "-" if bits(v) >> 63 else "+"
+            e.add(f"expectancy {sx}{'0.0' if ex == 0.0 else 'nonzero'} × a {sv}{'0.0' if v == 0.0 else 'nonzero'} "
+                  f"value: {'-' if bits(want) else '+'}0.0")
+        if bits(ex) == bits(1.0):
+            e.add("expectancy 1: the value exactly")
+        if f_cmp(want, "<", 0.0):
+            e.add("a negative value: a negative product (avoidance)")
+        if ex != 0.0 and v != 0.0:
+            if want == 0.0:
+                e.add("nonzero factors whose product underflows to ±0.0")
+            elif sub(want):
+                e.add("the product underflows to a subnormal")
+            elif mv_rounds(Fraction(ex) * Fraction(v), want):
+                e.add("the product rounds")
+        if f_abs(v) == MAX:
+            e.add("value ±f64::MAX")
+    elif name == "TaskValue::net_value":
+        iv, av, uv, cost = args
+        s, mean, D = info["sum"], info["mean"], L["net_div"]
+        if bits(want) == SIGN:
+            e.add("a -0.0 net value")
+        if bits(want) == 0 and finite(*args) and any(y != 0.0 for y in args):
+            e.add("a mean equal to the cost: +0.0")
+        if any(isnan(y) for y in args):
+            e.add("a NaN field: NaN")
+        if math.isinf(mean) and math.isinf(cost) and (mean > 0) == (cost > 0):
+            e.add("an infinite mean less a like-signed infinite cost: NaN")
+        if finite(mean) and math.isinf(cost):
+            e.add(f"cost {'-' if cost < 0 else '+'}inf: {'+' if cost < 0 else '-'}inf")
+        if any(math.isinf(y) for y in (iv, av, uv)) and math.isinf(want):
+            e.add("an infinite benefit: ±inf")
+        if finite(iv, av, uv) and math.isinf(s):
+            e.add("finite benefits whose sum overflows: ±inf")
+        alt = ieee_sub(ieee_div(ieee_add(iv, ieee_add(av, uv, F64), F64), D), cost)
+        if not same(alt, want):
+            e.add("the order matters: (iv + av) + uv differs from iv + (av + uv)")
+        if not same(ieee_sub(ieee_mul(s, ieee_div(1.0, D)), cost), want):
+            e.add("÷ 3.0 differs from × (1.0 / 3.0)")
+        if not same(ieee_div(ieee_sub(s, ieee_mul(D, cost)), D), want):
+            e.add("the order matters: sum ÷ 3.0 − cost differs from (sum − 3.0 × cost) ÷ 3.0")
+        if finite(*args) and finite(s, want):
+            q = (Fraction(iv) + Fraction(av) + Fraction(uv)) / Fraction(D) - Fraction(cost)
+            if q != 0 and not same(mv_once(q), want):
+                e.add("rounded thrice: differs from the exact net value rounded once")
+        if finite(want) and f_cmp(want, "<", 0.0):
+            e.add("a negative net value (cost outweighs)")
+        if finite(want) and f_cmp(want, ">", 0.0):
+            e.add("a positive net value")
+        if finite(s) and s != 0.0 and mean == 0.0:
+            e.add("a nonzero sum whose ÷ 3.0 underflows")
+    elif name == "flow_state":
+        c, s = args
+        diff, m, tot, inten = info["diff"], info["m"], info["tot"], info["inten"]
+        if bits(c) == bits(s) and f_cmp(c, ">", 0.0) and bits(want) == bits(c):
+            e.add("matched (challenge = skill > 0): challenge")
+        if f_cmp(c, "==", 0.0) and f_cmp(s, "==", 0.0):
+            e.add({(0, 0): "both +0.0: +0.0", (SIGN, SIGN): "both -0.0: -0.0"}.get((bits(c), bits(s)),
+                                                                                 "-0.0 and +0.0: +0.0"))
+            if bits(want) != (SIGN if bits(c) == bits(s) == SIGN else 0):
+                raise AssertionError(f"flow_state's zero sign: {want!r}")
+        if f_cmp(f_abs(diff), "==", 1.0):
+            e.add("a full mismatch (|challenge − skill| = 1): +0.0")
+        if bits(c) == bits(s) == bits(1.0):
+            e.add("(1, 1): 1")
+        if f_cmp(c, ">", s):
+            e.add("challenge > skill")
+        if f_cmp(c, "<", s):
+            e.add("challenge < skill")
+        if mv_rounds(Fraction(c) - Fraction(s), diff):
+            e.add("challenge − skill rounds")
+        if mv_rounds(Fraction(L["fs_one"]) - Fraction(f_abs(diff)), m):
+            e.add("1.0 − |challenge − skill| rounds")
+        if mv_rounds(Fraction(c) + Fraction(s), tot):
+            e.add("challenge + skill rounds")
+        if mv_rounds(Fraction(tot) / Fraction(L["fs_two"]), inten):
+            e.add("(challenge + skill) ÷ 2.0 rounds (a subnormal sum)")
+        if mv_rounds(Fraction(m) * Fraction(inten), want):
+            e.add("match × intensity rounds")
+        if sub(want):
+            e.add("a subnormal flow")
+        if not same(ieee_mul(m, ieee_add(ieee_div(c, L["fs_two"]), ieee_div(s, L["fs_two"]), F64)), want):
+            e.add("the order matters: (challenge + skill) ÷ 2.0 differs from challenge ÷ 2.0 + skill ÷ 2.0")
+        if bits(c) == bits(0.5) and bits(s) == bits(1.0):
+            e.add("(0.5, 1.0), Flow's doc: 0.375")
+    elif name == "classify_flow_channel":
+        c, s = args
+        v = want[len("e:FlowChannel."):]
+        e.add(f"channel {v}")
+        for nm, x, key in (("challenge", c, "high_challenge"), ("skill", s, "high_skill")):
+            t, tt = L[key], L["texts"][key]
+            if isnan(x):
+                e.add(f"{nm} NaN: low")
+            elif bits(x) == bits(t):
+                e.add(f"{nm} exactly {tt}: high")
+            elif bits(x) == bits(mv_next(t, False)):
+                e.add(f"{nm} one ulp below {tt}: low")
+            elif math.isinf(x):
+                e.add(f"{nm} {'-' if x < 0 else '+'}inf: {'low' if x < 0 else 'high'}")
+            elif bits(x) == SIGN:
+                e.add(f"{nm} -0.0: low")
+        if isnan(c) and isnan(s):
+            e.add(f"both NaN: {v}")
+        if bits(c) == bits(0.5) and bits(s) == bits(1.0):
+            e.add(f"(0.5, 1.0), Flow's doc: {v}")
+    elif name == "goal_gradient":
+        p, b, g = args
+        num, rest, den, boost, factor = (info[k] for k in ("num", "rest", "den", "boost", "factor"))
+        if f_cmp(p, "==", 0.0) and same(want, ieee_mul(b, L["gg_base_one"])):
+            e.add(f"progress {'-' if bits(p) else '+'}0.0: the base")
+        if f_cmp(g, "==", 0.0) and f_cmp(p, ">", 0.0):
+            e.add(f"gradient {'-' if bits(g) else '+'}0.0: the base")
+        if f_cmp(b, "==", 0.0) and finite(boost):
+            e.add(f"base {'-' if bits(b) else '+'}0.0: {'-' if bits(want) else '+'}0.0")
+        if bits(p) == bits(mv_next(L["progress_hi"], False)) and f_cmp(g, ">", 0.0):
+            e.add("progress one ulp below 1, a positive gradient: the steepest boost")
+        if math.isinf(boost):
+            e.add({0: "the boost overflows, base +0.0: NaN (0 × inf)", SIGN: "the boost overflows, base -0.0: NaN"}
+                  .get(bits(b), "the boost overflows, a positive base: +inf"))
+        elif math.isinf(want):
+            e.add("a finite boost, base × (1.0 + boost) overflows: +inf")
+        if num == 0.0 and g != 0.0 and p != 0.0:
+            e.add("gradient × progress underflows to +0.0")
+        if boost != 0.0 and bits(factor) == bits(L["gg_base_one"]):
+            e.add("a nonzero boost that 1.0 + boost absorbs: the base")
+        if sub(boost):
+            e.add("a subnormal boost")
+        if mv_rounds(Fraction(L["gg_one"]) - Fraction(p), rest):
+            e.add("1.0 − progress rounds")
+        if mv_rounds(Fraction(rest) + Fraction(L["gg_eps"]), den):
+            e.add("(1.0 − progress) + ε rounds")
+        den2 = ieee_sub(ieee_add(L["gg_one"], L["gg_eps"], F64), p)
+        if not same(ieee_mul(b, ieee_add(L["gg_base_one"], ieee_div(num, den2), F64)), want):
+            e.add("the order matters: (1.0 − progress) + ε differs from (1.0 + ε) − progress")
+        if not same(ieee_mul(b, ieee_add(L["gg_base_one"], ieee_mul(g, ieee_div(p, den)), F64)), want):
+            e.add("the order matters: (gradient × progress) ÷ den differs from gradient × (progress ÷ den)")
+        if not same(ieee_add(b, ieee_mul(b, boost), F64), want):
+            e.add("the order matters: base × (1.0 + boost) differs from base + base × boost")
+    return e
+
+
+MV_EDGES = {  # fn: the branch points and check-order cases the rows must reach (mv_edges' names); the check names
+    # (mv_check_names), most_deprived's orders, predict_motivation's bands and cut-off points, classify_flow_channel's
+    # threshold names and the 1.1.0 test calls are added by check_motivation from the source read
+    "BasicNeeds::satisfaction": [
+        "all needs -0.0: -0.0", "±0.0 needs, at least one +0.0 and one -0.0: +0.0", "nonzero needs that cancel: +0.0",
+        "a NaN need: NaN", "+inf and -inf needs: NaN", "an infinite need: ±inf",
+        "finite needs whose sum overflows: ±inf", "the order matters: (a + c) + r differs from a + (c + r)",
+        "the order matters: (a + c) + r overflows where a + (c + r) does not", "÷ 3.0 differs from × (1.0 / 3.0)",
+        "rounded twice: differs from the exact mean rounded once",
+        "the order matters: ((a + c) + r) ÷ 3.0 differs from a ÷ 3.0 + c ÷ 3.0 + r ÷ 3.0",
+        "a nonzero sum whose ÷ 3.0 underflows to +0.0", "a nonzero sum whose ÷ 3.0 underflows to -0.0",
+        "a subnormal mean", "a mean above 1 (no clamp)", "a negative mean (no clamp)"],
+    "BasicNeeds::most_deprived": [],
+    "predict_motivation": [
+        "a NaN need: IntrinsicMotivation", "a NaN mean from +inf and -inf needs: IntrinsicMotivation",
+        "an infinite mean (+inf): IntrinsicMotivation", "an infinite mean (-inf): Amotivation",
+        "finite needs whose sum overflows: IntrinsicMotivation", "finite needs whose sum overflows: Amotivation",
+        "a +0.0 mean: Amotivation", "a -0.0 mean: Amotivation", "a negative mean: Amotivation",
+        "a mean above 1 (no clamp): IntrinsicMotivation",
+        "the exact mean below a cut-off, the rounded mean at or above it",
+        "the exact mean at or above a cut-off, the rounded mean below it",
+        "the order matters: a + (c + r) would change the band", "× (1.0 / 3.0) would change the band"],
+    "relative_autonomy_index": [
+        "all +0.0: +0.0", "a -0.0 index", "nonzero scores that cancel: +0.0", "2.0 × intrinsic overflows",
+        "2.0 × external overflows", "Ok(NaN): +inf − +inf, no finite_result", "Ok(+inf): no finite_result",
+        "Ok(-inf): no finite_result", "the sum of finite terms overflows: Ok(±inf)", "a positive index (autonomous)",
+        "a negative index (controlled)",
+        "the order matters: ((2i + id) − intro) − 2e differs from (2i − 2e) + (id − intro)",
+        "the order matters: ((2i + id) − intro) − 2e differs from (2i + id) − (intro + 2e)",
+        "the order matters: ((2i + id) − intro) − 2e differs from (2(i − e) + id) − intro",
+        "rounded thrice: differs from the exact index rounded once"],
+    "expectancy_value": [
+        "expectancy +0.0 × a +nonzero value: +0.0", "expectancy +0.0 × a -nonzero value: -0.0",
+        "expectancy -0.0 × a +nonzero value: -0.0", "expectancy -0.0 × a -nonzero value: +0.0",
+        "expectancy +nonzero × a -0.0 value: -0.0", "expectancy +nonzero × a +0.0 value: +0.0",
+        "expectancy 1: the value exactly", "a negative value: a negative product (avoidance)",
+        "nonzero factors whose product underflows to ±0.0", "the product underflows to a subnormal",
+        "the product rounds", "value ±f64::MAX"],
+    "TaskValue::net_value": [
+        "a -0.0 net value", "a mean equal to the cost: +0.0", "a NaN field: NaN",
+        "an infinite mean less a like-signed infinite cost: NaN", "cost +inf: -inf", "cost -inf: +inf",
+        "an infinite benefit: ±inf", "finite benefits whose sum overflows: ±inf",
+        "the order matters: (iv + av) + uv differs from iv + (av + uv)", "÷ 3.0 differs from × (1.0 / 3.0)",
+        "the order matters: sum ÷ 3.0 − cost differs from (sum − 3.0 × cost) ÷ 3.0",
+        "rounded thrice: differs from the exact net value rounded once", "a negative net value (cost outweighs)",
+        "a positive net value", "a nonzero sum whose ÷ 3.0 underflows"],
+    "flow_state": [
+        "matched (challenge = skill > 0): challenge", "both +0.0: +0.0", "both -0.0: -0.0", "-0.0 and +0.0: +0.0",
+        "a full mismatch (|challenge − skill| = 1): +0.0", "(1, 1): 1", "challenge > skill", "challenge < skill",
+        "challenge − skill rounds", "1.0 − |challenge − skill| rounds", "challenge + skill rounds",
+        "(challenge + skill) ÷ 2.0 rounds (a subnormal sum)", "match × intensity rounds", "a subnormal flow",
+        "the order matters: (challenge + skill) ÷ 2.0 differs from challenge ÷ 2.0 + skill ÷ 2.0",
+        "(0.5, 1.0), Flow's doc: 0.375"],
+    "classify_flow_channel": [f"channel {v}" for _c, _s, v in MV_CHANNELS]
+                             + ["both NaN: Apathy", "(0.5, 1.0), Flow's doc: Flow"]
+                             + [f"{n} {k}" for n in ("challenge", "skill")
+                                for k in ("NaN: low", "+inf: high", "-inf: low", "-0.0: low")],
+    "goal_gradient": [
+        "progress +0.0: the base", "progress -0.0: the base", "gradient +0.0: the base", "gradient -0.0: the base",
+        "base +0.0: +0.0", "base -0.0: -0.0", "progress one ulp below 1, a positive gradient: the steepest boost",
+        "the boost overflows, a positive base: +inf", "the boost overflows, base +0.0: NaN (0 × inf)",
+        "the boost overflows, base -0.0: NaN", "a finite boost, base × (1.0 + boost) overflows: +inf",
+        "gradient × progress underflows to +0.0", "a nonzero boost that 1.0 + boost absorbs: the base",
+        "a subnormal boost", "1.0 − progress rounds", "(1.0 − progress) + ε rounds",
+        "the order matters: (1.0 − progress) + ε differs from (1.0 + ε) − progress",
+        "the order matters: (gradient × progress) ÷ den differs from gradient × (progress ÷ den)",
+        "the order matters: base × (1.0 + boost) differs from base + base × boost"],
+}
+_MV_MAX, _MV_TINY, _MV_08 = STD[("f64", "MAX")], from_bits(1), bits(lit_f64("0.8"))
+_MV_P1 = from_bits(bits(1.0) - 1)                               # 1 − 2^-53: progress one ulp below 1
+MV_GAPS = {}  # fn: [(a branch point worth a row that the corpus does not reach yet, a witness: the model's
+# arguments in MV_ARGS' order, its outputs)]; reported, not failed; check_motivation runs each witness through
+# the model. None now: the 26 it listed are rows of the corpus, and required.
+
+
+def mv_deprived_edge_names():
+    """most_deprived's edge names: every weak order of three non-NaN needs (13), each pair of opposite zeros tying for
+    the least (6), an infinite need, and every placement of NaN needs with the rest's order (13), each with the
+    variant the model gives on a witness (the source's comparison chain decides it)."""
+    names, n = set(), MV_NEEDS
+    for vals in itertools.product((1.0, 2.0, 3.0), repeat=3):
+        names |= mv_deprived_names(n, vals, mv_most_deprived(*vals, ByRow()))
+    for i in range(3):
+        for j in range(i + 1, 3):
+            for zi, zj in ((-0.0, 0.0), (0.0, -0.0)):
+                vals = [1.0] * 3
+                vals[i], vals[j] = zi, zj
+                names |= mv_deprived_names(n, vals, mv_most_deprived(*vals, ByRow()))
+    for mask in itertools.product((False, True), repeat=3):
+        if any(mask):
+            for vals in itertools.product((1.0, 2.0), repeat=3):
+                v = [math.nan if bad else x for bad, x in zip(mask, vals)]
+                names |= mv_deprived_names(n, v, mv_most_deprived(*v, ByRow()))
+    for v in ((-math.inf, 1.0, 2.0), (1.0, math.inf, 2.0)):
+        names |= mv_deprived_names(n, v, mv_most_deprived(*v, ByRow()))
+    return sorted(names)
+
+
+def mv_args(fn, ins, fields):
+    """(the row's inputs as the model's arguments, None) or (None, why they are not the fn's shape): `f` one f64, `N`
+    BasicNeeds' fields and `T` TaskValue's in declaration order (read from the source), handed on in MV_NEEDS' and
+    MV_TASK's order."""
+    args, c = [], 0
+    for s in MV_FNS[fn][1]:
+        if s in "NT":
+            decl = [n for n, _t in fields["BasicNeeds" if s == "N" else "TaskValue"]]
+            vals = ins[c:c + len(decl)]
+            if len(vals) != len(decl) or not all(isinstance(x, float) for x in vals):
+                return None, f"not {len(decl)} f64 fields at {c}"
+            got = dict(zip(decl, vals))
+            args += [got[n] for n in (MV_NEEDS if s == "N" else MV_TASK)]
+            c += len(decl)
+        else:
+            if c >= len(ins) or not isinstance(ins[c], float):
+                return None, f"no f64 at {c}"
+            args.append(ins[c])
+            c += 1
+    return (args, None) if c == len(ins) else (None, "tokens past the last argument")
+
+
+def check_motivation(root, rows, notes):
+    """Every motivation row re-derived bit for bit (zeros' signs included, any NaN for any NaN; the enum results by
+    name), the ADR 0002 row 16 notes placed exactly (no row 8: motivation has no usize), every other note a description
+    of its call, and the grid's coverage. Returns (fails, the source read and the edges reached: a description)."""
+    from urllib.parse import unquote_to_bytes
+    fails = []
+    try:
+        pub, lits, fields, enums = motivation_from_source(root)
+    except AssertionError as exc:
+        return [f"motivation.rs (or error.rs) differs from the transcription: {exc}"], "-"
+    MV_SRC.clear()
+    MV_SRC.update({name: lit_f64(text) for name, text in lits.items()})
+    MV_SRC["texts"] = dict(lits)
+    MV_SRC["bands"] = [(MV_SRC[f"cut {v}"], v) for v in MV_BANDS[:-1]]
+    if set(pub) != MV_PUB:
+        fails.append(f"motivation.rs's pub fns {sorted(pub)} differ from the modelled {sorted(MV_PUB)}")
+    if list(enums["MotivationType"]) != list(MV_BANDS):
+        fails.append(f"MotivationType's variants {enums['MotivationType']} are not predict_motivation's bands in order")
+    if sorted(enums["NeedType"]) != sorted(MV_DEPRIVED):
+        return fails + [f"NeedType's variants {enums['NeedType']}: most_deprived's arms are {MV_DEPRIVED}"], "-"
+    if sorted(enums["FlowChannel"]) != sorted(v for _c, _s, v in MV_CHANNELS):
+        return fails + [f"FlowChannel's variants {enums['FlowChannel']}: the match's arms are {MV_CHANNELS}"], "-"
+    for s, want_names in (("BasicNeeds", MV_NEEDS), ("TaskValue", MV_TASK)):
+        if sorted(n for n, _t in fields[s]) != sorted(want_names) or any(t != "f64" for _n, t in fields[s]):
+            return fails + [f"{s}'s fields {fields[s]}: the model takes the f64s {want_names}"], "-"
+        STRUCTS[s] = fields[s]
+    cuts = [c for c, _v in MV_SRC["bands"]]
+    if cuts != sorted(cuts) or len(set(cuts)) != len(cuts):
+        fails.append(f"predict_motivation's cut-offs {cuts} do not ascend")
+    for name, args in (("relative_autonomy_index", ("intrinsic", "identified", "introjected", "external")),
+                       ("expectancy_value", ("expectancy", "value")), ("flow_state", ("challenge", "skill")),
+                       ("goal_gradient", ("progress", "base_motivation", "gradient"))):
+        checked = list(dict.fromkeys(x for x, _t, _b in MV_CHECKS[name]))
+        if sorted(checked) != sorted(args) or tuple(MV_ARGS[name]) != args:
+            fails.append(f"{name} checks {MV_CHECKS[name]}, not each argument of {args}")
+    if any(MV_CHECKS[n] for n in MV_SOURCE if n not in MV_CHECKED):
+        fails.append("a check in an unchecked fn's transcription")
+    vnames = [n for n, _ in error_variants(root)]
+    if IP[2:] not in vnames:
+        fails.append(f"{IP[2:]} is no BodhError variant in rust-old/src/error.rs")
+    try:
+        MV_SRC["points"] = mv_band_points()
+    except AssertionError as exc:
+        return fails + [f"predict_motivation: {exc}"], "-"
+    for name, calls in MV_TESTS.items():                    # the model against 1.1.0's own assertions, row or no row
+        for texts, pred in calls:
+            got = mv_call(name, texts)
+            try:
+                held = pred(got)
+            except TypeError:
+                held = False
+            if not held:
+                fails.append(f"{name}({', '.join(texts)}) = {got!r} fails 1.1.0's test assertion")
+    edges_want = {n: list(w) for n, w in MV_EDGES.items()}
+    edges_want["BasicNeeds::most_deprived"] += mv_deprived_edge_names()
+    pts = []
+    for ct, _cut, lower, upper, _pred, _succ, reach in MV_SRC["points"]:
+        pts += [f"the greatest reachable mean below {ct}: {lower}",
+                f"the least reachable mean at or above {ct}{' (the cut-off itself)' if reach else ''}: {upper}"]
+    edges_want["predict_motivation"] = [f"Ok under {v}" for v in MV_BANDS] + pts + edges_want["predict_motivation"]
+    T = MV_SRC["texts"]
+    edges_want["classify_flow_channel"] += [f"{n} {k}" for n, key in (("challenge", "high_challenge"),
+                                                                       ("skill", "high_skill"))
+                                            for k in (f"exactly {T[key]}: high", f"one ulp below {T[key]}: low")]
+    for name in MV_CHECKED:
+        edges_want[name] = mv_check_names(name) + edges_want[name]
+    for name, calls in MV_TESTS.items():
+        edges_want[name] += [f"the 1.1.0 test call ({', '.join(texts)})" for texts, _p in calls]
+    em = {n: UnitEnumRows(MV, n, enums[n], {}, None) for n in MV_ENUMS}
+    seen = {}                         # fn → its outcomes ("ok", an E: token; "row", "accepted", "refused" for JSON)
+    edges = {}                        # fn's short name → the MV_EDGES names reached
+    nonfinite_json, sequence_json = set(), set()
+    reads = mapped = 0
+    for k, fn, cls, ins, outs in rows:
+        note = notes[k]
+        if "ADR 0002 row 8" in note:
+            fails.append(f"line {k}: an ADR 0002 row 8 note, and motivation has no usize: {note[:50]!r}")
+        unit = next((m for m in em.values() if fn in m.kind), None)
+        if fn in MV_FNS:
+            want_cls = MV_FNS[fn][0]
+        elif fn in MV_JSON or unit is not None:
+            want_cls = "A"
+        else:
+            fails.append(f"line {k}: {fn} is not a motivation fn")
+            continue
+        if cls != want_cls:
+            fails.append(f"line {k}: {fn} is class {cls}, must be {want_cls}")
+        if not (note.startswith(fn + "(") or note.startswith("ADR 0002 row 16: ")):
+            fails.append(f"line {k}: the note {note[:50]!r} is not a description of the {fn} call")
+        seen.setdefault(fn, set())
+        if unit is not None:
+            if len(outs) != 1:
+                fails.append(f"line {k}: {fn} has {len(outs)} outputs")
+                continue
+            seen[fn].add("row")
+            fails += unit.check(k, fn, ins, outs, note)
+            continue
+        struct, _, method = fn[len(MV):].rpartition("::")
+        if method == "from_json":
+            if len(ins) != 1 or not isinstance(ins[0], str) or not ins[0].startswith("s:"):
+                fails.append(f"line {k}: from_json takes one s: document, the row gives {ins}")
+                continue
+            doc = unquote_to_bytes(ins[0][2:])
+            want = serde_read(struct, doc)
+            reads += 1
+            if len(want) != len(outs) or not all(dc_same(a, b) for a, b in zip(want, outs)):
+                fails.append(f"line {k}: {fn}({doc[:60]!r}) recorded {outs}, model 2 reads {want}")
+            if want == ["E:Deserialize"]:
+                seen[fn].add("refused")
+                bayan = None
+            else:
+                seen[fn].add("accepted")
+                if doc.lstrip(JSON_WS)[:1] == b"[":
+                    sequence_json.add(struct)
+                bayan = bayan_refusal(doc)
+            if (bayan is not None) != note.startswith("ADR 0002 row 16"):
+                fails.append(f"line {k}: {fn}({doc[:60]!r}): bayan's refusal {bayan!r}, the note {note[:40]!r}")
+            mapped += bayan is not None
+            continue
+        if note.startswith("ADR"):
+            fails.append(f"line {k}: an ADR 0002 note on {fn}: {note[:40]!r}")
+        if method == "to_json":
+            seen[fn].add("ok")
+            fails += struct_json_fails(k, fields[struct], ins, outs)
+            if any(isinstance(x, float) and not is_finite_b(bits(x)) for x in ins):
+                nonfinite_json.add(struct)
+            continue
+        args, why = mv_args(fn, ins, fields)
+        if args is None:
+            fails.append(f"line {k}: {fn}: the inputs {ins[:8]} are not its shape: {why}")
+            continue
+        if len(outs) != 1:
+            fails.append(f"line {k}: {fn} has {len(outs)} outputs")
+            continue
+        row = ByRow()
+        try:
+            want = MV_FNS[fn][2](*args, row)
+            outcome = "ok"
+        except Refusal as r:
+            want = outcome = str(r)
+        except AssertionError as exc:
+            fails.append(f"line {k}: {fn}{tuple(ins)}: {exc}")
+            continue
+        if not dc_same(want, outs[0]):                          # bit for bit, a zero's sign too; any NaN for any NaN
+            tok = lambda x: f"f:{bits(x):016x} ({x!r})" if isinstance(x, float) else repr(x)    # noqa: E731
+            fails.append(f"line {k}: {fn}{tuple(ins)} = {tok(outs[0])}, the model gives {tok(want)}")
+        seen[fn].add(outcome)
+        name = fn[len(MV):]
+        try:
+            edges.setdefault(name, set()).update(mv_edges(name, args, outcome, want, row))
+        except AssertionError as exc:
+            fails.append(f"line {k}: {fn}{tuple(ins)}: {exc}")
+    # Coverage: every fn, each outcome it can have, the edges, the structs' JSON and the enums' rows.
+    for fn in list(MV_FNS) + list(MV_JSON) + [f for m in em.values() for f in m.kind]:
+        if fn not in seen:
+            fails.append(f"coverage: no {fn} row")
+    for fn, (_c, _s, _m, errs) in MV_FNS.items():
+        missing = ({"ok"} | errs) - seen.get(fn, set())
+        extra = seen.get(fn, set()) - ({"ok"} | errs)
+        if missing:
+            fails.append(f"coverage: {fn} has no row for {sorted(missing)}")
+        if extra:
+            fails.append(f"coverage: {fn} returns {sorted(extra)}, which rust-old/src's code cannot")
+    gap_names = {name: [w for w, _a, _o in items] for name, items in MV_GAPS.items()}
+    for name, items in MV_GAPS.items():
+        for what, args, outs in items:
+            row = ByRow()
+            try:
+                got, oc = MV_FNS[MV + name][2](*args, row), "ok"
+            except Refusal as r:
+                got = oc = str(r)
+            try:
+                reached = mv_edges(name, list(args), oc, got, row)
+            except AssertionError as exc:
+                reached = {f"(the trace: {exc})"}
+            if what not in edges_want.get(name, ()) or what not in reached or not same_tokens(outs, [got]):
+                fails.append(f"MV_GAPS' {name}: {what}: the witness {args} gives {got}, reaching {sorted(reached)}")
+    for name, whats in edges_want.items():
+        for what in whats:
+            if what not in edges.get(name, set()) and what not in gap_names.get(name, ()):
+                fails.append(f"coverage: no {name} row with {what}")
+    for s in MV_STRUCTS:
+        if s not in nonfinite_json:
+            fails.append(f"coverage: no {s}::to_json row with a non-finite field (written null)")
+        for what in ("accepted", "refused"):
+            if what not in seen.get(MV + f"{s}::from_json", set()):
+                fails.append(f"coverage: {s}::from_json has no {what} row")
+        if s not in sequence_json:
+            fails.append(f"coverage: {s}::from_json accepts no sequence form")
+    for m in em.values():
+        fails += m.coverage()
+    total = sum(len(w) for w in edges_want.values())
+    reached = sum(len(set(w) & edges.get(n, set())) for n, w in edges_want.items())
+    gaps = [f"{n}: {w}" for n, ws in gap_names.items() for w in ws if w not in edges.get(n, set())]
+    unreachable = [ct for ct, _c, _l, _u, _p, _s, reach in MV_SRC["points"] if not reach]
+    read = (f"every fn's text and error.rs's validators, BasicNeeds' and TaskValue's fields, the variants of "
+            f"{', '.join(f'{n} ({len(enums[n])})' for n in MV_ENUMS)}, the divisors `{T['sat_div']}` and "
+            f"`{T['net_div']}`, the cut-offs {', '.join(T[f'cut {v}'] for v in MV_BANDS[:-1])} (a mean of exactly "
+            f"{' or '.join(unreachable) or 'none'} unreachable in binary64), the RAI weights `{T['w_intrinsic']}` and "
+            f"`{T['w_external']}`, flow_state's `{T['fs_one']}` and `{T['fs_two']}`, the flow thresholds "
+            f"`{T['high_challenge']}` and `{T['high_skill']}`, goal_gradient's [{T['progress_lo']}, "
+            f"{T['progress_hi']}) and ε `{T['gg_eps']}` read independently; {reached} of {total} branch points and "
+            f"check-order cases reached"
+            + (f", {len(gaps)} known gaps not yet ({'; '.join(gaps)})" if gaps else "")
+            + f"; {reads + sum(m.reads for m in em.values())} documents re-read by model 2, "
+              f"{mapped + sum(m.mapped for m in em.values())} of them bayan's whole-document refusals")
+    return fails, read
+
+
 STD_F64_NAMES = {name for head, name in STD if head == "f64"}
 
 
@@ -8240,6 +9376,11 @@ def main(argv):
             notes = {}
             rows = read_corpus(gold / f"{module}.tsv", module, notes)
             fails, read = check_stress(root, rows, notes)
+            detail = f"{len(rows)} rows re-derived ({read})"
+        elif module == "motivation":
+            notes = {}
+            rows = read_corpus(gold / f"{module}.tsv", module, notes)
+            fails, read = check_motivation(root, rows, notes)
             detail = f"{len(rows)} rows re-derived ({read})"
         elif module == "error":
             fails = check_error(root, rows)

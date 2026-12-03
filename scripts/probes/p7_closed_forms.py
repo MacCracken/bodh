@@ -12,7 +12,7 @@ worse than a few ulp is a 2.1 candidate.
 
 M2 part 1: psychophysics; part 2: learning; part 3: decision; part 4: irt; part 5: bridge. M3 part 1: cognition;
 part 2: memory; part 3: attention. M4 part 1: bayesian; part 2: perception; part 3: psychometrics. M5 part 1: emotion;
-part 2: stress. Each later part adds its module's truths."""
+part 2: stress; part 3: motivation. Each later part adds its module's truths."""
 import ctypes
 import math
 from fractions import Fraction
@@ -33,6 +33,7 @@ from emit import m_decision as DEC  # noqa: E402
 from emit import m_irt as IRT  # noqa: E402
 from emit import m_learning as LRN  # noqa: E402
 from emit import m_memory as MEM  # noqa: E402
+from emit import m_motivation as MOT  # noqa: E402
 from emit import m_perception as PER  # noqa: E402
 from emit import m_psychophysics as PSY  # noqa: E402
 from emit import m_psychometrics as PSM  # noqa: E402
@@ -698,6 +699,38 @@ def t_stress_perf(s, o, sp, pk):                 # max(peak · (1 − ((s − o)
 def t_burnout(i, d, r):                          # clamp(1 − e^(−max(i, 0) · d / r)), the exponent exact
     _set_frac(1, -max(Fraction(i), Fraction(0)) * Fraction(d) / Fraction(r)); W.op("exp", 1, 1)
     _m.mpfr_set_ui(B(_REGS[2]), 1, R); W.op("sub", 0, 2, 1)
+    return None
+
+
+def t_satisfaction(a, c, r):                     # (a + c + r) / 3, exact
+    _set_frac(0, (Fraction(a) + Fraction(c) + Fraction(r)) / 3)
+    return None
+
+
+def t_rai(i, d, j, e):                           # 2i + d − j − 2e, exact
+    _set_frac(0, 2 * Fraction(i) + Fraction(d) - Fraction(j) - 2 * Fraction(e))
+    return None
+
+
+def t_ev(e, v):                                  # e · v, exact
+    _set_frac(0, Fraction(e) * Fraction(v))
+    return None
+
+
+def t_net(i, a, u, c):                           # (i + a + u) / 3 − c, exact
+    _set_frac(0, (Fraction(i) + Fraction(a) + Fraction(u)) / 3 - Fraction(c))
+    return None
+
+
+def t_flow(c, s):                                # (1 − |c − s|) · (c + s) / 2, exact
+    c, s = Fraction(c), Fraction(s)
+    _set_frac(0, (1 - abs(c - s)) * (c + s) / 2)
+    return None
+
+
+def t_gradient(p, b, g):                         # b · (1 + g · p / (1 − p + 1e-6)), the 1e-6 as rustc reads it
+    p = Fraction(p)
+    _set_frac(0, Fraction(b) * (1 + Fraction(g) * p / (1 - p + Fraction(1e-6))))
     return None
 
 
@@ -1392,9 +1425,41 @@ def stress():
     report("burnout_risk", "exposure 10^-k (sweep)", errs, zt)
 
 
+MODEL_MOTIVATION = {
+    "BasicNeeds::satisfaction": (MOT.satisfaction, t_satisfaction),
+    "relative_autonomy_index": (MOT.relative_autonomy_index, t_rai),
+    "expectancy_value": (MOT.expectancy_value, t_ev),
+    "TaskValue::net_value": (MOT.net_value, t_net),
+    "flow_state": (MOT.flow_state, t_flow),
+    "goal_gradient": (MOT.goal_gradient, t_gradient),
+}
+
+
+def motivation():
+    import random
+    g = random.Random(0x70CE)
+    n = 5000
+
+    def u(lo, hi):                                 # full 53-bit significands
+        return g.uniform(lo, hi) * 0.7853981633974483 / 0.7853981633974484
+
+    study = {
+        "BasicNeeds::satisfaction": [((u(0, 1), u(0, 1), u(0, 1)), None) for _ in range(n)],
+        "relative_autonomy_index": [((u(1, 7), u(1, 7), u(1, 7), u(1, 7)), None) for _ in range(n)],
+        "expectancy_value": [((u(0, 1), u(-10, 10)), None) for _ in range(n)],
+        "TaskValue::net_value": [((u(0, 1), u(0, 1), u(0, 1), u(0, 1)), None) for _ in range(n)],
+        "flow_state": [((u(0, 1), u(0, 1)), None) for _ in range(n)],
+        "goal_gradient": [((u(0, 0.999), u(0, 5), u(0, 3)), None) for _ in range(n)],
+    }
+    for name in MODEL_MOTIVATION:
+        errs, zt = measure(name, study[name], MODEL_MOTIVATION)
+        report(name, "a study's range", errs, zt)
+
+
 MODULES = {"psychophysics": psychophysics, "learning": learning, "decision": decision, "irt": irt, "bridge": bridge,
            "cognition": cognition, "memory": memory, "attention": attention, "bayesian": bayesian,
-           "perception": perception, "psychometrics": psychometrics, "emotion": emotion, "stress": stress}
+           "perception": perception, "psychometrics": psychometrics, "emotion": emotion, "stress": stress,
+           "motivation": motivation}
 
 
 def main(argv):

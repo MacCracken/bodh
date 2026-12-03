@@ -65,6 +65,9 @@
 # - `stress` rows (M5 part 2): src/stress.cyr, class C at 0 ulp (resource depletion and burnout risk on exp), B at
 #   0 ulp (stress intensity, coping effectiveness, stress-performance), A (the effectiveness table, SecondaryAppraisal's
 #   and the two enums' JSON).
+# - `motivation` rows (M5 part 3): src/motivation.cyr, class B at 0 ulp (satisfaction, the RAI, expectancy-value, net
+#   value, flow, the goal gradient), A (most_deprived, predict_motivation, classify_flow_channel, and the two structs'
+#   and three enums' JSON).
 
 include "tests/ulp.cyr"
 include "src/constants.cyr"
@@ -100,6 +103,8 @@ include "src/emotion_data.cyr"
 include "src/emotion.cyr"
 include "src/stress_data.cyr"
 include "src/stress.cyr"
+include "src/motivation_data.cyr"
+include "src/motivation.cyr"
 
 alloc_init();
 
@@ -1755,6 +1760,114 @@ fn _par_stress(fp, fl): i64 {
     return 0;
 }
 
+# ── motivation ──────────────────────────────────────────────────────────────────────
+# `motivation` rows (M5 part 3): src/motivation.cyr against 1.1.0's motivation.rs.
+
+fn _par_motivation(fp, fl): i64 {
+    var er = _par_enum_rows(fp, fl, "motivation::NeedType::", "NeedType", &bdh_need_type_name, _BDH_NEED_TYPE_COUNT,
+      0, 0);
+    if (er != 0) { return er; }
+    er = _par_enum_rows(fp, fl, "motivation::MotivationType::", "MotivationType", &bdh_motivation_type_name,
+      _BDH_MOTIVATION_TYPE_COUNT, 0, 0);
+    if (er != 0) { return er; }
+    er = _par_enum_rows(fp, fl, "motivation::FlowChannel::", "FlowChannel", &bdh_flow_channel_name,
+      _BDH_FLOW_CHANNEL_COUNT, 0, 0);
+    if (er != 0) { return er; }
+    var st[32];
+    if (_par_eq(fp, fl, "motivation::BasicNeeds::from_json") == 1 || _par_eq(fp, fl, "motivation::TaskValue::from_json")
+      == 1) {
+        var n = _par_in_doc(0);
+        if (n < 0) { return 0 - 1; }
+        var nf = 3;
+        var e = 0;
+        if (_par_eq(fp, fl, "motivation::TaskValue::from_json") == 1) {
+            nf = 4;
+            e = BdhTaskValue_from_json(&st, _par_doc_buf, n);
+        } else {
+            e = BdhBasicNeeds_from_json(&st, _par_doc_buf, n);
+        }
+        if (e != BDH_ERR_NONE) {
+            _par_got_err(e);
+            return 1;
+        }
+        for (var j = 0; j < nf; j = j + 1) { _par_got_f(load64(&st + j * 8)); }
+        return 1;
+    }
+    if (_par_in_n < 2) { return 0; }
+    for (var k = 0; k < _par_in_n && k < 4; k = k + 1) { store64(&st + k * 8, _par_in(k)); }
+    var x: f64 = _par_in(0);
+    var y: f64 = _par_in(1);
+    if (_par_eq(fp, fl, "motivation::expectancy_value") == 1) {
+        var t1, v1 = bdh_expectancy_value(x, y);
+        _par_got_result(t1, v1);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "motivation::flow_state") == 1) {
+        var t2, v2 = bdh_flow_state(x, y);
+        _par_got_result(t2, v2);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "motivation::classify_flow_channel") == 1) {
+        _par_got_enum("FlowChannel", bdh_flow_channel_name(bdh_classify_flow_channel(x, y)));
+        return 1;
+    }
+    if (_par_in_n < 3) { return 0; }
+    var z: f64 = _par_in(2);
+    if (_par_eq(fp, fl, "motivation::BasicNeeds::satisfaction") == 1) {
+        var s: f64 = BdhBasicNeeds_satisfaction(&st);
+        _par_got_f(s);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "motivation::BasicNeeds::most_deprived") == 1) {
+        _par_got_enum("NeedType", bdh_need_type_name(BdhBasicNeeds_most_deprived(&st)));
+        return 1;
+    }
+    if (_par_eq(fp, fl, "motivation::predict_motivation") == 1) {
+        _par_got_enum("MotivationType", bdh_motivation_type_name(bdh_predict_motivation(&st)));
+        return 1;
+    }
+    if (_par_eq(fp, fl, "motivation::BasicNeeds::to_json") == 1) {
+        if (_par_json_sb == 0) { _par_json_sb = str_builder_new(); }
+        store64(_par_json_sb + 8, 0);
+        var ej = BdhBasicNeeds_to_json(&st, _par_json_sb);
+        if (ej != BDH_ERR_NONE) {
+            _par_got_err(ej);
+        } else {
+            _par_got_text(load64(_par_json_sb), load64(_par_json_sb + 8));
+        }
+        return 1;
+    }
+    if (_par_eq(fp, fl, "motivation::goal_gradient") == 1) {
+        var t3, v3 = bdh_goal_gradient(x, y, z);
+        _par_got_result(t3, v3);
+        return 1;
+    }
+    if (_par_in_n < 4) { return 0; }
+    var w: f64 = _par_in(3);
+    if (_par_eq(fp, fl, "motivation::relative_autonomy_index") == 1) {
+        var t4, v4 = bdh_relative_autonomy_index(x, y, z, w);
+        _par_got_result(t4, v4);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "motivation::TaskValue::net_value") == 1) {
+        var nv: f64 = BdhTaskValue_net_value(&st);
+        _par_got_f(nv);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "motivation::TaskValue::to_json") == 1) {
+        if (_par_json_sb == 0) { _par_json_sb = str_builder_new(); }
+        store64(_par_json_sb + 8, 0);
+        var ej2 = BdhTaskValue_to_json(&st, _par_json_sb);
+        if (ej2 != BDH_ERR_NONE) {
+            _par_got_err(ej2);
+        } else {
+            _par_got_text(load64(_par_json_sb), load64(_par_json_sb + 8));
+        }
+        return 1;
+    }
+    return 0;
+}
+
 # ── routing and hooks ───────────────────────────────────────────────────────────────
 
 # Routes a row to its module's dispatcher. 0 (pending) for a module or function with no Cyrius code yet: the science
@@ -1778,6 +1891,7 @@ fn _par_dispatch(mp, ml, fp, fl): i64 {
     if (_par_eq(mp, ml, "psychometrics") == 1) { return _par_psychometrics(fp, fl); }
     if (_par_eq(mp, ml, "emotion") == 1) { return _par_emotion(fp, fl); }
     if (_par_eq(mp, ml, "stress") == 1) { return _par_stress(fp, fl); }
+    if (_par_eq(mp, ml, "motivation") == 1) { return _par_motivation(fp, fl); }
     return 0;
 }
 

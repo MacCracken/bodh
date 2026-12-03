@@ -245,6 +245,18 @@ functional spec, frozen in `rust-old/`; the oracle is Python with MPFR, and no R
     SecondaryAppraisal, PrimaryAppraisal and CopingStrategy.
   - **P7:** `burnout_risk`'s `1 − e^(−x)` near a zero exposure (every bit lost below 2⁻⁵³) and `resource_depletion`'s
     rounded exponent are 2.1 candidates.
+- M5 part 3: motivation.
+  - **Module:** `src/motivation.cyr` ports self-determination theory (`BdhBasicNeeds` with `satisfaction` and
+    `most_deprived`, `predict_motivation`, the relative autonomy index), Eccles' expectancy-value model (`BdhTaskValue`
+    with `net_value`), Csikszentmihalyi's `flow_state` and `classify_flow_channel`, and Hull's `goal_gradient`, with
+    JSON for both structs. `src/motivation_data.cyr` holds `BdhNeedType`, `BdhMotivationType` (its derived `Ord` the
+    members' integer order) and `BdhFlowChannel`, generated, with their JSON codecs.
+  - **Divergence rows:** none new. [ADR 0002](docs/adr/0002-port-api-divergences.md) row 20 states the rule the
+    infallible functions follow: a null struct reads as one whose fields are NaN.
+  - **Golden rows:** `motivation.tsv`, 10,086 rows, every one class A or B. The corpus is 274,198 rows ok and
+    915 accepted on three targets.
+  - **Tests:** all 28 of motivation.rs's tests are carried in `tests/motivation.tcyr`, and the fuzz harness reads
+    BasicNeeds, TaskValue, NeedType, MotivationType and FlowChannel.
 
 ### Fixed
 

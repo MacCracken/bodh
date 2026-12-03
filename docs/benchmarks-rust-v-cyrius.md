@@ -46,8 +46,8 @@ Rust.
 | `memory/retrieval_latency` | M3 | 6.67 | 77 | 11.5× |
 | `memory/retrieval_probability` | M3 | 7.57 | 76 | 10.0× |
 | `memory/spreading_activation` | M3 | 9.51 | 37 | 3.9× |
-| `motivation/flow_state` | M5 | 2.39 | — | — |
-| `motivation/goal_gradient` | M5 | 3.23 | — | — |
+| `motivation/flow_state` | M5 | 2.39 | 19 | 7.9× |
+| `motivation/goal_gradient` | M5 | 3.23 | 24 | 7.4× |
 | `perception/criterion_c` | M4 | 17.73 | 127 | 7.2× |
 | `perception/d_prime` | M4 | 14.68 | 123 | 8.4× |
 | `psychometrics/cronbachs_alpha` | M4 | 118.70 | 663 | 5.6× |
@@ -139,3 +139,6 @@ Rust.
   30 ns against 37 in alternation and were not taken: every module keeps one clamp, `_bdh_clamp`, which the
   toolchain's `#inline` declines (a body with control flow), so a faster clamp belongs in that helper, for every
   caller. **43 of 48 twins so far.**
+- **M5 part 3, motivation** (2026-12-03): 2 of 2 twins, 7.4–7.9× Rust, at a load average of 4; no transcendental.
+  `flow_state` (19 ns) is two validators, two range checks and five operations; `goal_gradient` (24 ns) three
+  validators, a range check and five operations. **45 of 48 twins so far.**

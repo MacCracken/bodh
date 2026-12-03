@@ -3,9 +3,10 @@
 # type's reader as its module lands (M2: StevensExponent, ReinforcementSchedule, ItemParameters, EffectSize; M3:
 # WorkingMemory, DualProcess, ChunkHistory, ProcessingLevel, CueValidity, SearchType; M4: SignalDetection,
 # GestaltPrinciple, ItemResponse, BigFiveProfile, BigFiveDimension; M5: Affect, AppraisalDimensions, BasicEmotion,
-# RegulationStrategy, SecondaryAppraisal, PrimaryAppraisal, CopingStrategy), on documents mutated from a valid one by
-# a seeded xorshift (a bit flipped, a byte dropped or inserted from JSON's alphabet, a span doubled, the text cut,
-# another seed spliced in, deep nesting). pramana 2.0.1's tests/pramana.fcyr, cut to bodh's readers.
+# RegulationStrategy, SecondaryAppraisal, PrimaryAppraisal, CopingStrategy, BasicNeeds, TaskValue, NeedType,
+# MotivationType, FlowChannel), on documents mutated from a valid one by a seeded xorshift (a bit flipped, a byte
+# dropped or inserted from JSON's alphabet, a span doubled, the text cut, another seed spliced in, deep nesting).
+# pramana 2.0.1's tests/pramana.fcyr, cut to bodh's readers.
 #
 # For each it checks:
 # - a refusal is BDH_ERR_DESERIALIZE, never a crash or another code (no document here is big enough to make memory
@@ -18,7 +19,7 @@
 
 include "tests/lib.cyr"
 
-var FZ_KINDS = 29;
+var FZ_KINDS = 34;
 var FZ_OUT = 768;
 var fz_x = 88172645463325252;
 var fz_fail = 0;
@@ -144,6 +145,30 @@ fn fz_dec(k, buf, n, out): i64 {
     if (k == 19) { return BdhItemResponse_from_json(out, buf, n); }
     if (k == 22) { return BdhAffect_from_json(out, buf, n); }
     if (k == 26) { return BdhSecondaryAppraisal_from_json(out, buf, n); }
+    if (k == 29) { return BdhBasicNeeds_from_json(out, buf, n); }
+    if (k == 30) { return BdhTaskValue_from_json(out, buf, n); }
+    if (k >= 31 && k <= 33) {
+        var mt = 0;
+        var mv = 0;
+        if (k == 31) {
+            var a1, a2 = bdh_need_type_from_json(buf, n);
+            mt = a1;
+            mv = a2;
+        }
+        if (k == 32) {
+            var b1, b2 = bdh_motivation_type_from_json(buf, n);
+            mt = b1;
+            mv = b2;
+        }
+        if (k == 33) {
+            var c1, c2 = bdh_flow_channel_from_json(buf, n);
+            mt = c1;
+            mv = c2;
+        }
+        if (is_ok(mt) == 0) { return mv; }
+        store64(out, mv);
+        return BDH_ERR_NONE;
+    }
     if (k == 27) {
         var pt2, pv2 = bdh_primary_appraisal_from_json(buf, n);
         if (is_ok(pt2) == 0) { return pv2; }
@@ -239,6 +264,11 @@ fn fz_enc(k, out, sb): i64 {
     if (k == 19) { return BdhItemResponse_to_json(out, sb); }
     if (k == 22) { return BdhAffect_to_json(out, sb); }
     if (k == 26) { return BdhSecondaryAppraisal_to_json(out, sb); }
+    if (k == 29) { return BdhBasicNeeds_to_json(out, sb); }
+    if (k == 30) { return BdhTaskValue_to_json(out, sb); }
+    if (k == 31) { return bdh_need_type_to_json(load64(out), sb); }
+    if (k == 32) { return bdh_motivation_type_to_json(load64(out), sb); }
+    if (k == 33) { return bdh_flow_channel_to_json(load64(out), sb); }
     if (k == 27) { return bdh_primary_appraisal_to_json(load64(out), sb); }
     if (k == 28) { return bdh_coping_strategy_to_json(load64(out), sb); }
     if (k == 23) { return BdhAppraisalDimensions_to_json(out, sb); }
@@ -283,6 +313,11 @@ fn fz_seed(k): i64 {
     if (k == 26) { return "{\"self_efficacy\":8e-1,\"perceived_control\":0.7,\"zz\":\"x\",\"coping_resources\":5e-1}"; }
     if (k == 27) { return "\"HarmLoss\""; }
     if (k == 28) { return "{\"SocialSupport\" : null}"; }
+    if (k == 29) { return "{\"relatedness\":8e-1,\"autonomy\":0.7,\"competence\":5e-1,\"zz\":[]}"; }
+    if (k == 30) { return "[0.8,6e-1,0.4,2.0e-1]"; }
+    if (k == 31) { return "\"Relatedness\""; }
+    if (k == 32) { return "{\"IntrojectedRegulation\":null}"; }
+    if (k == 33) { return " \"Anxiety\" "; }
     if (k == 9) { return "{\"guessing\":0.2,\"zz\":[1,{}],\"difficulty\":-1.25e-3,\"discrimination\":17}"; }
     return "{\"ComputationError\":\"overflow \\u00e9 \\ud83d\\ude00\"}";
 }

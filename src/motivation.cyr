@@ -1,0 +1,351 @@
+# motivation.cyr — self-determination theory, expectancy-value and flow (port of Rust 1.1.0's src/motivation.rs): the
+# basic psychological needs and the motivation they predict, the relative autonomy index, Eccles' expectancy-value
+# model and task values, Csikszentmihalyi's flow state and channels, and Hull's goal gradient.
+#
+# Each function is 1.1.0's, in its operation order and check order. Nothing here calls a transcendental: every golden
+# row is class A or B at 0 ulp. A fallible function returns a value-form Result (ADR 0002 row 1). BasicNeeds and
+# TaskValue travel by pointer (plan §8.3); an infallible function reads a null one as one whose fields are NaN, so it
+# gives what 1.1.0 gives for NaN needs: NaN from `satisfaction` and `net_value`, Relatedness from `most_deprived` and
+# IntrinsicMotivation from `predict_motivation` (ADR 0002 row 20).
+#
+# NeedType's, MotivationType's and FlowChannel's members and names are generated into src/motivation_data.cyr.
+# MotivationType's derived `Ord` (least to most self-determined) is its members' integer order.
+
+# Rust's `BasicNeeds`: the basic psychological needs of self-determination theory, 24 bytes, three f64s in 1.1.0's
+# field order, each 0 to 1 where 1 is fully satisfied. The fields are public and not validated: NaN or out-of-range
+# values give 1.1.0's unspecified results from `most_deprived` and `predict_motivation`.
+struct BdhBasicNeeds {
+    # Sense of volition and choice (0 = controlled, 1 = autonomous).
+    autonomy: f64;
+    # Sense of effectiveness and mastery (0 = helpless, 1 = competent).
+    competence: f64;
+    # Sense of connection and belonging (0 = isolated, 1 = connected).
+    relatedness: f64;
+}
+
+# Rust's `TaskValue`: the task value components of Eccles' expectancy-value theory, 32 bytes, four f64s in 1.1.0's
+# field order, each 0 to 1.
+struct BdhTaskValue {
+    # How interesting/enjoyable (intrinsic value), 0–1.
+    intrinsic_value: f64;
+    # How important for identity/goals (attainment value), 0–1.
+    attainment_value: f64;
+    # How useful for future plans (utility value), 0–1.
+    utility_value: f64;
+    # Perceived cost of engaging (effort, opportunity cost), 0–1.
+    cost: f64;
+}
+
+# ── self-determination theory ──
+
+impl BdhBasicNeeds {
+    # Rust's `BasicNeeds::satisfaction`: overall need satisfaction, the mean of the three needs. NaN for a null needs
+    # (ADR 0002 row 20).
+    #must_use
+    fn satisfaction(self): f64 {
+        if (self == 0) {
+            var nan: f64 = _BDH_F64_NAN;
+            return nan;
+        }
+        var a: f64 = self.autonomy;
+        var c: f64 = self.competence;
+        var r: f64 = self.relatedness;
+        var s: f64 = a + c + r;
+        s = s / 3.0;
+        return s;
+    }
+
+    # Rust's `BasicNeeds::most_deprived`: the need with the lowest value, ties going to autonomy, then competence. A NaN
+    # compares false, so all-NaN needs, and a null needs (ADR 0002 row 20), give Relatedness.
+    #must_use
+    fn most_deprived(self): i64 {
+        if (self == 0) { return BDH_NEED_TYPE_RELATEDNESS; }
+        var a: f64 = self.autonomy;
+        var c: f64 = self.competence;
+        var r: f64 = self.relatedness;
+        if (a <= c && a <= r) { return BDH_NEED_TYPE_AUTONOMY; }
+        if (c <= r) { return BDH_NEED_TYPE_COMPETENCE; }
+        return BDH_NEED_TYPE_RELATEDNESS;
+    }
+
+    # Appends the needs' serde_json text, `{"autonomy":0.7,"competence":0.5,"relatedness":0.8}`: its three f64 fields
+    # in order, each f64's shortest text, `null` for NaN and ±∞. BDH_ERR_NONE, BDH_ERR_OUT_OF_MEMORY when sb can't grow,
+    # or BDH_ERR_INVALID_PARAMETER for a null needs or builder.
+    #must_use
+    fn to_json(self, sb): i64 {
+        if (self == 0 || sb == 0) { return BDH_ERR_INVALID_PARAMETER; }
+        var a: f64 = self.autonomy;
+        var c: f64 = self.competence;
+        var r: f64 = self.relatedness;
+        var e = _bdh_json_w_key(sb, "autonomy", 1);
+        if (e == BDH_ERR_NONE) { e = _bdh_json_w_f64(sb, a); }
+        if (e == BDH_ERR_NONE) { e = _bdh_json_w_key(sb, "competence", 0); }
+        if (e == BDH_ERR_NONE) { e = _bdh_json_w_f64(sb, c); }
+        if (e == BDH_ERR_NONE) { e = _bdh_json_w_key(sb, "relatedness", 0); }
+        if (e == BDH_ERR_NONE) { e = _bdh_json_w_f64(sb, r); }
+        if (e == BDH_ERR_NONE) { e = _bdh_json_w_lit(sb, "}"); }
+        return e;
+    }
+}
+
+# Rust's `predict_motivation`: the motivation type along the SDT continuum that the needs' mean satisfaction predicts,
+# higher satisfaction giving more autonomous motivation. The cut-offs (0.15, 0.30, 0.45, 0.60, 0.80) are 1.1.0's
+# heuristic banding (SDT publishes none); each band's lower bound belongs to the band. A NaN mean compares false at
+# every cut-off and gives IntrinsicMotivation; so does a null needs (ADR 0002 row 20).
+#must_use
+fn bdh_predict_motivation(needs: *BdhBasicNeeds): i64 {
+    var sat: f64 = BdhBasicNeeds_satisfaction(needs);
+    if (sat < 0.15) { return BDH_MOTIVATION_TYPE_AMOTIVATION; }
+    if (sat < 0.3) { return BDH_MOTIVATION_TYPE_EXTERNAL_REGULATION; }
+    if (sat < 0.45) { return BDH_MOTIVATION_TYPE_INTROJECTED_REGULATION; }
+    if (sat < 0.6) { return BDH_MOTIVATION_TYPE_IDENTIFIED_REGULATION; }
+    if (sat < 0.8) { return BDH_MOTIVATION_TYPE_INTEGRATED_REGULATION; }
+    return BDH_MOTIVATION_TYPE_INTRINSIC_MOTIVATION;
+}
+
+# Rust's `relative_autonomy_index`: the RAI, `2 · intrinsic + identified − introjected − 2 · external`, autonomous forms
+# weighted positive and controlled forms negative; higher is more self-determined. Err(InvalidParameter) for the first
+# score, in argument order, that is not finite. An overflow to ±∞ is returned as is, as in 1.1.0.
+#must_use
+#pure
+fn bdh_relative_autonomy_index(intrinsic: f64, identified: f64, introjected: f64, external: f64): Result {
+    var e = _bdh_validate_finite(intrinsic);
+    if (e == BDH_ERR_NONE) { e = _bdh_validate_finite(identified); }
+    if (e == BDH_ERR_NONE) { e = _bdh_validate_finite(introjected); }
+    if (e == BDH_ERR_NONE) { e = _bdh_validate_finite(external); }
+    if (e != BDH_ERR_NONE) { return Err(e); }
+    var r: f64 = 2.0 * intrinsic + identified - introjected - 2.0 * external;
+    return Ok(r);
+}
+
+# ── expectancy-value theory ──
+
+# Rust's `expectancy_value`: motivation as expectancy × subjective task value (Eccles & Wigfield, 2002); the value may
+# be negative (a net value where cost outweighs benefit), giving avoidance motivation. Err(InvalidParameter) if the
+# expectancy is not finite or outside [0, 1], then if the value is not finite.
+#must_use
+#pure
+fn bdh_expectancy_value(expectancy: f64, value: f64): Result {
+    var e = _bdh_validate_unit(expectancy);
+    if (e == BDH_ERR_NONE) { e = _bdh_validate_finite(value); }
+    if (e != BDH_ERR_NONE) { return Err(e); }
+    var r: f64 = expectancy * value;
+    return Ok(r);
+}
+
+impl BdhTaskValue {
+    # Rust's `TaskValue::net_value`: the net subjective value, `(intrinsic + attainment + utility) / 3 − cost`. NaN for
+    # a null task value (ADR 0002 row 20).
+    #must_use
+    fn net_value(self): f64 {
+        if (self == 0) {
+            var nan: f64 = _BDH_F64_NAN;
+            return nan;
+        }
+        var i: f64 = self.intrinsic_value;
+        var a: f64 = self.attainment_value;
+        var u: f64 = self.utility_value;
+        var c: f64 = self.cost;
+        var s: f64 = i + a + u;
+        s = s / 3.0;
+        var r: f64 = s - c;
+        return r;
+    }
+
+    # Appends the task value's serde_json text, `{"intrinsic_value":0.8,"attainment_value":0.6,…}`: its four f64 fields
+    # in order, each f64's shortest text, `null` for NaN and ±∞. BDH_ERR_NONE, BDH_ERR_OUT_OF_MEMORY when sb can't grow,
+    # or BDH_ERR_INVALID_PARAMETER for a null task value or builder.
+    #must_use
+    fn to_json(self, sb): i64 {
+        if (self == 0 || sb == 0) { return BDH_ERR_INVALID_PARAMETER; }
+        var i: f64 = self.intrinsic_value;
+        var a: f64 = self.attainment_value;
+        var u: f64 = self.utility_value;
+        var c: f64 = self.cost;
+        var e = _bdh_json_w_key(sb, "intrinsic_value", 1);
+        if (e == BDH_ERR_NONE) { e = _bdh_json_w_f64(sb, i); }
+        if (e == BDH_ERR_NONE) { e = _bdh_json_w_key(sb, "attainment_value", 0); }
+        if (e == BDH_ERR_NONE) { e = _bdh_json_w_f64(sb, a); }
+        if (e == BDH_ERR_NONE) { e = _bdh_json_w_key(sb, "utility_value", 0); }
+        if (e == BDH_ERR_NONE) { e = _bdh_json_w_f64(sb, u); }
+        if (e == BDH_ERR_NONE) { e = _bdh_json_w_key(sb, "cost", 0); }
+        if (e == BDH_ERR_NONE) { e = _bdh_json_w_f64(sb, c); }
+        if (e == BDH_ERR_NONE) { e = _bdh_json_w_lit(sb, "}"); }
+        return e;
+    }
+}
+
+# ── flow ──
+
+# Rust's `flow_state`: flow intensity when skill matches challenge (Csikszentmihalyi, 1990), `match · intensity` with
+# `match = 1 − |challenge − skill|` and `intensity = (challenge + skill) / 2`: highest when both are high and well
+# matched. Err(InvalidParameter) if challenge, then skill, is not finite, then if challenge, then skill, is outside
+# [0, 1] (−0 is inside).
+#must_use
+#pure
+fn bdh_flow_state(challenge: f64, skill: f64): Result {
+    var e = _bdh_validate_finite(challenge);
+    if (e == BDH_ERR_NONE) { e = _bdh_validate_finite(skill); }
+    if (e != BDH_ERR_NONE) { return Err(e); }
+    if (challenge < 0.0 || challenge > 1.0) { return Err(BDH_ERR_INVALID_PARAMETER); }
+    if (skill < 0.0 || skill > 1.0) { return Err(BDH_ERR_INVALID_PARAMETER); }
+    var d: f64 = challenge - skill;
+    var ad: f64 = f64_abs(d);
+    var match_factor: f64 = 1.0 - ad;
+    var sum: f64 = challenge + skill;
+    var intensity: f64 = sum / 2.0;
+    var r: f64 = match_factor * intensity;
+    return Ok(r);
+}
+
+# Rust's `classify_flow_channel`: the psychological state of the four-channel model from challenge and skill, each high
+# at 0.5 and above: Flow when both are high, Anxiety for high challenge and low skill, Boredom the reverse, Apathy when
+# both are low. A NaN compares false and counts as low.
+#must_use
+#pure
+fn bdh_classify_flow_channel(challenge: f64, skill: f64): i64 {
+    var hc = 0;
+    var hs = 0;
+    if (challenge >= 0.5) { hc = 1; }
+    if (skill >= 0.5) { hs = 1; }
+    if (hc == 1 && hs == 1) { return BDH_FLOW_CHANNEL_FLOW; }
+    if (hc == 1) { return BDH_FLOW_CHANNEL_ANXIETY; }
+    if (hs == 1) { return BDH_FLOW_CHANNEL_BOREDOM; }
+    return BDH_FLOW_CHANNEL_APATHY;
+}
+
+# ── the goal gradient ──
+
+# Rust's `goal_gradient`: motivation rising as a goal nears (Hull, 1932), `base · (1 + gradient · progress /
+# (1 − progress + 1e-6))`. The hyperbola diverges at the goal; 1e-6 caps the boost at about gradient · 10⁶.
+# Err(InvalidParameter) if progress is not finite, the base or the gradient negative or not finite, in that order, then
+# if progress is outside [0, 1) (−0 is inside).
+#must_use
+#pure
+fn bdh_goal_gradient(progress: f64, base_motivation: f64, gradient: f64): Result {
+    var e = _bdh_validate_finite(progress);
+    if (e == BDH_ERR_NONE) { e = _bdh_validate_non_negative(base_motivation); }
+    if (e == BDH_ERR_NONE) { e = _bdh_validate_non_negative(gradient); }
+    if (e != BDH_ERR_NONE) { return Err(e); }
+    if (progress < 0.0 || progress >= 1.0) { return Err(BDH_ERR_INVALID_PARAMETER); }
+    var num: f64 = gradient * progress;
+    var den: f64 = 1.0 - progress;
+    den = den + 0.000001;
+    var boost: f64 = num / den;
+    var r: f64 = base_motivation * (1.0 + boost);
+    return Ok(r);
+}
+
+# ── JSON (ADR 0004) ──
+
+# A BasicNeeds document's three f64 fields, by serde derive's struct rules, into out, written only when all read.
+#must_use
+fn _bdh_basic_needs_from_doc(doc, out): i64 {
+    var names[24];
+    store64(&names, "autonomy");
+    store64(&names + 8, "competence");
+    store64(&names + 16, "relatedness");
+    var slots[24];
+    var e = _bdh_json_struct(_bdh_json_root(doc), &names, 3, &slots);
+    if (e != BDH_ERR_NONE) { return e; }
+    var vals[24];
+    for (var k = 0; k < 3; k = k + 1) {
+        if (e == BDH_ERR_NONE) { e = _bdh_json_f64(load64(&slots + k * 8), &vals + k * 8); }
+    }
+    if (e != BDH_ERR_NONE) { return e; }
+    _bdh_copy_words(out, &vals, 3);
+    return BDH_ERR_NONE;
+}
+
+# Reads a BasicNeeds document, buf[0, len), into out: the map form (unknown members skipped) or the sequence form of
+# three numbers, each any JSON number (null refused), as serde_json does. BDH_ERR_NONE, BDH_ERR_DESERIALIZE for any
+# document serde_json refuses (ADR 0002 row 16 for bayan's whole-document refusals), BDH_ERR_OUT_OF_MEMORY, or
+# BDH_ERR_INVALID_PARAMETER for a null out, a null buffer with len > 0 or a negative len. out is written only on
+# success.
+#must_use
+fn BdhBasicNeeds_from_json(out: *BdhBasicNeeds, buf, len): i64 {
+    if (out == 0) { return BDH_ERR_INVALID_PARAMETER; }
+    return _bdh_json_decode(buf, len, &_bdh_basic_needs_from_doc, out);
+}
+
+# A TaskValue document's four f64 fields, by serde derive's struct rules, into out, written only when all read.
+#must_use
+fn _bdh_task_value_from_doc(doc, out): i64 {
+    var names[32];
+    store64(&names, "intrinsic_value");
+    store64(&names + 8, "attainment_value");
+    store64(&names + 16, "utility_value");
+    store64(&names + 24, "cost");
+    var slots[32];
+    var e = _bdh_json_struct(_bdh_json_root(doc), &names, 4, &slots);
+    if (e != BDH_ERR_NONE) { return e; }
+    var vals[32];
+    for (var k = 0; k < 4; k = k + 1) {
+        if (e == BDH_ERR_NONE) { e = _bdh_json_f64(load64(&slots + k * 8), &vals + k * 8); }
+    }
+    if (e != BDH_ERR_NONE) { return e; }
+    _bdh_copy_words(out, &vals, 4);
+    return BDH_ERR_NONE;
+}
+
+# Reads a TaskValue document, buf[0, len), into out: the map form (unknown members skipped) or the sequence form of
+# four numbers, each any JSON number (null refused), as serde_json does. BDH_ERR_NONE, BDH_ERR_DESERIALIZE for any
+# document serde_json refuses (ADR 0002 row 16 for bayan's whole-document refusals), BDH_ERR_OUT_OF_MEMORY, or
+# BDH_ERR_INVALID_PARAMETER for a null out, a null buffer with len > 0 or a negative len. out is written only on
+# success.
+#must_use
+fn BdhTaskValue_from_json(out: *BdhTaskValue, buf, len): i64 {
+    if (out == 0) { return BDH_ERR_INVALID_PARAMETER; }
+    return _bdh_json_decode(buf, len, &_bdh_task_value_from_doc, out);
+}
+
+# Appends a NeedType's serde_json text, its unit variant `"Autonomy"`. BDH_ERR_NONE, BDH_ERR_OUT_OF_MEMORY, or
+# BDH_ERR_INVALID_PARAMETER for a value that is no member or a null builder (ADR 0002 row 17).
+#must_use
+fn bdh_need_type_to_json(v, sb): i64 {
+    return _bdh_json_w_enum(sb, bdh_need_type_name(v));
+}
+
+# Reads a NeedType document, buf[0, len): Ok(the member) for `"Name"` or `{"Name":null}`, Err(BDH_ERR_DESERIALIZE) for
+# any document serde_json refuses, Err(BDH_ERR_OUT_OF_MEMORY), or Err(BDH_ERR_INVALID_PARAMETER) for a null buffer with
+# len > 0 or a negative len.
+#must_use
+fn bdh_need_type_from_json(buf, len): Result {
+    var t, v = _bdh_json_read_enum(buf, len, &bdh_need_type_name, _BDH_NEED_TYPE_COUNT);
+    if (is_ok(t) == 0) { return Err(v); }
+    return Ok(v);
+}
+
+# Appends a MotivationType's serde_json text, its unit variant `"IntrinsicMotivation"`. BDH_ERR_NONE,
+# BDH_ERR_OUT_OF_MEMORY, or BDH_ERR_INVALID_PARAMETER for a value that is no member or a null builder (ADR 0002 row 17).
+#must_use
+fn bdh_motivation_type_to_json(v, sb): i64 {
+    return _bdh_json_w_enum(sb, bdh_motivation_type_name(v));
+}
+
+# Reads a MotivationType document, buf[0, len): Ok(the member) for `"Name"` or `{"Name":null}`,
+# Err(BDH_ERR_DESERIALIZE) for any document serde_json refuses, Err(BDH_ERR_OUT_OF_MEMORY), or
+# Err(BDH_ERR_INVALID_PARAMETER) for a null buffer with len > 0 or a negative len.
+#must_use
+fn bdh_motivation_type_from_json(buf, len): Result {
+    var t, v = _bdh_json_read_enum(buf, len, &bdh_motivation_type_name, _BDH_MOTIVATION_TYPE_COUNT);
+    if (is_ok(t) == 0) { return Err(v); }
+    return Ok(v);
+}
+
+# Appends a FlowChannel's serde_json text, its unit variant `"Flow"`. BDH_ERR_NONE, BDH_ERR_OUT_OF_MEMORY, or
+# BDH_ERR_INVALID_PARAMETER for a value that is no member or a null builder (ADR 0002 row 17).
+#must_use
+fn bdh_flow_channel_to_json(v, sb): i64 {
+    return _bdh_json_w_enum(sb, bdh_flow_channel_name(v));
+}
+
+# Reads a FlowChannel document, buf[0, len): Ok(the member) for `"Name"` or `{"Name":null}`, Err(BDH_ERR_DESERIALIZE)
+# for any document serde_json refuses, Err(BDH_ERR_OUT_OF_MEMORY), or Err(BDH_ERR_INVALID_PARAMETER) for a null buffer
+# with len > 0 or a negative len.
+#must_use
+fn bdh_flow_channel_from_json(buf, len): Result {
+    var t, v = _bdh_json_read_enum(buf, len, &bdh_flow_channel_name, _BDH_FLOW_CHANNEL_COUNT);
+    if (is_ok(t) == 0) { return Err(v); }
+    return Ok(v);
+}

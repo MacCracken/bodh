@@ -1,0 +1,337 @@
+# motivation.tcyr — Rust 1.1.0's src/motivation.rs tests, carried over (port plan M5 part 3), and the port's own checks
+# of what Cyrius adds: BasicNeeds and TaskValue by pointer, a null one read as NaN fields (ADR 0002 row 20), members
+# that are no member (row 17), and the five JSON codecs.
+#
+# Each 1.1.0 test is a group named `motivation::<its Rust name>`, with its own reference values and tolerances. Where
+# 1.1.0 asserts `is_err()`, the group asserts the variant its doc comment names. The golden rows
+# (tests/golden/motivation.tsv) pin every result's bits.
+
+include "tests/lib.cyr"
+include "tests/ulp.cyr"
+
+# 1 if |a - b| < tol.
+#must_use
+fn _t_close(a: f64, b: f64, tol: f64): i64 {
+    var d: f64 = a - b;
+    var ad: f64 = f64_abs(d);
+    if (ad < tol) { return 1; }
+    return 0;
+}
+
+# The f64 with the given bits.
+#must_use
+fn _t_f(bits): f64 {
+    var x: f64 = 0.0;
+    store64(&x, bits);
+    return x;
+}
+
+# The Ok value of a Result known to succeed (NaN otherwise, which fails any comparison).
+#must_use
+fn _t_val(t, v): f64 {
+    if (is_ok(t) == 0) {
+        var nan: f64 = _BDH_F64_NAN;
+        return nan;
+    }
+    var x: f64 = v;
+    return x;
+}
+
+# 1 when the Result is Err(code).
+#must_use
+fn _t_err(t, v, code): i64 {
+    if (is_ok(t) == 1) { return 0; }
+    if (v == code) { return 1; }
+    return 0;
+}
+
+# predict_motivation of needs (a, c, r).
+#must_use
+fn _t_pm(a: f64, c: f64, r: f64): i64 {
+    var n: BdhBasicNeeds = BdhBasicNeeds { 0.0, 0.0, 0.0 };
+    n.autonomy = a;
+    n.competence = c;
+    n.relatedness = r;
+    return bdh_predict_motivation(&n);
+}
+
+#must_use
+fn _t_ev(e: f64, v: f64): f64 {
+    var t, x = bdh_expectancy_value(e, v);
+    return _t_val(t, x);
+}
+
+#must_use
+fn _t_fs(c: f64, s: f64): f64 {
+    var t, x = bdh_flow_state(c, s);
+    return _t_val(t, x);
+}
+
+#must_use
+fn _t_gg(p: f64, b: f64, g: f64): f64 {
+    var t, x = bdh_goal_gradient(p, b, g);
+    return _t_val(t, x);
+}
+
+#must_use
+fn _t_rai(a: f64, b: f64, c: f64, d: f64): f64 {
+    var t, x = bdh_relative_autonomy_index(a, b, c, d);
+    return _t_val(t, x);
+}
+
+# 1 when an enum member survives its JSON text, through the module's codec pair (0 NeedType, 1 MotivationType, 2
+# FlowChannel): written, read back, the same member.
+#must_use
+fn _t_enum_roundtrip(m, sb, kind): i64 {
+    store64(sb + 8, 0);
+    var e = BDH_ERR_NONE;
+    if (kind == 0) { e = bdh_need_type_to_json(m, sb); }
+    if (kind == 1) { e = bdh_motivation_type_to_json(m, sb); }
+    if (kind == 2) { e = bdh_flow_channel_to_json(m, sb); }
+    if (e != BDH_ERR_NONE) { return 0; }
+    var p = load64(sb);
+    var n = load64(sb + 8);
+    var t = 0;
+    var v = 0;
+    if (kind == 0) {
+        var t0, v0 = bdh_need_type_from_json(p, n);
+        t = t0;
+        v = v0;
+    }
+    if (kind == 1) {
+        var t1, v1 = bdh_motivation_type_from_json(p, n);
+        t = t1;
+        v = v1;
+    }
+    if (kind == 2) {
+        var t2, v2 = bdh_flow_channel_from_json(p, n);
+        t = t2;
+        v = v2;
+    }
+    if (is_ok(t) == 1 && v == m) { return 1; }
+    return 0;
+}
+
+# Runs 1.1.0's motivation.rs tests on the port.
+fn main(): i64 {
+    alloc_init();
+    var t10: f64 = _t_f(0x3DDB7CDFD9D7BDBB);         # 1e-10
+    var t12: f64 = _t_f(0x3D719799812DEA11);         # 1e-12
+    var bad = BDH_ERR_INVALID_PARAMETER;
+    var sb = str_builder_new();
+    var nan: f64 = _BDH_F64_NAN;
+    var needs: BdhBasicNeeds = BdhBasicNeeds { 0.8, 0.6, 0.7 };
+    var tv: BdhTaskValue = BdhTaskValue { 0.8, 0.6, 0.4, 0.3 };
+
+    test_group("motivation::test_needs_satisfaction");
+    var sat: f64 = needs.satisfaction();
+    assert(_t_close(sat, 0.7, t10) == 1, "mean of (0.8, 0.6, 0.7): 0.7");
+
+    test_group("motivation::test_most_deprived");
+    var dep: BdhBasicNeeds = BdhBasicNeeds { 0.9, 0.2, 0.5 };
+    assert_eq(dep.most_deprived(), BDH_NEED_TYPE_COMPETENCE, "competence 0.2 is the lowest");
+
+    test_group("motivation::test_predict_motivation_intrinsic");
+    assert_eq(_t_pm(0.9, 0.9, 0.9), BDH_MOTIVATION_TYPE_INTRINSIC_MOTIVATION, "all 0.9: intrinsic");
+
+    test_group("motivation::test_predict_motivation_amotivation");
+    assert_eq(_t_pm(0.05, 0.05, 0.05), BDH_MOTIVATION_TYPE_AMOTIVATION, "all 0.05: amotivation");
+
+    test_group("motivation::test_predict_motivation_ordering");
+    assert(BDH_MOTIVATION_TYPE_INTRINSIC_MOTIVATION > BDH_MOTIVATION_TYPE_EXTERNAL_REGULATION, "intrinsic > external");
+    assert(BDH_MOTIVATION_TYPE_IDENTIFIED_REGULATION > BDH_MOTIVATION_TYPE_INTROJECTED_REGULATION,
+      "identified > introjected");
+
+    test_group("motivation::test_relative_autonomy_index");
+    var r1: f64 = _t_rai(5.0, 4.0, 2.0, 1.0);
+    var r2: f64 = _t_rai(1.0, 2.0, 4.0, 5.0);
+    assert(r1 > 0.0, "high intrinsic, low external: positive");
+    assert(r2 < 0.0, "low intrinsic, high external: negative");
+
+    test_group("motivation::test_rai_known_value");
+    var r7: f64 = _t_rai(3.0, 2.0, 1.0, 0.0);
+    assert(_t_close(r7, 7.0, t10) == 1, "2·3 + 2 − 1 − 0 = 7");
+
+    test_group("motivation::test_expectancy_value_basic");
+    var e8: f64 = _t_ev(0.8, 10.0);
+    assert(_t_close(e8, 8.0, t10) == 1, "0.8 × 10 = 8");
+
+    test_group("motivation::test_expectancy_value_zero");
+    var e0: f64 = _t_ev(0.0, 10.0);
+    var e0a: f64 = f64_abs(e0);
+    assert(e0a < t10, "no expectancy: 0");
+
+    test_group("motivation::test_task_value_net");
+    var nv: f64 = tv.net_value();
+    assert(_t_close(nv, 0.3, t10) == 1, "(0.8 + 0.6 + 0.4) / 3 − 0.3 = 0.3");
+
+    test_group("motivation::test_task_value_high_cost");
+    var hc: BdhTaskValue = BdhTaskValue { 0.3, 0.3, 0.3, 0.8 };
+    var hn: f64 = hc.net_value();
+    assert(hn < 0.0, "cost outweighs value");
+
+    test_group("motivation::test_flow_peak");
+    var fp: f64 = _t_fs(0.9, 0.9);
+    assert(fp > 0.8, "matched at a high level: > 0.8");
+
+    test_group("motivation::test_flow_mismatch_reduces");
+    var fm: f64 = _t_fs(0.8, 0.8);
+    var fx: f64 = _t_fs(0.8, 0.2);
+    assert(fm > fx, "a mismatch reduces flow");
+
+    test_group("motivation::test_flow_low_both");
+    var fl: f64 = _t_fs(0.1, 0.1);
+    assert(fl < 0.2, "matched but low: < 0.2");
+
+    test_group("motivation::test_flow_invalid");
+    var a1, a2 = bdh_flow_state(-0.1, 0.5);
+    assert(_t_err(a1, a2, bad) == 1, "challenge −0.1: InvalidParameter");
+    var a3, a4 = bdh_flow_state(0.5, 1.5);
+    assert(_t_err(a3, a4, bad) == 1, "skill 1.5: InvalidParameter");
+
+    test_group("motivation::test_classify_flow_channel");
+    assert_eq(bdh_classify_flow_channel(0.8, 0.8), BDH_FLOW_CHANNEL_FLOW, "high, high: flow");
+    assert_eq(bdh_classify_flow_channel(0.8, 0.2), BDH_FLOW_CHANNEL_ANXIETY, "high, low: anxiety");
+    assert_eq(bdh_classify_flow_channel(0.2, 0.8), BDH_FLOW_CHANNEL_BOREDOM, "low, high: boredom");
+    assert_eq(bdh_classify_flow_channel(0.2, 0.2), BDH_FLOW_CHANNEL_APATHY, "low, low: apathy");
+
+    test_group("motivation::test_goal_gradient_increases");
+    var ge: f64 = _t_gg(0.2, 1.0, 1.0);
+    var gl: f64 = _t_gg(0.8, 1.0, 1.0);
+    assert(gl > ge, "rises toward the goal");
+
+    test_group("motivation::test_goal_gradient_zero_progress");
+    var g0: f64 = _t_gg(0.0, 1.0, 1.0);
+    assert(_t_close(g0, 1.0, 0.01) == 1, "about the base at the start");
+
+    test_group("motivation::test_goal_gradient_invalid");
+    var b1, b2 = bdh_goal_gradient(1.0, 1.0, 1.0);
+    assert(_t_err(b1, b2, bad) == 1, "progress 1 is excluded");
+    var b3, b4 = bdh_goal_gradient(-0.1, 1.0, 1.0);
+    assert(_t_err(b3, b4, bad) == 1, "progress −0.1");
+
+    test_group("motivation::test_expectancy_value_known");
+    var e56: f64 = _t_ev(0.7, 8.0);
+    assert(_t_close(e56, 5.6, t10) == 1, "0.7 × 8 = 5.6");
+
+    test_group("motivation::test_flow_state_known_value");
+    var f56: f64 = _t_fs(0.8, 0.6);
+    assert(_t_close(f56, 0.56, t10) == 1, "0.8 × 0.7 = 0.56");
+
+    test_group("motivation::test_basic_needs_serde_roundtrip");
+    var n1: BdhBasicNeeds = BdhBasicNeeds { 0.7, 0.5, 0.8 };
+    var n2: BdhBasicNeeds = BdhBasicNeeds { 0.0, 0.0, 0.0 };
+    store64(sb + 8, 0);
+    assert_eq(n1.to_json(sb), BDH_ERR_NONE, "to_string writes");
+    assert_eq(BdhBasicNeeds_from_json(&n2, load64(sb), load64(sb + 8)), BDH_ERR_NONE, "from_str reads");
+    assert(memeq(&n1, &n2, 24) == 1, "the same needs");
+
+    test_group("motivation::test_need_type_serde_roundtrip");
+    var all0 = 1;
+    for (var k0 = 0; k0 < _BDH_NEED_TYPE_COUNT; k0 = k0 + 1) {
+        if (_t_enum_roundtrip(k0, sb, 0) == 0) { all0 = 0; }
+    }
+    assert(all0 == 1, "every NeedType survives to_string and from_str");
+
+    test_group("motivation::test_motivation_type_serde_roundtrip");
+    var all1 = 1;
+    for (var k1 = 0; k1 < _BDH_MOTIVATION_TYPE_COUNT; k1 = k1 + 1) {
+        if (_t_enum_roundtrip(k1, sb, 1) == 0) { all1 = 0; }
+    }
+    assert(all1 == 1, "every MotivationType survives to_string and from_str");
+
+    test_group("motivation::test_task_value_serde_roundtrip");
+    var tv2: BdhTaskValue = BdhTaskValue { 0.8, 0.6, 0.4, 0.2 };
+    var tv3: BdhTaskValue = BdhTaskValue { 0.0, 0.0, 0.0, 0.0 };
+    store64(sb + 8, 0);
+    assert_eq(tv2.to_json(sb), BDH_ERR_NONE, "to_string writes");
+    assert_eq(BdhTaskValue_from_json(&tv3, load64(sb), load64(sb + 8)), BDH_ERR_NONE, "from_str reads");
+    assert(memeq(&tv2, &tv3, 32) == 1, "the same task value");
+
+    test_group("motivation::test_predict_motivation_band_boundaries");
+    assert_eq(_t_pm(0.14, 0.14, 0.14), BDH_MOTIVATION_TYPE_AMOTIVATION, "0.14: amotivation");
+    assert_eq(_t_pm(0.15, 0.15, 0.15), BDH_MOTIVATION_TYPE_EXTERNAL_REGULATION, "0.15: external");
+    assert_eq(_t_pm(0.30, 0.30, 0.30), BDH_MOTIVATION_TYPE_INTROJECTED_REGULATION, "0.30: introjected");
+    assert_eq(_t_pm(0.45, 0.45, 0.45), BDH_MOTIVATION_TYPE_IDENTIFIED_REGULATION, "0.45: identified");
+    assert_eq(_t_pm(0.60, 0.60, 0.60), BDH_MOTIVATION_TYPE_INTEGRATED_REGULATION, "0.60: integrated");
+    assert_eq(_t_pm(0.80, 0.80, 0.80), BDH_MOTIVATION_TYPE_INTRINSIC_MOTIVATION, "0.80: intrinsic");
+    assert(BDH_MOTIVATION_TYPE_AMOTIVATION < BDH_MOTIVATION_TYPE_INTRINSIC_MOTIVATION, "Ord: least to most");
+
+    test_group("motivation::test_expectancy_value_and_goal_gradient_validation");
+    var v1, v2 = bdh_expectancy_value(-0.5, -2.0);
+    assert(_t_err(v1, v2, bad) == 1, "expectancy −0.5: refused, not +1");
+    var em: f64 = _t_ev(0.5, -2.0);
+    var emp: f64 = em + 1.0;
+    var empa: f64 = f64_abs(emp);
+    assert(empa < t12, "0.5 × −2 = −1");
+    var v3, v4 = bdh_goal_gradient(0.9, 1.0, -1.0);
+    assert(_t_err(v3, v4, bad) == 1, "a negative gradient");
+    var v5, v6 = bdh_goal_gradient(0.5, -1.0, 1.0);
+    assert(_t_err(v5, v6, bad) == 1, "a negative base");
+    var gh: f64 = _t_gg(0.5, 1.0, 1.0);
+    var den: f64 = 0.5 + 0.000001;
+    var q: f64 = 0.5 / den;
+    var want: f64 = 1.0 + q;
+    assert(_t_close(gh, want, t12) == 1, "1 + 0.5 / (0.5 + 1e-6)");
+
+    test_group("motivation::test_flow_channel_serde_roundtrip");
+    var all2 = 1;
+    for (var k2 = 0; k2 < _BDH_FLOW_CHANNEL_COUNT; k2 = k2 + 1) {
+        if (_t_enum_roundtrip(k2, sb, 2) == 0) { all2 = 0; }
+    }
+    assert(all2 == 1, "every FlowChannel survives to_string and from_str");
+
+    # ── the port's own checks ──
+
+    test_group("motivation: null structs read as NaN fields (ADR 0002 row 20)");
+    var sn: f64 = BdhBasicNeeds_satisfaction(0);
+    assert(sn != sn, "satisfaction of a null needs: NaN");
+    assert_eq(BdhBasicNeeds_most_deprived(0), BDH_NEED_TYPE_RELATEDNESS, "most_deprived of a null needs: Relatedness");
+    assert_eq(bdh_predict_motivation(0), BDH_MOTIVATION_TYPE_INTRINSIC_MOTIVATION,
+      "predict_motivation of a null needs: IntrinsicMotivation");
+    var nn: BdhBasicNeeds = BdhBasicNeeds { 0.0, 0.0, 0.0 };
+    nn.autonomy = nan;
+    nn.competence = nan;
+    nn.relatedness = nan;
+    assert_eq(nn.most_deprived(), BDH_NEED_TYPE_RELATEDNESS, "as all-NaN needs give in 1.1.0");
+    assert_eq(bdh_predict_motivation(&nn), BDH_MOTIVATION_TYPE_INTRINSIC_MOTIVATION, "likewise");
+    var tn: f64 = BdhTaskValue_net_value(0);
+    assert(tn != tn, "net_value of a null task value: NaN");
+
+    test_group("motivation: the edges 1.1.0's code fixes");
+    var tie: BdhBasicNeeds = BdhBasicNeeds { 0.5, 0.5, 0.5 };
+    assert_eq(tie.most_deprived(), BDH_NEED_TYPE_AUTONOMY, "a three-way tie goes to autonomy");
+    var tie2: BdhBasicNeeds = BdhBasicNeeds { 0.9, 0.5, 0.5 };
+    assert_eq(tie2.most_deprived(), BDH_NEED_TYPE_COMPETENCE, "then to competence");
+    assert_eq(bdh_classify_flow_channel(0.5, 0.5), BDH_FLOW_CHANNEL_FLOW, "exactly 0.5 counts as high");
+    assert_eq(bdh_classify_flow_channel(nan, 0.9), BDH_FLOW_CHANNEL_BOREDOM, "a NaN challenge counts as low");
+    var mz: f64 = -0.0;
+    var fz: f64 = _t_fs(mz, 0.0);
+    assert(fz == 0.0, "challenge −0 is inside [0, 1]");
+    var almost: f64 = _t_f(0x3FEFFFFFFFFFFFFF);     # 1 − 2^-53
+    var gmax: f64 = _t_gg(almost, 1.0, 1.0);
+    assert(gmax > 900000.0 && gmax < 1000001.0, "the 1e-6 caps the boost near the goal");
+    var w1, w2 = bdh_relative_autonomy_index(1.0, nan, 1.0, 1.0);
+    assert(_t_err(w1, w2, bad) == 1, "a NaN score");
+
+    test_group("motivation: the documents (ADR 0002 row 17)");
+    store64(sb + 8, 0);
+    assert_eq(bdh_need_type_to_json(3, sb), bad, "to_json of a value that is no member");
+    assert_eq(bdh_motivation_type_to_json(6, sb), bad, "and for MotivationType");
+    assert_eq(bdh_flow_channel_to_json(0 - 1, sb), bad, "and for FlowChannel");
+    assert_eq(load64(sb + 8), 0, "and writes nothing");
+    var j1 = "{\"IntegratedRegulation\":null}";
+    var q1, q2 = bdh_motivation_type_from_json(j1, strlen(j1));
+    assert(is_ok(q1) == 1 && q2 == BDH_MOTIVATION_TYPE_INTEGRATED_REGULATION, "the map form");
+    var j2 = "[1,2,3,4]";
+    assert_eq(BdhTaskValue_from_json(&tv3, j2, strlen(j2)), BDH_ERR_NONE, "the sequence form");
+    var j3 = "{\"autonomy\":1,\"competence\":2}";
+    assert_eq(BdhBasicNeeds_from_json(&n2, j3, strlen(j3)), BDH_ERR_DESERIALIZE, "a missing field");
+    assert_eq(_bdh_scratch_claimed(), 0, "no work-table slot left claimed");
+
+    return assert_summary();
+}
+
+var exit_code = main();
+if (exit_code > 0) { exit_code = 1; }
+sys_exit_group(exit_code);

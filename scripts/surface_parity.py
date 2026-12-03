@@ -27,7 +27,7 @@ SRC = ROOT / "src"
 # The modules ported so far, in the plan's order. A milestone adds its modules here with their SURFACE entries.
 # math.rs has no public item (its shims are crate-private); it is listed so the table shows it.
 PORTED = ["error", "math", "psychophysics", "learning", "decision", "irt", "bridge", "cognition", "memory", "attention",
-          "bayesian", "perception", "psychometrics", "emotion", "stress"]
+          "bayesian", "perception", "psychometrics", "emotion", "stress", "motivation"]
 # Modules in progress, part by part: an item without a SURFACE entry is listed as pending, not failed, until the
 # module moves to PORTED at its milestone's gate.
 PARTIAL = {}
@@ -296,6 +296,47 @@ SURFACE = {
     "stress::resource_depletion": ["fn bdh_resource_depletion"],
     "stress::stress_performance": ["fn bdh_stress_performance"],
     "stress::burnout_risk": ["fn bdh_burnout_risk"],
+    # motivation.rs (M5 part 3; NeedType, MotivationType and FlowChannel generated into src/motivation_data.cyr;
+    # BasicNeeds and TaskValue by pointer, a null one read as NaN fields, ADR 0002 row 20)
+    "motivation::BasicNeeds": ["struct BdhBasicNeeds"],
+    "motivation::BasicNeeds.satisfaction": ["method BdhBasicNeeds.satisfaction"],
+    "motivation::BasicNeeds.most_deprived": ["method BdhBasicNeeds.most_deprived"],
+    "motivation::BasicNeeds#Debug": "plan D11: not carried",
+    "motivation::BasicNeeds#Clone": "a struct copy (24 bytes) clones it (Copy likewise)",
+    "motivation::BasicNeeds#PartialEq": "fields compared; `memeq` on the 24 bytes where none is NaN or ±0",
+    "motivation::BasicNeeds#Serialize": ["method BdhBasicNeeds.to_json"],
+    "motivation::BasicNeeds#Deserialize": ["fn BdhBasicNeeds_from_json"],
+    "motivation::NeedType": ["enum BdhNeedType", "fn bdh_need_type_name"],
+    "motivation::NeedType#Debug": "plan D11: not carried; bdh_need_type_name gives the name",
+    "motivation::NeedType#Clone": "a member is a word: copying it clones it (Copy likewise)",
+    "motivation::NeedType#PartialEq": "members compare as integers (`==`; Eq likewise)",
+    "motivation::NeedType#Serialize": ["fn bdh_need_type_to_json"],
+    "motivation::NeedType#Deserialize": ["fn bdh_need_type_from_json"],
+    "motivation::MotivationType": ["enum BdhMotivationType", "fn bdh_motivation_type_name"],
+    "motivation::MotivationType#Debug": "plan D11: not carried; bdh_motivation_type_name gives the name",
+    "motivation::MotivationType#Clone": "a member is a word: copying it clones it (Copy likewise)",
+    "motivation::MotivationType#PartialEq": "members compare as integers (`==`; Eq, and Ord in declaration order)",
+    "motivation::MotivationType#Serialize": ["fn bdh_motivation_type_to_json"],
+    "motivation::MotivationType#Deserialize": ["fn bdh_motivation_type_from_json"],
+    "motivation::predict_motivation": ["fn bdh_predict_motivation"],
+    "motivation::relative_autonomy_index": ["fn bdh_relative_autonomy_index"],
+    "motivation::expectancy_value": ["fn bdh_expectancy_value"],
+    "motivation::TaskValue": ["struct BdhTaskValue"],
+    "motivation::TaskValue.net_value": ["method BdhTaskValue.net_value"],
+    "motivation::TaskValue#Debug": "plan D11: not carried",
+    "motivation::TaskValue#Clone": "a struct copy (32 bytes) clones it (Copy likewise)",
+    "motivation::TaskValue#PartialEq": "fields compared; `memeq` on the 32 bytes where none is NaN or ±0",
+    "motivation::TaskValue#Serialize": ["method BdhTaskValue.to_json"],
+    "motivation::TaskValue#Deserialize": ["fn BdhTaskValue_from_json"],
+    "motivation::flow_state": ["fn bdh_flow_state"],
+    "motivation::FlowChannel": ["enum BdhFlowChannel", "fn bdh_flow_channel_name"],
+    "motivation::FlowChannel#Debug": "plan D11: not carried; bdh_flow_channel_name gives the name",
+    "motivation::FlowChannel#Clone": "a member is a word: copying it clones it (Copy likewise)",
+    "motivation::FlowChannel#PartialEq": "members compare as integers (`==`; Eq likewise)",
+    "motivation::FlowChannel#Serialize": ["fn bdh_flow_channel_to_json"],
+    "motivation::FlowChannel#Deserialize": ["fn bdh_flow_channel_from_json"],
+    "motivation::classify_flow_channel": ["fn bdh_classify_flow_channel"],
+    "motivation::goal_gradient": ["fn bdh_goal_gradient"],
 }
 
 DERIVES = {"Debug", "Clone", "PartialEq", "Serialize", "Deserialize", "Error"}
