@@ -27,7 +27,7 @@ SRC = ROOT / "src"
 # The modules ported so far, in the plan's order. A milestone adds its modules here with their SURFACE entries.
 # math.rs has no public item (its shims are crate-private); it is listed so the table shows it.
 PORTED = ["error", "math", "psychophysics", "learning", "decision", "irt", "bridge", "cognition", "memory", "attention",
-          "bayesian", "perception", "psychometrics", "emotion"]
+          "bayesian", "perception", "psychometrics", "emotion", "stress"]
 # Modules in progress, part by part: an item without a SURFACE entry is listed as pending, not failed, until the
 # module moves to PORTED at its milestone's gate.
 PARTIAL = {}
@@ -210,7 +210,7 @@ SURFACE = {
     "psychometrics::ItemResponse": ["struct BdhItemResponse"],
     "psychometrics::ItemResponse#Debug": "plan D11: not carried",
     "psychometrics::ItemResponse#Clone": "a struct copy (8 bytes) clones it",
-    "psychometrics::ItemResponse#PartialEq": "the tests compare fields; `memeq` on the 8 bytes where no score is NaN or ±0",
+    "psychometrics::ItemResponse#PartialEq": "fields compared; `memeq` on the 8 bytes where none is NaN or ±0",
     "psychometrics::ItemResponse#Serialize": ["method BdhItemResponse.to_json"],
     "psychometrics::ItemResponse#Deserialize": ["fn BdhItemResponse_from_json"],
     "psychometrics::BigFiveDimension": ["enum BdhBigFiveDimension", "fn bdh_big_five_dimension_name"],
@@ -225,7 +225,7 @@ SURFACE = {
     "psychometrics::BigFiveProfile": ["struct BdhBigFiveProfile"],
     "psychometrics::BigFiveProfile#Debug": "plan D11: not carried",
     "psychometrics::BigFiveProfile#Clone": "a struct copy (40 bytes) clones it (Copy likewise)",
-    "psychometrics::BigFiveProfile#PartialEq": "the tests compare fields; `memeq` on the 40 bytes where no score is NaN or ±0",
+    "psychometrics::BigFiveProfile#PartialEq": "fields compared; `memeq` on the 40 bytes where none is NaN or ±0",
     "psychometrics::BigFiveProfile#Serialize": ["method BdhBigFiveProfile.to_json"],
     "psychometrics::BigFiveProfile#Deserialize": ["fn BdhBigFiveProfile_from_json"],
     "psychometrics::score_dimension": ["fn bdh_score_dimension"],
@@ -256,7 +256,7 @@ SURFACE = {
     "emotion::AppraisalDimensions": ["struct BdhAppraisalDimensions"],
     "emotion::AppraisalDimensions#Debug": "plan D11: not carried",
     "emotion::AppraisalDimensions#Clone": "a struct copy (40 bytes) clones it (Copy likewise)",
-    "emotion::AppraisalDimensions#PartialEq": "the tests compare fields; `memeq` on the 40 bytes where no field is NaN or ±0",
+    "emotion::AppraisalDimensions#PartialEq": "fields compared; `memeq` on the 40 bytes where none is NaN or ±0",
     "emotion::AppraisalDimensions#Serialize": ["method BdhAppraisalDimensions.to_json"],
     "emotion::AppraisalDimensions#Deserialize": ["fn BdhAppraisalDimensions_from_json"],
     "emotion::appraise": ["fn bdh_appraise"],
@@ -270,6 +270,32 @@ SURFACE = {
     "emotion::regulate": ["fn bdh_regulate"],
     "emotion::yerkes_dodson": ["fn bdh_yerkes_dodson"],
     "emotion::mood_congruent_bias": ["fn bdh_mood_congruent_bias"],
+    # stress.rs (M5 part 2; PrimaryAppraisal, CopingStrategy, the threat levels and the effectiveness table generated
+    # into src/stress_data.cyr; the SecondaryAppraisal by pointer, ADR 0002 row 20)
+    "stress::PrimaryAppraisal": ["enum BdhPrimaryAppraisal", "fn bdh_primary_appraisal_name"],
+    "stress::PrimaryAppraisal#Debug": "plan D11: not carried; bdh_primary_appraisal_name gives the name",
+    "stress::PrimaryAppraisal#Clone": "a member is a word: copying it clones it (Copy likewise)",
+    "stress::PrimaryAppraisal#PartialEq": "members compare as integers (`==`; Eq likewise)",
+    "stress::PrimaryAppraisal#Serialize": ["fn bdh_primary_appraisal_to_json"],
+    "stress::PrimaryAppraisal#Deserialize": ["fn bdh_primary_appraisal_from_json"],
+    "stress::SecondaryAppraisal": ["struct BdhSecondaryAppraisal"],
+    "stress::SecondaryAppraisal#Debug": "plan D11: not carried",
+    "stress::SecondaryAppraisal#Clone": "a struct copy (24 bytes) clones it (Copy likewise)",
+    "stress::SecondaryAppraisal#PartialEq": "fields compared; `memeq` on the 24 bytes where none is NaN or ±0",
+    "stress::SecondaryAppraisal#Serialize": ["method BdhSecondaryAppraisal.to_json"],
+    "stress::SecondaryAppraisal#Deserialize": ["fn BdhSecondaryAppraisal_from_json"],
+    "stress::stress_intensity": ["fn bdh_stress_intensity"],
+    "stress::CopingStrategy": ["enum BdhCopingStrategy", "fn bdh_coping_strategy_name"],
+    "stress::CopingStrategy.average_effectiveness": ["fn bdh_coping_strategy_average_effectiveness"],
+    "stress::CopingStrategy#Debug": "plan D11: not carried; bdh_coping_strategy_name gives the name",
+    "stress::CopingStrategy#Clone": "a member is a word: copying it clones it (Copy likewise)",
+    "stress::CopingStrategy#PartialEq": "members compare as integers (`==`; Eq likewise)",
+    "stress::CopingStrategy#Serialize": ["fn bdh_coping_strategy_to_json"],
+    "stress::CopingStrategy#Deserialize": ["fn bdh_coping_strategy_from_json"],
+    "stress::coping_effectiveness": ["fn bdh_coping_effectiveness"],
+    "stress::resource_depletion": ["fn bdh_resource_depletion"],
+    "stress::stress_performance": ["fn bdh_stress_performance"],
+    "stress::burnout_risk": ["fn bdh_burnout_risk"],
 }
 
 DERIVES = {"Debug", "Clone", "PartialEq", "Serialize", "Deserialize", "Error"}

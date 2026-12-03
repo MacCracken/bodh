@@ -61,9 +61,9 @@ Rust.
 | `social/asch_conformity` | M5 | 8.80 | — | — |
 | `social/social_impact` | M5 | 15.04 | — | — |
 | `social/social_impact_diffusion` | M5 | 14.93 | — | — |
-| `stress/burnout_risk` | M5 | 7.46 | — | — |
-| `stress/resource_depletion` | M5 | 7.84 | — | — |
-| `stress/stress_intensity` | M5 | 2.48 | — | — |
+| `stress/burnout_risk` | M5 | 7.46 | 78 | 10.5× |
+| `stress/resource_depletion` | M5 | 7.84 | 83 | 10.6× |
+| `stress/stress_intensity` | M5 | 2.48 | 38 | 15.3× |
 
 ## Notes by part
 
@@ -132,3 +132,10 @@ Rust.
   (`_BDH_BASIC_EMOTION_CANONICAL_AFFECT_<MEMBER>_<FIELD>`) take 39 ns (41 ns against 90 measured in alternation), the
   same rows. `appraise` (30 ns) writes the caller's `out`; `yerkes_dodson` (21 ns) is three validators and five
   operations. **40 of 48 twins so far.**
+- **M5 part 2, stress** (2026-12-03): 3 of 3 twins, 10.5–15.3× Rust, at a load average of 4. `burnout_risk` (78 ns)
+  and `resource_depletion` (83 ns) are each one correctly rounded `exp`. `stress_intensity` (38 ns, 15.3×) has the
+  highest ratio of the arithmetic twins: three validators, the threat table and three `_bdh_clamp` calls around four
+  operations, where Rust inlines everything into 2.48 ns. The clamps written inline as two comparisons each measured
+  30 ns against 37 in alternation and were not taken: every module keeps one clamp, `_bdh_clamp`, which the
+  toolchain's `#inline` declines (a body with control flow), so a faster clamp belongs in that helper, for every
+  caller. **43 of 48 twins so far.**

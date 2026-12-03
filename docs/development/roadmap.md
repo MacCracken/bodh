@@ -49,6 +49,11 @@ Milestones (plan §7):
     a prior of 10⁻²⁶⁶, and 164 ulp on 1.1.0's own there-and-back chains (an absolute 10⁻¹⁴ at ½). The odds form
     keeps the relative precision: `O · LR^c` on a correctly rounded pow, and the chain's product kept as a mantissa
     and a binary exponent instead of falling back to logs.
+  - stress near a zero exposure. `burnout_risk`'s `1 − e^(−x)` cancels for a small exposure x, though the risk
+    itself, ≈ x, is well-conditioned: up to 2.7·10⁴ ulp in a study's range, and every bit lost below 2⁻⁵³ (the risk
+    rounds to 0). The fix is `−expm1(−x)`, with a correctly rounded expm1. `resource_depletion` takes exp of the
+    rounded product `rate · stress · duration`, up to 72 ulp in a study's range (the Ebbinghaus pattern above; the fix
+    is the product kept exact into exp).
 - **Later:** the candidate additions below, each on the oracle from day one.
 
 ## v1.0 Criteria (met)

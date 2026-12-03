@@ -229,6 +229,22 @@ functional spec, frozen in `rust-old/`; the oracle is Python with MPFR, and no R
     247,106 rows ok and 888 accepted on three targets.
   - **Tests:** all 30 of emotion.rs's tests are carried in `tests/emotion.tcyr`, and the fuzz harness reads Affect,
     AppraisalDimensions, BasicEmotion and RegulationStrategy.
+- M5 part 2: stress.
+  - **Module:** `src/stress.cyr` ports Lazarus & Folkman's `stress_intensity` (`BdhSecondaryAppraisal`, by pointer),
+    `coping_effectiveness` with its goodness-of-fit crossover at controllability 0.5, Hobfoll's `resource_depletion`
+    and `burnout_risk` on the correctly rounded exp, and `stress_performance`, with JSON for the struct.
+    `src/stress_data.cyr` holds `BdhPrimaryAppraisal` and `BdhCopingStrategy`, generated, with their JSON codecs, the
+    average effectiveness table and the threat levels.
+  - **Generated tables:** a `let <binding> = match <var> { … }` table inside a free function (`stress_intensity`'s
+    threat levels) is now read from the source and generated.
+  - **Divergence rows:** none new; [ADR 0002](docs/adr/0002-port-api-divergences.md) rows 17 and 20 name the
+    appraisal and the two enums.
+  - **Golden rows:** `stress.tsv`, 17,033 rows. The corpus is 264,130 rows ok and 897 accepted on
+    three targets.
+  - **Tests:** all 24 of stress.rs's tests are carried in `tests/stress.tcyr`, and the fuzz harness reads
+    SecondaryAppraisal, PrimaryAppraisal and CopingStrategy.
+  - **P7:** `burnout_risk`'s `1 − e^(−x)` near a zero exposure (every bit lost below 2⁻⁵³) and `resource_depletion`'s
+    rounded exponent are 2.1 candidates.
 
 ### Fixed
 

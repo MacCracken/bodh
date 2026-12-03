@@ -1,0 +1,298 @@
+# stress.tcyr — Rust 1.1.0's src/stress.rs tests, carried over (port plan M5 part 2), and the port's own checks of what
+# Cyrius adds: the SecondaryAppraisal by pointer (ADR 0002 row 20), members that are no member (row 17), and the three
+# JSON codecs.
+#
+# Each 1.1.0 test is a group named `stress::<its Rust name>`, with its own reference values and tolerances. Where 1.1.0
+# asserts `is_err()`, the group asserts the variant its doc comment names. The golden rows (tests/golden/stress.tsv)
+# pin every result's bits.
+
+include "tests/lib.cyr"
+include "tests/ulp.cyr"
+
+# 1 if |a - b| < tol.
+#must_use
+fn _t_close(a: f64, b: f64, tol: f64): i64 {
+    var d: f64 = a - b;
+    var ad: f64 = f64_abs(d);
+    if (ad < tol) { return 1; }
+    return 0;
+}
+
+# The f64 with the given bits.
+#must_use
+fn _t_f(bits): f64 {
+    var x: f64 = 0.0;
+    store64(&x, bits);
+    return x;
+}
+
+# The Ok value of a Result known to succeed (NaN otherwise, which fails any comparison).
+#must_use
+fn _t_val(t, v): f64 {
+    if (is_ok(t) == 0) {
+        var nan: f64 = _BDH_F64_NAN;
+        return nan;
+    }
+    var x: f64 = v;
+    return x;
+}
+
+# 1 when the Result is Err(code).
+#must_use
+fn _t_err(t, v, code): i64 {
+    if (is_ok(t) == 1) { return 0; }
+    if (v == code) { return 1; }
+    return 0;
+}
+
+# stress_intensity of the primary appraisal against a SecondaryAppraisal of three components.
+#must_use
+fn _t_si(primary, pc: f64, cr: f64, se: f64): f64 {
+    var s: BdhSecondaryAppraisal = BdhSecondaryAppraisal { 0.0, 0.0, 0.0 };
+    s.perceived_control = pc;
+    s.coping_resources = cr;
+    s.self_efficacy = se;
+    var t, v = bdh_stress_intensity(primary, &s);
+    return _t_val(t, v);
+}
+
+#must_use
+fn _t_ce(strategy, c: f64): f64 {
+    var t, v = bdh_coping_effectiveness(strategy, c);
+    return _t_val(t, v);
+}
+
+#must_use
+fn _t_rd(i: f64, s: f64, d: f64, r: f64): f64 {
+    var t, v = bdh_resource_depletion(i, s, d, r);
+    return _t_val(t, v);
+}
+
+#must_use
+fn _t_sp(s: f64, o: f64, sp: f64, pk: f64): f64 {
+    var t, v = bdh_stress_performance(s, o, sp, pk);
+    return _t_val(t, v);
+}
+
+#must_use
+fn _t_br(i: f64, d: f64, r: f64): f64 {
+    var t, v = bdh_burnout_risk(i, d, r);
+    return _t_val(t, v);
+}
+
+# 1 when an enum member survives its JSON text, through the module's codec pair (kind 0 PrimaryAppraisal, 1
+# CopingStrategy): written, read back, the same member.
+#must_use
+fn _t_enum_roundtrip(m, sb, kind): i64 {
+    store64(sb + 8, 0);
+    if (kind == 0) {
+        if (bdh_primary_appraisal_to_json(m, sb) != BDH_ERR_NONE) { return 0; }
+        var t, v = bdh_primary_appraisal_from_json(load64(sb), load64(sb + 8));
+        if (is_ok(t) == 1 && v == m) { return 1; }
+        return 0;
+    }
+    if (bdh_coping_strategy_to_json(m, sb) != BDH_ERR_NONE) { return 0; }
+    var t2, v2 = bdh_coping_strategy_from_json(load64(sb), load64(sb + 8));
+    if (is_ok(t2) == 1 && v2 == m) { return 1; }
+    return 0;
+}
+
+# Runs 1.1.0's stress.rs tests on the port.
+fn main(): i64 {
+    alloc_init();
+    var t10: f64 = _t_f(0x3DDB7CDFD9D7BDBB);         # 1e-10
+    var t12: f64 = _t_f(0x3D719799812DEA11);         # 1e-12
+    var t15: f64 = _t_f(0x3CD203AF9EE75616);         # 1e-15
+    var bad = BDH_ERR_INVALID_PARAMETER;
+    var sb = str_builder_new();
+    var nan: f64 = _BDH_F64_NAN;
+    var pf = BDH_COPING_STRATEGY_PROBLEM_FOCUSED;
+    var ef = BDH_COPING_STRATEGY_EMOTION_FOCUSED;
+
+    test_group("stress::test_stress_irrelevant");
+    var si: f64 = _t_si(BDH_PRIMARY_APPRAISAL_IRRELEVANT, 0.5, 0.5, 0.5);
+    var sia: f64 = f64_abs(si);
+    assert(sia < t10, "an irrelevant stimulus: no stress");
+
+    test_group("stress::test_stress_threat_low_coping");
+    var sl: f64 = _t_si(BDH_PRIMARY_APPRAISAL_THREAT, 0.1, 0.1, 0.1);
+    assert(sl > 0.5, "a threat with little coping: high stress");
+
+    test_group("stress::test_stress_threat_high_coping");
+    var sh: f64 = _t_si(BDH_PRIMARY_APPRAISAL_THREAT, 0.9, 0.9, 0.9);
+    assert(sh < 0.1, "a threat with ample coping: low stress");
+
+    test_group("stress::test_stress_challenge_moderate");
+    var sc: f64 = _t_si(BDH_PRIMARY_APPRAISAL_CHALLENGE, 0.5, 0.5, 0.5);
+    assert(sc > 0.0 && sc < 0.3, "a challenge: mild stress");
+
+    test_group("stress::test_problem_focused_controllable");
+    var pc9: f64 = _t_ce(pf, 0.9);
+    assert(pc9 > 0.7, "problem-focused, controllable: > 0.7");
+
+    test_group("stress::test_problem_focused_uncontrollable");
+    var pc1: f64 = _t_ce(pf, 0.1);
+    assert(pc1 < pc9, "less effective when uncontrollable");
+
+    test_group("stress::test_emotion_focused_uncontrollable");
+    var ec1: f64 = _t_ce(ef, 0.1);
+    var ec9: f64 = _t_ce(ef, 0.9);
+    assert(ec1 > ec9, "more effective when uncontrollable");
+
+    test_group("stress::test_coping_goodness_of_fit_crossover");
+    var p5: f64 = _t_ce(pf, 0.5);
+    var e5: f64 = _t_ce(ef, 0.5);
+    assert(_t_close(p5, e5, t12) == 1, "equal at c = 0.5");
+    var p4: f64 = _t_ce(pf, 0.4);
+    var e4: f64 = _t_ce(ef, 0.4);
+    assert(e4 > p4, "emotion-focused wins below 0.5");
+    var p6: f64 = _t_ce(pf, 0.6);
+    var e6: f64 = _t_ce(ef, 0.6);
+    assert(p6 > e6, "problem-focused wins above 0.5");
+    var mirror = 1;
+    var cs: f64[5];
+    cs[0] = 0.0;
+    cs[1] = 0.1;
+    cs[2] = 0.3;
+    cs[3] = 0.7;
+    cs[4] = 1.0;
+    for (var k = 0; k < 5; k = k + 1) {
+        var c: f64 = cs[k];
+        var pc: f64 = _t_ce(pf, c);
+        var oc: f64 = 1.0 - c;
+        var ec: f64 = _t_ce(ef, oc);
+        if (_t_close(pc, ec, t12) == 0) { mirror = 0; }
+    }
+    assert(mirror == 1, "mirror images: PF(c) = EF(1 − c)");
+
+    test_group("stress::test_stress_intensity_clamps_each_component");
+    var s3: f64 = _t_si(BDH_PRIMARY_APPRAISAL_HARM_LOSS, 3.0, 0.0, 0.0);
+    var two3: f64 = 2.0 / 3.0;
+    assert(_t_close(s3, two3, t12) == 1, "control 3 clamped to 1: harm/loss stress 2/3");
+
+    test_group("stress::test_burnout_risk_reference_value");
+    var b1: f64 = _t_br(1.0, 1.0, 1.0);
+    var em1: f64 = _bdh_cr_exp(-1.0);
+    var want: f64 = 1.0 - em1;
+    assert(_t_close(b1, want, t15) == 1, "1 − e^−1 at unit intensity, duration and resilience");
+
+    test_group("stress::test_avoidance_least_effective");
+    var av: f64 = _t_ce(BDH_COPING_STRATEGY_AVOIDANCE, 0.5);
+    assert(p5 > av, "problem-focused beats avoidance at 0.5");
+
+    test_group("stress::test_resource_depletion_no_stress");
+    var r0: f64 = _t_rd(1.0, 0.0, 10.0, 0.5);
+    assert(_t_close(r0, 1.0, t10) == 1, "no stress: no depletion");
+
+    test_group("stress::test_resource_depletion_over_time");
+    var ra: f64 = _t_rd(1.0, 0.8, 1.0, 0.5);
+    var rb: f64 = _t_rd(1.0, 0.8, 5.0, 0.5);
+    assert(ra > rb, "depletes over time");
+
+    test_group("stress::test_resource_depletion_known_value");
+    var rk: f64 = _t_rd(1.0, 1.0, 1.0, 1.0);
+    assert(_t_close(rk, em1, t10) == 1, "e^−1");
+
+    test_group("stress::test_stress_performance_optimal");
+    var po: f64 = _t_sp(0.5, 0.5, 0.5, 1.0);
+    assert(_t_close(po, 1.0, t10) == 1, "the peak at the optimum");
+
+    test_group("stress::test_stress_performance_inverted_u");
+    var plo: f64 = _t_sp(0.0, 0.5, 0.5, 1.0);
+    var phi: f64 = _t_sp(1.0, 0.5, 0.5, 1.0);
+    assert(po > plo && po > phi, "an inverted U");
+
+    test_group("stress::test_burnout_risk_zero_stress");
+    var bz: f64 = _t_br(0.0, 10.0, 1.0);
+    var bza: f64 = f64_abs(bz);
+    assert(bza < t10, "no stress: no risk");
+
+    test_group("stress::test_burnout_risk_increases");
+    var bs: f64 = _t_br(0.8, 1.0, 1.0);
+    var bl: f64 = _t_br(0.8, 10.0, 1.0);
+    assert(bl > bs, "longer exposure, more risk");
+
+    test_group("stress::test_burnout_resilience_protects");
+    var bf: f64 = _t_br(0.8, 5.0, 0.5);
+    var bres: f64 = _t_br(0.8, 5.0, 5.0);
+    assert(bf > bres, "resilience protects");
+
+    test_group("stress::test_stress_intensity_known_value");
+    var sk: f64 = _t_si(BDH_PRIMARY_APPRAISAL_THREAT, 0.3, 0.3, 0.3);
+    assert(_t_close(sk, 0.49, t10) == 1, "0.7 × (1 − 0.3) = 0.49");
+
+    test_group("stress::test_stress_performance_known_value");
+    var pk: f64 = _t_sp(0.3, 0.5, 0.5, 1.0);
+    assert(_t_close(pk, 0.84, t10) == 1, "1 × (1 − 0.16) = 0.84");
+
+    test_group("stress::test_primary_appraisal_serde_roundtrip");
+    var all = 1;
+    for (var m = 0; m < _BDH_PRIMARY_APPRAISAL_COUNT; m = m + 1) {
+        if (_t_enum_roundtrip(m, sb, 0) == 0) { all = 0; }
+    }
+    assert(all == 1, "every PrimaryAppraisal survives to_string and from_str");
+
+    test_group("stress::test_secondary_appraisal_serde_roundtrip");
+    var s1: BdhSecondaryAppraisal = BdhSecondaryAppraisal { 0.7, 0.5, 0.8 };
+    var s2: BdhSecondaryAppraisal = BdhSecondaryAppraisal { 0.0, 0.0, 0.0 };
+    store64(sb + 8, 0);
+    assert_eq(s1.to_json(sb), BDH_ERR_NONE, "to_string writes");
+    assert_eq(BdhSecondaryAppraisal_from_json(&s2, load64(sb), load64(sb + 8)), BDH_ERR_NONE, "from_str reads");
+    assert(memeq(&s1, &s2, 24) == 1, "the same appraisal");
+
+    test_group("stress::test_coping_strategy_serde_roundtrip");
+    var all2 = 1;
+    for (var n = 0; n < _BDH_COPING_STRATEGY_COUNT; n = n + 1) {
+        if (_t_enum_roundtrip(n, sb, 1) == 0) { all2 = 0; }
+    }
+    assert(all2 == 1, "every CopingStrategy survives to_string and from_str");
+
+    # ── the port's own checks ──
+
+    test_group("stress: the appraisal by pointer and members that are no member (ADR 0002 rows 17 and 20)");
+    var n1, n2 = bdh_stress_intensity(BDH_PRIMARY_APPRAISAL_THREAT, 0);
+    assert(_t_err(n1, n2, bad) == 1, "a null secondary appraisal");
+    var n3, n4 = bdh_stress_intensity(5, &s1);
+    assert(_t_err(n3, n4, bad) == 1, "a primary appraisal that is no member");
+    var n5, n6 = bdh_coping_effectiveness(4, 0.5);
+    assert(_t_err(n5, n6, bad) == 1, "a coping strategy that is no member");
+    var ne: f64 = bdh_coping_strategy_average_effectiveness(4);
+    assert(ne != ne, "its table: NaN");
+    s1.coping_resources = nan;
+    var n7, n8 = bdh_stress_intensity(BDH_PRIMARY_APPRAISAL_THREAT, &s1);
+    assert(_t_err(n7, n8, bad) == 1, "a NaN component");
+
+    test_group("stress: the edges 1.1.0's code fixes");
+    var mz: f64 = -0.0;
+    var cz: f64 = _t_ce(pf, mz);
+    assert(cz == 0.4, "controllability −0 is inside [0, 1]: 0.8 × 0.5");
+    var ulp: f64 = _t_f(0x3FF0000000000001);        # 1 + 2^-52
+    var o1, o2 = bdh_coping_effectiveness(pf, ulp);
+    assert(_t_err(o1, o2, bad) == 1, "one ulp past 1: refused");
+    var bn: f64 = _t_br(-1.0, 5.0, 1.0);
+    assert(bn == 0.0, "a negative intensity counts as 0");
+    var deep: f64 = _t_rd(1.0, 1.0, 1000.0, 1.0);
+    assert(deep == 0.0, "e^−1000 underflows to 0, a finite result");
+    var nanp: f64 = _t_sp(1.0, 0.0, _t_f(1), 0.0);
+    assert(nanp == 0.0, "0 × −∞ is NaN, floored to 0 by f64::max");
+
+    test_group("stress: the documents (ADR 0002 row 17)");
+    store64(sb + 8, 0);
+    assert_eq(bdh_primary_appraisal_to_json(5, sb), bad, "to_json of a value that is no member");
+    assert_eq(bdh_coping_strategy_to_json(0 - 1, sb), bad, "or a negative one");
+    assert_eq(load64(sb + 8), 0, "and writes nothing");
+    var j1 = "{\"Avoidance\":null}";
+    var q1, q2 = bdh_coping_strategy_from_json(j1, strlen(j1));
+    assert(is_ok(q1) == 1 && q2 == BDH_COPING_STRATEGY_AVOIDANCE, "the map form");
+    var j2 = "[1,2,3]";
+    assert_eq(BdhSecondaryAppraisal_from_json(&s2, j2, strlen(j2)), BDH_ERR_NONE, "the sequence form");
+    var j3 = "{\"perceived_control\":1,\"coping_resources\":2}";
+    assert_eq(BdhSecondaryAppraisal_from_json(&s2, j3, strlen(j3)), BDH_ERR_DESERIALIZE, "a missing field");
+    assert_eq(_bdh_scratch_claimed(), 0, "no work-table slot left claimed");
+
+    return assert_summary();
+}
+
+var exit_code = main();
+if (exit_code > 0) { exit_code = 1; }
+sys_exit_group(exit_code);

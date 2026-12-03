@@ -1966,3 +1966,134 @@ measured a field at a time; the study's inputs carry full 53-bit significands):
   absolute error stays a few ulp of the operands. Recorded, not proposed.
 - **distance and intensity** square without scaling, so fields past 1e154 overflow and below 1e-154 underflow; an
   Affect built by `new` lies in [-1, 1]².
+
+### 8b. Part 2: stress (2026-12-03)
+
+**What ports.** `src/stress.cyr` holds:
+- `BdhSecondaryAppraisal` (three f64s) and `bdh_stress_intensity(primary, secondary)`: the threat level times one
+  minus the mean of the three components, each clamped to [0, 1] first;
+- `bdh_coping_effectiveness(strategy, controllability)`: problem- and emotion-focused coping share problem-focused
+  coping's average effectiveness as their peak, so their fits mirror each other around controllability 0.5;
+- `bdh_resource_depletion` and `bdh_burnout_risk` on the correctly rounded exp (class C), and
+  `bdh_stress_performance`;
+- JSON for the struct; the two enums' codecs.
+
+The appraisal travels by pointer, and a null one or an enum value that is no member is refused before any work (ADR
+0002 rows 17 and 20, which now name them). No ADR 0002 row is new.
+
+`src/stress_data.cyr` holds PrimaryAppraisal (5 members) and CopingStrategy (4), their names and the
+`average_effectiveness` table, generated. `stress_intensity`'s threat levels are a `let threat_level = match primary
+{ … };` inside a free function, a table shape the generator did not read before: `rustsrc.fn_match_table` reads it,
+and `datafile.py` writes it as `_bdh_primary_appraisal_threat_level(v)`.
+
+**Golden rows**, `stress.tsv`, 17,033 in all:
+
+| Function | Class | Rows | Ok | Refused |
+|---|---|---|---|---|
+| `stress_intensity` | B | 1,277 | 1,229 | 48 `InvalidParameter` |
+| `CopingStrategy::average_effectiveness` | A | 4 | 4 | — |
+| `coping_effectiveness` | B | 644 | 608 | 36 `InvalidParameter` |
+| `resource_depletion` | C | 4,885 | 989 | 3,896 `InvalidParameter` |
+| `stress_performance` | B | 4,820 | 1,082 | 3,738 `InvalidParameter` |
+| `burnout_risk` | C | 4,706 | 1,650 | 3,056 `InvalidParameter` |
+| `SecondaryAppraisal::to_json` / `from_json` | A | 64 / 433 | 64 texts, 208 read | 225 `Deserialize` (9 under row 16) |
+| `PrimaryAppraisal::to_json` / `from_json` | A | 5 / 104 | 5 texts, 26 read | 78 `Deserialize` |
+| `CopingStrategy::to_json` / `from_json` | A | 4 / 87 | 4 texts, 21 read | 66 `Deserialize` |
+
+The grid covers:
+- the 16 edges at each argument with the others typical, and a cross of the eight that matter;
+- each clamp from both sides;
+- the coping crossover, six ulps either side of 0.5: the two strategies tie from one ulp below to one above, and
+  problem-focused coping wins from two above;
+- the range's ends, ±0 included;
+- a zero performance (deviation = ±spread) and its NaN from 0 · ∞, and exponents past exp's underflow.
+
+**Full significands.** Two of the first tamper tests passed: the coping sum written `c1 + (c2 + c3)`, and the
+emotion-focused fit written `1 − 0.5c`. Both change a rounding only where `(a + b) + c` and `a + (b + c)`, or `1 − c`,
+are inexact. The seeded grids draw from `Rng.uniform`, `lo + (hi − lo) · k · 2⁻⁵³`, which in [0, 1] carries at most
+52 significant bits below ½. Three such values sum exactly, and `1 − c` is exact, so no reordering met a rounding.
+Each function's grid now adds seeded values with full 53-bit significands. Those reorderings differ on 96 and 32 of
+400 such inputs; the two tampers now fail 37 and 4 rows. Every earlier module's seeded grids draw from the same
+`Rng.uniform` (recorded; the follow-up is to give the shared generator full significands and regenerate).
+
+**Two models.** Model 2 was written by a separate agent from the Rust source alone. It compares every stress.rs
+function, error.rs's validators and `finite_result`, and math.rs's exp and powi shims token for token with its own
+transcription, and parses each function's check order from it. It reads every literal and table from the source:
+the threat levels arm by arm, the `/ 3.0`, the nine fit literals, the effectiveness table. Its arithmetic is exact
+rationals rounded once per operation, with MPFR's exp, and `powi(x, 2)` checked against MPFR's pow(x, 2) on every row.
+
+It agreed on every row of the first corpus and found no misreading by model 1. Independently, it found the two
+reorderings the tampers had exposed: no Ok row separated the coping sum's order or the emotion-focused fit's form.
+It listed six more:
+- a negative peak beyond the spread, Ok and positive;
+- two −0.0 performances the floor makes +0.0;
+- a subnormal square, and burnout's subnormal exp;
+- a −0.0 coping sum.
+
+Each is now in the grid and required. It now requires 214 branch points and check-order cases, all reached. It
+asserts on every row that `resource_depletion`'s `finite_result` can never fire (e^(≤ 0) ≤ 1). It also asserts
+that `coping_effectiveness`'s and `burnout_risk`'s clamps never move a value, and that every refusal is
+`InvalidParameter`, so the check order is unobservable here.
+
+**Tamper tests on the port** (each restored). All 11 changes fail rows:
+
+| Change | Rows failed |
+|---|---|
+| every appraisal read as a threat | 962 |
+| the coping sum as `c1 + (c2 + c3)` | 37 |
+| coping's mean as `× 0.3333333333333333` | 200 |
+| perceived control unclamped | 180 |
+| controllability's range `<` written `<=` | 8 |
+| the emotion-focused fit as `1 − 0.5c` | 4 |
+| avoidance's fit as `0.7 − 0.4c` | 101 |
+| depletion's stress level unclamped | 175 |
+| performance's square as `dev² / spread²` | 84 |
+| performance's floor as `perf < 0` (a NaN stays) | 103 |
+| burnout's exposure as `i · (d / r)` | 138 |
+
+Four more were left out because they are equivalent rewrites:
+- moving the exponent's negation (negation is exact);
+- dropping `finite_result` (it never fires);
+- dropping burnout's `max(0)`, or its clamp (with a non-negative exposure the risk is already in [0, 1]).
+
+**Harness:** `17 modules, 0 failing | rows: 264130 ok, 0 failed, 0 measured, 0 pending, 897 accepted`, one line on
+ELF, `--bounds`, PE and aarch64. `scripts/gates.sh`: all steps exit 0 (242 s); execution coverage 147 of 147 public
+functions.
+
+**Tests:**
+- `tests/stress.tcyr` has 46 checks:
+  - all 24 of stress.rs's tests;
+  - the appraisal by pointer and members that are no member;
+  - the edges 1.1.0's code fixes: controllability −0 inside the range, one ulp past 1 refused, a negative intensity
+    counted as 0, e^−1000 underflowing to a finite 0, and 0 · −∞ floored to 0;
+  - the JSON edges.
+- The ledger carries 327 of 422 tests, and surface parity maps 244 items in 15 modules.
+- `tests/bodh.fcyr` reads 29 kinds: 87,000 documents a pass, 3,059 accepted and round-tripped.
+
+**Bench** (`tests/stress.bcyr`, x86_64, at a load average of 4):
+
+| Twin | Rust | Cyrius | Ratio |
+|---|---|---|---|
+| `stress_intensity(Threat, (0.3, 0.4, 0.5))` | 2.48 ns | 38 ns | 15.3× |
+| `burnout_risk(0.7, 5.0, 1.0)` | 7.46 ns | 78 ns | 10.5× |
+| `resource_depletion(1.0, 0.6, 4.0, 0.1)` | 7.84 ns | 83 ns | 10.6× |
+
+The three clamps written inline as two comparisons each measured 30 ns against 37 and were not taken: every module
+keeps one clamp, `_bdh_clamp`.
+
+**P7** (`p7_closed_forms.py stress`; the truths exact rationals, with a 256-bit exp of the exact exponent):
+
+| Function | A study's range | Notes |
+|---|---|---|
+| `stress_intensity` | 6.77 ulp | |
+| `coping_effectiveness` | 1.31 ulp | |
+| `resource_depletion` | 71.8 ulp | exp of the rounded product `rate · stress · duration` |
+| `stress_performance` | 1,720 ulp | where performance nears 0 |
+| `burnout_risk` | 2.66·10⁴ ulp | every bit lost for an exposure below 2⁻⁵³ |
+
+- **`burnout_risk` near a zero exposure** is a 2.1 candidate. `1 − e^(−x)` cancels, though the risk itself (≈ x) is
+  well-conditioned: at an exposure of 10⁻ᵏ the result is 0 or noise. The fix is `−expm1(−x)` (roadmap).
+- **`resource_depletion`** carries its exponent's two roundings times the exponent. That is the Ebbinghaus pattern
+  already in the roadmap, where the fix is the product kept exact into exp.
+- **`stress_performance` near a zero performance** subtracts nearly equal quantities (`1 − q²` at q ≈ 1). The problem
+  is as ill-conditioned in its inputs there. Recorded, not proposed.

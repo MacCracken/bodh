@@ -1,0 +1,47 @@
+# stress.bcyr — twins of 1.1.0's three stress criterion benches (rust-old/benches/benchmarks.rs), same names and
+# arguments. Every result goes into a sink the loop's end reads, as criterion's `black_box` keeps Rust's. The Rust
+# column is in docs/benchmarks-rust-v-cyrius.md.
+
+include "tests/lib.cyr"
+
+var BM_N = 1000000;
+
+# Runs 1.1.0's stress benches.
+fn main(): i64 {
+    alloc_init();
+    var sink = 0;
+
+    var secondary: BdhSecondaryAppraisal = BdhSecondaryAppraisal { 0.3, 0.4, 0.5 };
+    var b1 = bench_new("stress/stress_intensity");
+    bench_batch_start(b1);
+    for (var i = 0; i < BM_N; i = i + 1) {
+        var t1, v1 = bdh_stress_intensity(BDH_PRIMARY_APPRAISAL_THREAT, &secondary);
+        sink = sink + t1 + v1;
+    }
+    bench_batch_stop(b1, BM_N);
+    bench_report(b1);
+
+    var b2 = bench_new("stress/burnout_risk");
+    bench_batch_start(b2);
+    for (var j = 0; j < BM_N; j = j + 1) {
+        var t2, v2 = bdh_burnout_risk(0.7, 5.0, 1.0);
+        sink = sink + t2 + v2;
+    }
+    bench_batch_stop(b2, BM_N);
+    bench_report(b2);
+
+    var b3 = bench_new("stress/resource_depletion");
+    bench_batch_start(b3);
+    for (var k = 0; k < BM_N; k = k + 1) {
+        var t3, v3 = bdh_resource_depletion(1.0, 0.6, 4.0, 0.1);
+        sink = sink + t3 + v3;
+    }
+    bench_batch_stop(b3, BM_N);
+    bench_report(b3);
+
+    if (sink == 7) { println("sink"); }
+    return 0;
+}
+
+var rc = main();
+sys_exit_group(rc);

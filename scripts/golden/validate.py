@@ -57,6 +57,16 @@ Written apart from gen.py on purpose, with other methods wherever there is a cho
   arithmetic from the literals read: 10 adjacent pairs, 5 vertices), within 2^-50 in squared distance, and an f64 tie
   on each; Affect's and AppraisalDimensions' texts and documents are checked as cognition's structs', BasicEmotion's
   and RegulationStrategy's rows by UnitEnumRows; the `bhava: <call>; ` notes must name the fn the row calls.
+  stress's fns are matched likewise, error.rs's validate_non_negative and finite_result and math.rs's exp and powi
+  shims too, every float literal of their arithmetic read there (stress_intensity's five threat levels arm by arm,
+  coping_effectiveness' nine fit literals), each fn's validator order parsed from its transcription; `math::powi(x, 2)`
+  is x · x rounded once, checked on every row against MPFR's pow(x, 2), and `math::exp` MPFR's exp; the rows must
+  reach both sides of every clamp that can move a value, both ends of coping_effectiveness' range check (±0.0
+  included), both sides of the problem-/emotion-focused crossover (computed exactly from the literals read) and the
+  tie on it, the floor's NaN, ±0.0 and ±inf cases, and the exp argument's underflow and overflow; the clamps that
+  cannot move a value (coping_effectiveness', burnout_risk's) and resource_depletion's finite_result, which cannot
+  fire, are asserted so on every row; SecondaryAppraisal's text and documents are checked as cognition's structs',
+  PrimaryAppraisal's and CopingStrategy's rows by UnitEnumRows.
 
 Every module's rows are also checked for format: header, row count, classes, and the class each fn must have."""
 import math
@@ -70,7 +80,7 @@ sys.path.insert(0, str(HERE))
 import mpfr_ref  # noqa: E402
 
 MODULES = ["constants", "math", "error", "json", "psychophysics", "learning", "decision", "irt", "bridge",
-           "cognition", "memory", "attention", "bayesian", "perception", "psychometrics", "emotion"]
+           "cognition", "memory", "attention", "bayesian", "perception", "psychometrics", "emotion", "stress"]
 U64 = (1 << 64) - 1
 
 # ── tokens ──
@@ -7242,6 +7252,892 @@ def check_emotion(root, rows, notes):
     return fails, read
 
 
+
+# stress.rs, one fn each: comparisons by f_cmp on the bit patterns, every `+ − × ÷` exact and rounded once (no fused
+# multiply-add), Rust's unary `-x` a sign flip (neg) that binds tighter than `*`, so `-effective_rate * duration` is
+# `(-effective_rate) * duration`; `math::exp` MPFR's correctly rounded exp of its binary64 argument (ADR 0003);
+# `math::powi(x, 2)` the correctly rounded x², which is x · x rounded once (ieee_mul), and each row's square is also
+# checked against MPFR's pow(x, 2). `f64::clamp` is rust_clamp_b (two comparisons: NaN passes, −0.0 stays against a 0.0
+# bound), `f64::max` rust_maxmin_safe (a NaN operand is ignored; ±0 ties give the second operand), the range check
+# `!(0.0..=1.0).contains(&c)` is `!(0.0 <= c && c <= 1.0)` by f_cmp (−0.0 inside). stress_from_source matches each fn's
+# whole text, signature to closing brace, token for token against rust-old/src (strings blank), error.rs's validators,
+# `invalid`, `not_finite` and `finite_result` and math.rs's exp and powi shims likewise, and reads there, as LITERAL
+# placeholders, every float literal the arithmetic uses: stress_intensity's five `match primary` threat levels (each arm
+# named, so the table is the source's), its divisor and its `1.0`, coping_effectiveness' nine fit literals, and
+# stress_performance's and burnout_risk's `1.0`; CopingStrategy's `average_effectiveness` table and both enums'
+# variants by unit_enum_from_source, SecondaryAppraisal's fields by struct_fields. Each fn's validator calls, in order,
+# are parsed from the transcription (ST_CHECKS), so the model's check order is the text's; every refusal is
+# InvalidParameter, so no row can tell two check orders apart, and the check-order edges only make the grid reach them.
+# Facts of 1.1.0's text the model keeps (asserted on every row, each a reason a branch is absent from ST_EDGES):
+# stress_intensity's inputs are finite after its checks, so the clamps give [0, 1] and nothing is NaN;
+# coping_effectiveness' `(peak * fit).clamp(0.0, 1.0)` never moves a value (every product lies in [0.09, 0.8] for c in
+# [0, 1]); resource_depletion's finite_result never fires (initial_resources is finite and positive and exp of a
+# non-positive, non-NaN argument lies in [0, 1], so the product lies in [0, initial_resources]: no ComputationError row
+# can exist); burnout_risk's exposure is never NaN (a finite non-negative product, at worst +inf, over a finite positive
+# resilience), its `.clamp(0.0, 1.0)` never moves a value (1.0 - [0, 1] lies in [0, 1]), and its `max(0.0)` on a −0.0
+# intensity gives +0.0 whichever zero f64::max returns (±0 × duration ÷ resilience is ±0, and exp(∓0) = 1);
+# stress_performance has no finite_result, so a negative peak times a -inf factor is Ok(+inf), and `perf.max(0.0)` maps
+# a NaN perf (±0.0 × -inf) to +0.0 and a −0.0 perf to +0.0 (f64::max leaves the ±0 tie open; the second operand, as
+# everywhere in this file, and IEEE 754-2019's maximumNumber agree).
+ST = "stress::"
+ST_SRC = {}             # filled by check_stress: "threat" {variant: level}, "effectiveness" {variant: value}, ST_LITS'
+ST_SECONDARY = ("perceived_control", "coping_resources", "self_efficacy")  # stress_intensity's validation order
+ST_THREAT_ARMS = ("Irrelevant", "BenignPositive", "Challenge", "Threat", "HarmLoss")   # `match primary`, in text order
+ST_COPING_ARMS = ("ProblemFocused", "EmotionFocused", "SocialSupport", "Avoidance")    # `match strategy`, in text order
+ST_SOURCE = {  # fn: its whole text as 1.1.0 writes it (strings blank)
+    "stress_intensity": """pub fn stress_intensity(primary: PrimaryAppraisal, secondary: &SecondaryAppraisal)
+            -> Result<f64> {
+        validate_finite(secondary.perceived_control, "")?;
+        validate_finite(secondary.coping_resources, "")?;
+        validate_finite(secondary.self_efficacy, "")?;
+        let threat_level = match primary {""" + "".join(f"PrimaryAppraisal::{v} => LITERAL," for v in ST_THREAT_ARMS)
+                        + """};
+        let coping = (secondary.perceived_control.clamp(0.0, 1.0) + secondary.coping_resources.clamp(0.0, 1.0)
+            + secondary.self_efficacy.clamp(0.0, 1.0)) / LITERAL;
+        Ok(threat_level * (LITERAL - coping)) }""",
+    "coping_effectiveness": """pub fn coping_effectiveness(strategy: CopingStrategy, controllability: f64)
+            -> Result<f64> {
+        validate_finite(controllability, "")?;
+        if !(0.0..=1.0).contains(&controllability) { return Err(BodhError::InvalidParameter("".into(),)); }
+        let fit_peak = CopingStrategy::ProblemFocused.average_effectiveness();
+        let (peak, fit) = match strategy {
+            CopingStrategy::ProblemFocused => (fit_peak, LITERAL + LITERAL * controllability),
+            CopingStrategy::EmotionFocused => (fit_peak, LITERAL + LITERAL * (LITERAL - controllability)),
+            CopingStrategy::SocialSupport => (strategy.average_effectiveness(), LITERAL),
+            CopingStrategy::Avoidance => (strategy.average_effectiveness(),
+                LITERAL + LITERAL * (LITERAL - controllability),), };
+        Ok((peak * fit).clamp(0.0, 1.0)) }""",
+    "resource_depletion": """pub fn resource_depletion(initial_resources: f64, stress_level: f64, duration: f64,
+            depletion_rate: f64,) -> Result<f64> {
+        validate_positive(initial_resources, "")?;
+        validate_finite(stress_level, "")?;
+        crate::error::validate_non_negative(duration, "")?;
+        validate_positive(depletion_rate, "")?;
+        let effective_rate = depletion_rate * stress_level.clamp(0.0, 1.0);
+        crate::error::finite_result(initial_resources * math::exp(-effective_rate * duration), "",) }""",
+    "stress_performance": """pub fn stress_performance(stress: f64, optimal_stress: f64, spread: f64,
+            peak_performance: f64,) -> Result<f64> {
+        validate_finite(stress, "")?;
+        validate_finite(optimal_stress, "")?;
+        validate_positive(spread, "")?;
+        validate_finite(peak_performance, "")?;
+        let deviation = stress - optimal_stress;
+        let perf = peak_performance * (LITERAL - math::powi(deviation / spread, 2));
+        Ok(perf.max(0.0)) }""",
+    "burnout_risk": """pub fn burnout_risk(stress_intensity: f64, duration: f64, resilience: f64) -> Result<f64> {
+        validate_finite(stress_intensity, "")?;
+        crate::error::validate_non_negative(duration, "")?;
+        validate_positive(resilience, "")?;
+        let exposure = stress_intensity.max(0.0) * duration / resilience;
+        Ok((LITERAL - math::exp(-exposure)).clamp(0.0, 1.0)) }""",
+}
+ST_LITS = {  # fn: the names of its LITERAL placeholders, in text order
+    "stress_intensity": tuple(f"threat {v}" for v in ST_THREAT_ARMS) + ("coping_divisor", "si_one"),
+    "coping_effectiveness": ("pf_base", "pf_slope", "ef_base", "ef_slope", "ef_one", "ss_fit", "av_base", "av_slope",
+                             "av_one"),
+    "resource_depletion": (), "stress_performance": ("sp_one",), "burnout_risk": ("br_one",),
+}
+ST_USE = ("use crate::math; use serde::{Deserialize, Serialize}; "
+          "use crate::error::{BodhError, Result, validate_finite, validate_positive};")
+ST_ERROR_SOURCE = dict(EM_ERROR_SOURCE, **{  # error.rs's fns stress calls, from `fn` to the closing brace
+    "validate_non_negative": """fn validate_non_negative(value: f64, name: &str) -> Result<()> {
+        validate_finite(value, name)?;
+        if value >= 0.0 { Ok(()) } else { Err(invalid(name, "", value)) } }""",
+    "not_finite": """fn not_finite(name: &str, value: f64) -> BodhError {
+        BodhError::ComputationError(format!("")) }""",
+    "finite_result": """fn finite_result(value: f64, name: &str) -> Result<f64> {
+        if value.is_finite() { Ok(value) } else { Err(not_finite(name, value)) } }""",
+})
+ST_MATH_SOURCE = (  # math.rs's shims stress calls: exp's invocation, the macro's fn and its 1-arg arm; powi
+    "std_or_libm!( exp(x) => exp / exp );",
+    """pub(crate) fn $name($($arg: f64),+) -> f64 { #[cfg(feature = "")] { std_or_libm!(@std $method $($arg),+) }
+        #[cfg(not(feature = ""))] { libm::$libm($($arg),+) } }""",
+    "(@std $method:ident $x:ident) => { $x.$method() };",
+    """pub(crate) fn powi(x: f64, n: i32) -> f64 { #[cfg(feature = "")] { x.powi(n) }
+        #[cfg(not(feature = ""))] { libm::pow(x, f64::from(n)) } }""",
+)
+ST_PUB = {"stress_intensity", "CopingStrategy::average_effectiveness", "coping_effectiveness", "resource_depletion",
+          "stress_performance", "burnout_risk"}
+ST_VALIDATORS = {"validate_finite": "finite", "validate_positive": "positive", "validate_non_negative": "non-negative"}
+ST_CHECKS = {}          # fn: [(argument, "finite" | "positive" | "non-negative")], parsed from its ST_SOURCE text
+
+
+def st_checks(text):
+    """The validator calls of a transcription, in text order: `<validator>(<arg>, "")?;`, the argument the last
+    identifier before the comma (`secondary.perceived_control` → perceived_control)."""
+    toks, out = lex(text), []
+    for i in range(len(toks) - 1):
+        if toks[i][0] == "id" and toks[i][1] in ST_VALIDATORS and toks[i + 1] == ("p", "("):
+            j = next(m for m in range(i + 2, len(toks)) if toks[m] == ("p", ","))
+            assert toks[j - 1][0] == "id" and toks[j + 1:j + 5] == [("str", ""), ("p", ")"), ("p", "?"), ("p", ";")], \
+                toks[i:j + 5]
+            out.append((toks[j - 1][1], ST_VALIDATORS[toks[i][1]]))
+    return out
+
+
+def stress_from_source(root):
+    """From rust-old/src/stress.rs's library code, with lex: the `use` lines that open it (ST_USE); its items, which
+    must be the struct SecondaryAppraisal, the enums PrimaryAppraisal and CopingStrategy, one `impl CopingStrategy`, no
+    const or static, and the fns of ST_SOURCE plus average_effectiveness; each ST_SOURCE fn found once and equal token
+    for token to its text, LITERAL matching one float literal, read there; SecondaryAppraisal's fields (struct_fields),
+    PrimaryAppraisal's variants (no table) and CopingStrategy's variants and `average_effectiveness` table
+    (unit_enum_from_source). Also error.rs's validators and finite_result and math.rs's exp and powi shims, token for
+    token. Returns (the pub fns, {ST_LITS name: the literal's text}, the fields, PrimaryAppraisal's variants,
+    CopingStrategy's variants, its table)."""
+    toks = library_tokens(root, "stress")
+    want = lex(ST_USE)
+    assert toks[:len(want)] == want, f"the use lines: {' '.join(v for _k, v in toks[:len(want)])}"
+    for item in ("const", "static", "trait", "macro_rules", "type", "mod", "unsafe"):
+        assert ("id", item) not in toks, f"a `{item}` in stress.rs"
+    after = lambda kw: [toks[i + 1][1] for i in range(len(toks) - 1) if toks[i] == ("id", kw)]     # noqa: E731
+    assert after("struct") == ["SecondaryAppraisal"], f"the structs {after('struct')}"
+    assert after("enum") == ["PrimaryAppraisal", "CopingStrategy"], f"the enums {after('enum')}"
+    assert after("impl") == ["CopingStrategy"], f"the impl blocks {after('impl')}"
+    assert sorted(after("fn")) == sorted(list(ST_SOURCE) + ["average_effectiveness"]), f"the fns {after('fn')}"
+    pub, lits = pub_fns(toks), {}
+    for name, text in ST_SOURCE.items():
+        _b, e = fn_body(toks, name)
+        k = next(i for i in range(len(toks) - 1) if toks[i] == ("id", "fn") and toks[i + 1] == ("id", name))
+        k -= toks[k - 1] == ("id", "pub")
+        texts = em_match_text(toks, k, e, text, name)
+        assert len(texts) == len(ST_LITS[name]), f"{name}: {len(texts)} literals"
+        lits.update(zip(ST_LITS[name], texts))
+        ST_CHECKS[name] = st_checks(text)
+    etoks = library_tokens(root, "error")
+    for name, text in ST_ERROR_SOURCE.items():
+        _b, e = fn_body(etoks, name)
+        k = next(i for i in range(len(etoks) - 1) if etoks[i] == ("id", "fn") and etoks[i + 1] == ("id", name))
+        assert not em_match_text(etoks, k, e, text, f"error.rs's {name}")
+    mtoks = library_tokens(root, "math")
+    for text in ST_MATH_SOURCE:
+        pat = lex(text)
+        hits = [i for i in range(len(mtoks) - len(pat) + 1) if mtoks[i:i + len(pat)] == pat]
+        assert len(hits) == 1, f"math.rs: `{text}` found {len(hits)} times"
+    fields = struct_fields(toks, "SecondaryAppraisal")
+    pa, _none = unit_enum_from_source(root, "stress", "PrimaryAppraisal", None)
+    cs, table = unit_enum_from_source(root, "stress", "CopingStrategy", "average_effectiveness")
+    return pub, lits, fields, pa, cs, table
+
+
+def st_validate(fn, vals, row):
+    """The fn's validator calls in the text's order (ST_CHECKS): validate_finite; validate_positive (finite, then
+    `value > 0.0`); validate_non_negative (finite, then `value >= 0.0`, so −0.0 passes). `row.step` names the check."""
+    for name, kind in ST_CHECKS[fn]:
+        x = vals[name]
+        row.check(name + " finite", v_finite, x)
+        if kind == "positive":
+            row.step = name + " positive"
+            if not f_cmp(x, ">", 0.0):
+                raise Refusal(IP)
+        elif kind == "non-negative":
+            row.step = name + " non-negative"
+            if not f_cmp(x, ">=", 0.0):
+                raise Refusal(IP)
+
+
+def st_stress_intensity(primary, pc, cr, se, row):
+    """The three validate_finite, the threat level of the `match primary`, `coping = (pc.clamp(0.0, 1.0) +
+    cr.clamp(0.0, 1.0) + se.clamp(0.0, 1.0)) / 3.0` (left to right), then `threat_level * (1.0 - coping)`."""
+    st_validate("stress_intensity", dict(zip(ST_SECONDARY, (pc, cr, se))), row)
+    row.step = "ok"
+    L = ST_SRC
+    threat = L["threat"][primary]
+    cl = [rust_clamp_b(x, 0.0, 1.0) for x in (pc, cr, se)]
+    total = ieee_add(ieee_add(cl[0], cl[1], F64), cl[2], F64)
+    coping = ieee_div(total, L["coping_divisor"])
+    keep = ieee_sub(L["si_one"], coping)
+    row.info.update(clamped=cl, total=total, coping=coping, keep=keep, threat=threat)
+    return ieee_mul(threat, keep)
+
+
+def st_coping_effectiveness(strategy, c, row):
+    """validate_finite(c), `!(0.0..=1.0).contains(&c)` refused, then each arm's (peak, fit), fit_peak the
+    ProblemFocused table value, and `(peak * fit).clamp(0.0, 1.0)`."""
+    st_validate("coping_effectiveness", {"controllability": c}, row)
+    row.step = "controllability range"
+    if not (f_cmp(0.0, "<=", c) and f_cmp(c, "<=", 1.0)):
+        raise Refusal(IP)
+    row.step = "ok"
+    L, eff = ST_SRC, ST_SRC["effectiveness"]
+    fit_peak = eff["ProblemFocused"]
+    if strategy == "ProblemFocused":
+        peak, fit = fit_peak, ieee_add(L["pf_base"], ieee_mul(L["pf_slope"], c), F64)
+    elif strategy == "EmotionFocused":
+        peak, fit = fit_peak, ieee_add(L["ef_base"], ieee_mul(L["ef_slope"], ieee_sub(L["ef_one"], c)), F64)
+    elif strategy == "SocialSupport":
+        peak, fit = eff[strategy], L["ss_fit"]
+    elif strategy == "Avoidance":
+        peak, fit = eff[strategy], ieee_add(L["av_base"], ieee_mul(L["av_slope"], ieee_sub(L["av_one"], c)), F64)
+    else:
+        raise AssertionError(f"no arm for {strategy}")
+    prod = ieee_mul(peak, fit)
+    row.info.update(peak=peak, fit=fit, prod=prod)
+    out = rust_clamp_b(prod, 0.0, 1.0)
+    if bits(out) != bits(prod):
+        raise AssertionError(f"coping_effectiveness' clamp moved {prod!r} (c in [0, 1] keeps peak · fit inside)")
+    return out
+
+
+def st_resource_depletion(init, s, d, r, row):
+    """validate_positive(initial_resources), validate_finite(stress_level), validate_non_negative(duration),
+    validate_positive(depletion_rate); `effective_rate = depletion_rate * stress_level.clamp(0.0, 1.0)`, then
+    finite_result(`initial_resources * math::exp((-effective_rate) * duration)`)."""
+    st_validate("resource_depletion", {"initial_resources": init, "stress_level": s, "duration": d,
+                                       "depletion_rate": r}, row)
+    row.step = "ok"
+    sc = rust_clamp_b(s, 0.0, 1.0)
+    rate = ieee_mul(r, sc)
+    arg = ieee_mul(neg(rate), d)
+    ex = exp(arg)
+    rem = ieee_mul(init, ex)
+    row.info.update(sc=sc, rate=rate, arg=arg, ex=ex, rem=rem)
+    if arg != arg or f_cmp(arg, ">", 0.0) or not (f_cmp(0.0, "<=", rem) and f_cmp(rem, "<=", init)):
+        raise AssertionError(f"resource_depletion: the exponent {arg!r} or the remainder {rem!r} left its range")
+    return finite_result(rem)
+
+
+def st_stress_performance(s, o, sp, pk, row):
+    """validate_finite(stress), validate_finite(optimal_stress), validate_positive(spread),
+    validate_finite(peak_performance); `deviation = stress - optimal_stress`, `perf = peak * (1.0 - powi(deviation /
+    spread, 2))`, `perf.max(0.0)`."""
+    st_validate("stress_performance", {"stress": s, "optimal_stress": o, "spread": sp, "peak_performance": pk}, row)
+    row.step = "ok"
+    dev = ieee_sub(s, o)
+    q = ieee_div(dev, sp)
+    sq = ieee_mul(q, q)
+    if not same(sq, mpfr_ref.cr2("powf", q, 2.0)):
+        raise AssertionError(f"powi({q!r}, 2): x · x {sq!r} is not MPFR's pow(x, 2)")
+    factor = ieee_sub(ST_SRC["sp_one"], sq)
+    perf = ieee_mul(pk, factor)
+    row.info.update(dev=dev, q=q, sq=sq, factor=factor, perf=perf)
+    return rust_maxmin_safe(True, perf, 0.0)
+
+
+def st_burnout_risk(si, d, res, row):
+    """validate_finite(stress_intensity), validate_non_negative(duration), validate_positive(resilience);
+    `exposure = stress_intensity.max(0.0) * duration / resilience` (left to right), then
+    `(1.0 - math::exp(-exposure)).clamp(0.0, 1.0)`."""
+    st_validate("burnout_risk", {"stress_intensity": si, "duration": d, "resilience": res}, row)
+    row.step = "ok"
+    floor = rust_maxmin_safe(True, si, 0.0)
+    num = ieee_mul(floor, d)
+    exposure = ieee_div(num, res)
+    ex = exp(neg(exposure))
+    risk = ieee_sub(ST_SRC["br_one"], ex)
+    row.info.update(floor=floor, num=num, exposure=exposure, ex=ex, risk=risk)
+    out = rust_clamp_b(risk, 0.0, 1.0)
+    if exposure != exposure or bits(out) != bits(risk):
+        raise AssertionError(f"burnout_risk: exposure {exposure!r}, the clamp moved {risk!r}")
+    return out
+
+
+ST_FNS = {  # fn: (class, input shape, model, the error variants it can return); shapes: f an f64, p a PrimaryAppraisal,
+    # S SecondaryAppraisal's three fields, c a CopingStrategy. resource_depletion's finite_result cannot fire.
+    ST + "stress_intensity": ("B", "pS", st_stress_intensity, {IP}),
+    ST + "coping_effectiveness": ("B", "cf", st_coping_effectiveness, {IP}),
+    ST + "resource_depletion": ("C", "ffff", st_resource_depletion, {IP}),
+    ST + "stress_performance": ("B", "ffff", st_stress_performance, {IP}),
+    ST + "burnout_risk": ("C", "fff", st_burnout_risk, {IP}),
+}
+ST_JSON = {ST + "SecondaryAppraisal::to_json": "A", ST + "SecondaryAppraisal::from_json": "A"}
+ST_ARGS = {  # fn: its arguments' names in the row's order (stress_intensity's secondary in ST_SECONDARY's order)
+    "stress_intensity": ("primary",) + ST_SECONDARY, "coping_effectiveness": ("strategy", "controllability"),
+    "resource_depletion": ("initial_resources", "stress_level", "duration", "depletion_rate"),
+    "stress_performance": ("stress", "optimal_stress", "spread", "peak_performance"),
+    "burnout_risk": ("stress_intensity", "duration", "resilience"),
+}
+
+
+def st_bad(kind, x):
+    """Whether validator `kind` refuses x."""
+    return not is_finite_b(bits(x)) or kind == "positive" and not f_cmp(x, ">", 0.0) \
+        or kind == "non-negative" and not f_cmp(x, ">=", 0.0)
+
+
+def st_check_names(name):
+    """The refusal and check-order names of a fn's validator calls (ST_CHECKS)."""
+    out, checks = [], ST_CHECKS[name]
+    for i, (x, kind) in enumerate(checks):
+        out += [f"{x} {k} refused" for k in EM_KINDS]
+        if kind == "positive":
+            out += [f"{x} +0.0 refused", f"{x} -0.0 refused", f"{x} < 0 refused", f"{x} the least subnormal accepted"]
+        elif kind == "non-negative":
+            out += [f"{x} < 0 refused", f"{x} the greatest negative subnormal refused", f"{x} -0.0 accepted"]
+        if i + 1 < len(checks):
+            out.append(f"a {x} refusal with a later invalid argument")
+    return out
+
+
+def st_check_edges(name, vals, outcome, row):
+    """The st_check_names one row reaches."""
+    e, checks = set(), ST_CHECKS[name]
+    if outcome == "ok":
+        for x, kind in checks:
+            if kind == "positive" and bits(vals[x]) == 1:
+                e.add(f"{x} the least subnormal accepted")
+            if kind == "non-negative" and bits(vals[x]) == SIGN:
+                e.add(f"{x} -0.0 accepted")
+        return e
+    x, what = row.step.rsplit(" ", 1)
+    if x not in vals or what not in ("finite", "positive", "non-negative"):
+        return e
+    v = vals[x]
+    if what == "finite":
+        e.add(f"{x} {em_field_kind(v)} refused")
+    elif what == "positive":
+        e.add({0: f"{x} +0.0 refused", SIGN: f"{x} -0.0 refused"}.get(bits(v), f"{x} < 0 refused"))
+    else:
+        e.add(f"{x} < 0 refused")
+        if bits(v) == SIGN | 1:
+            e.add(f"{x} the greatest negative subnormal refused")
+    at = [n for n, _k in checks].index(x)
+    if any(st_bad(kind, vals[n]) for n, kind in checks[at + 1:]):
+        e.add(f"a {x} refusal with a later invalid argument")
+    return e
+
+
+ST_TINY = Fraction(1, 1 << 40)
+ST_EDGES = {  # fn: the branch points and check-order cases the rows must reach (st_edges' names); stress_intensity's
+    # `Ok under <variant>` names and the crossover's are added by check_stress from the source read
+    "stress_intensity": [n for f in ST_SECONDARY for n in em_clamp_names(f, "0", "1")]
+                        + [f"{f} -0.0 kept" for f in ST_SECONDARY]
+                        + ["coping 1 under a nonzero threat: +0.0", "coping 0: the threat level",
+                           "all fields -0.0: coping -0.0, the threat level",
+                           "a field above 1 clamped beside one below 1 (no cancelling)",
+                           "a zero threat level: +0.0 with coping < 1",
+                           "coping inexact (the clamped sum ÷ the divisor rounds)",
+                           "the order matters: (pc + cr) + se differs from pc + (cr + se)",
+                           "the order matters: ÷ 3.0 differs from × (1.0 / 3.0)",
+                           "the known value 0.49 at (Threat, 0.3, 0.3, 0.3)",
+                           "the regression (HarmLoss, 3, 0, 0): within 1e-12 of 2/3, not +0.0"],
+    "coping_effectiveness": ["controllability > 1 refused", "controllability < 0 refused",
+                             "controllability one ulp above 1 refused",
+                             "controllability the greatest negative subnormal refused",
+                             "controllability ±f64::MAX refused",
+                             "controllability -0.0 accepted", "controllability +0.0 accepted",
+                             "controllability 1 accepted", "controllability one ulp below 1 accepted",
+                             "controllability the least subnormal accepted"]
+                            + [f"{v} at controllability {c}" for v in ST_COPING_ARMS for c in ("0", "1")]
+                            + [f"{v}: 0 < c < 1" for v in ST_COPING_ARMS]
+                            + ["a refusal under every strategy",
+                               "the order matters: EmotionFocused's fit differs from ef_base + ef_slope·ef_one - "
+                               "ef_slope·c",
+                               "the order matters: Avoidance's fit differs from av_base + av_slope·av_one - "
+                               "av_slope·c"],
+    "resource_depletion": em_clamp_names("stress_level", "0", "1")
+                          + ["stress_level -0.0 kept", "stress_level clamped to 0: initial_resources exactly",
+                             "duration 0: initial_resources exactly", "duration -0.0: initial_resources exactly",
+                             "a nonzero exponent whose exp rounds to 1: initial_resources", "0 < exp < 1 (normal)",
+                             "exp underflows to a subnormal", "exp underflows to +0.0: remaining +0.0",
+                             "the exponent overflows to -inf: remaining +0.0",
+                             "effective_rate underflows to +0.0 (a nonzero rate and stress_level)",
+                             "the exponent underflows to -0.0 (a nonzero rate and duration): initial_resources",
+                             "remaining underflows to a subnormal", "remaining underflows to +0.0 with exp > 0",
+                             "initial_resources f64::MAX: remaining finite",
+                             "the known value e^-1 at (1, 1, 1, 1)",
+                             "the order matters: (rate × stress_level) × duration differs from rate × (stress_level × "
+                             "duration)"],
+    "stress_performance": ["deviation ±0: perf the peak", "a -0.0 deviation (squared +0.0)",
+                           "perf > 0 kept", "perf in (0, 2^-40] kept", "perf < 0 floored to +0.0",
+                           "perf in [-2^-40, 0) floored", "perf +0.0 kept (deviation = ±spread)",
+                           "a +0.0 peak: +0.0", "perf -0.0 floored to +0.0 (a -0.0 peak)",
+                           "perf -0.0 floored to +0.0 (a negative peak, deviation = ±spread)",
+                           "perf -0.0 floored to +0.0 (a +0.0 peak beyond the spread)",
+                           "perf NaN floored to +0.0 (a ±0.0 peak × -inf)",
+                           "perf -inf floored (a positive peak, the square overflows)",
+                           "perf +inf kept (a negative peak, the square overflows)",
+                           "a negative peak within the spread: floored",
+                           "a negative peak beyond the spread: perf > 0 kept",
+                           "the deviation of finite inputs overflows", "deviation / spread overflows (a tiny spread)",
+                           "the square of a finite ratio overflows",
+                           "a nonzero ratio whose square underflows: the peak",
+                           "the square underflows to a subnormal",
+                           "a nonzero normal square that 1.0 - sq absorbs: the peak",
+                           "the known value 0.84 at (0.3, 0.5, 0.5, 1)",
+                           "the order matters: (deviation / spread)² differs from deviation² / spread²"],
+    "burnout_risk": ["a negative intensity floored by max(0.0): +0.0", "a -0.0 intensity: +0.0",
+                     "intensity +0.0: +0.0", "duration 0 with a positive intensity: +0.0",
+                     "duration -0.0 with a positive intensity (exposure -0.0): +0.0",
+                     "a nonzero exposure whose exp rounds to 1: +0.0", "0 < risk < 1", "risk in (0, 2^-40]",
+                     "risk rounds to 1 (0 < exp <= 2^-54)", "exp underflows to a subnormal: 1",
+                     "exp underflows to +0.0: 1", "exposure overflows to +inf (intensity × duration): 1",
+                     "exposure overflows to +inf (÷ a small resilience): 1",
+                     "exposure underflows to +0.0 (÷ a large resilience): +0.0",
+                     "intensity × duration underflows to +0.0: +0.0",
+                     "the known value 1 - e^-1 at (1, 1, 1)",
+                     "the order matters: (intensity × duration) / resilience differs from intensity × (duration / "
+                     "resilience)"],
+}
+ST_CROSS = ["below the crossover: EmotionFocused > ProblemFocused",
+            "above the crossover: ProblemFocused > EmotionFocused", "at the crossover: equal",
+            "below the crossover: an f64 tie (rounding)", "above the crossover: an f64 tie (rounding)"]
+ST_GAPS = {}  # fn: [(a branch point worth a row that the corpus does not reach yet, a witness: the model's
+# arguments, its outputs)]; reported, not failed; check_stress runs each witness through the model. None now:
+# the eight it listed are rows of the corpus, and required.
+
+
+def st_args(fn, ins, fields, pa, cs):
+    """(the row's inputs as the model's arguments, None) or (None, why they are not the fn's shape): `f` one f64, `p` an
+    `e:PrimaryAppraisal.<V>`, `c` an `e:CopingStrategy.<V>`, `S` SecondaryAppraisal's fields in declaration order (read
+    from the source), handed on in ST_SECONDARY's order."""
+    args, c = [], 0
+    for s in ST_FNS[fn][1]:
+        if s == "S":
+            decl = [n for n, _t in fields]
+            vals = ins[c:c + len(decl)]
+            if len(vals) != len(decl) or not all(isinstance(x, float) for x in vals):
+                return None, f"not {len(decl)} f64 fields at {c}"
+            got = dict(zip(decl, vals))
+            args += [got[n] for n in ST_SECONDARY]
+            c += len(decl)
+        elif s == "f":
+            if c >= len(ins) or not isinstance(ins[c], float):
+                return None, f"no f64 at {c}"
+            args.append(ins[c])
+            c += 1
+        else:
+            enum, names = ("PrimaryAppraisal", pa) if s == "p" else ("CopingStrategy", cs)
+            pre = f"e:{enum}."
+            if c >= len(ins) or not isinstance(ins[c], str) or not ins[c].startswith(pre) \
+                    or ins[c][len(pre):] not in names:
+                return None, f"no {enum} variant of rust-old/src at {c}"
+            args.append(ins[c][len(pre):])
+            c += 1
+    return (args, None) if c == len(ins) else (None, "tokens past the last argument")
+
+
+def st_edges(name, args, outcome, want, row):
+    """The ST_EDGES names one row reaches, from the model's trace (`row.step`, `row.info`)."""
+    vals = dict(zip(ST_ARGS[name], args))
+    e = st_check_edges(name, vals, outcome, row)
+    info, MAX = row.info, STD[("f64", "MAX")]
+    if name == "coping_effectiveness":
+        c = args[1]
+        if outcome != "ok":
+            if row.step == "controllability range":
+                e.add("controllability < 0 refused" if f_cmp(c, "<", 0.0) else "controllability > 1 refused")
+                if bits(c) == SIGN | 1:
+                    e.add("controllability the greatest negative subnormal refused")
+                if bits(c) == bits(1.0) + 1:
+                    e.add("controllability one ulp above 1 refused")
+                if f_abs(c) == MAX:
+                    e.add("controllability ±f64::MAX refused")
+            return e
+        e.add({0: "controllability +0.0 accepted", SIGN: "controllability -0.0 accepted",
+               bits(1.0): "controllability 1 accepted", bits(1.0) - 1: "controllability one ulp below 1 accepted",
+               1: "controllability the least subnormal accepted"}.get(bits(c), ""))
+        s = args[0]
+        for arm, pre in (("EmotionFocused", "ef"), ("Avoidance", "av")):
+            if s == arm:
+                L = ST_SRC
+                flat = ieee_sub(ieee_add(L[pre + "_base"], ieee_mul(L[pre + "_slope"], L[pre + "_one"]), F64),
+                                ieee_mul(L[pre + "_slope"], c))
+                if bits(ieee_mul(info["peak"], flat)) != bits(want):
+                    e.add(f"the order matters: {arm}'s fit differs from {pre}_base + {pre}_slope·{pre}_one - "
+                          f"{pre}_slope·c")
+        if f_cmp(c, "==", 0.0):
+            e.add(f"{s} at controllability 0")
+        elif f_cmp(c, "==", 1.0):
+            e.add(f"{s} at controllability 1")
+        else:
+            e.add(f"{s}: 0 < c < 1")
+    elif outcome != "ok":
+        return e
+    elif name == "stress_intensity":
+        primary = args[0]
+        e.add(f"Ok under {primary}")
+        cl, coping, keep, threat = info["clamped"], info["coping"], info["keep"], info["threat"]
+        for f, x in zip(ST_SECONDARY, args[1:]):
+            e |= em_clamp_edges(f, x, "0", "1")
+            if bits(x) == SIGN:
+                e.add(f"{f} -0.0 kept")
+        if f_cmp(threat, ">", 0.0):
+            if bits(keep) == 0:
+                e.add("coping 1 under a nonzero threat: +0.0")
+            if f_cmp(coping, "==", 0.0) and bits(want) == bits(threat):
+                e.add("coping 0: the threat level")
+            if any(f_cmp(x, ">", 1.0) for x in args[1:]) and any(f_cmp(x, "<", 1.0) for x in cl):
+                e.add("a field above 1 clamped beside one below 1 (no cancelling)")
+        elif f_cmp(coping, "<", 1.0) and bits(want) == 0:
+            e.add("a zero threat level: +0.0 with coping < 1")
+        if bits(coping) == SIGN and bits(want) == bits(threat):
+            e.add("all fields -0.0: coping -0.0, the threat level")
+        if Fraction(coping) != Fraction(info["total"]) / Fraction(ST_SRC["coping_divisor"]):
+            e.add("coping inexact (the clamped sum ÷ the divisor rounds)")
+        right = ieee_div(ieee_add(cl[0], ieee_add(cl[1], cl[2], F64), F64), ST_SRC["coping_divisor"])
+        if bits(ieee_mul(threat, ieee_sub(ST_SRC["si_one"], right))) != bits(want):
+            e.add("the order matters: (pc + cr) + se differs from pc + (cr + se)")
+        recip = ieee_mul(info["total"], ieee_div(1.0, ST_SRC["coping_divisor"]))
+        if bits(ieee_mul(threat, ieee_sub(ST_SRC["si_one"], recip))) != bits(want):
+            e.add("the order matters: ÷ 3.0 differs from × (1.0 / 3.0)")
+        if primary == "Threat" and args[1:] == [0.3, 0.3, 0.3]:
+            e.add("the known value 0.49 at (Threat, 0.3, 0.3, 0.3)")
+        if primary == "HarmLoss" and args[1:] == [3.0, 0.0, 0.0] and abs(Fraction(want) - Fraction(2, 3)) < 1e-12:
+            e.add("the regression (HarmLoss, 3, 0, 0): within 1e-12 of 2/3, not +0.0")
+        if any(math.isnan(x) for x in (coping, keep, want)):
+            raise AssertionError(f"stress_intensity: a NaN from finite fields: {coping!r}, {keep!r}, {want!r}")
+    elif name == "resource_depletion":
+        init, s, d, r = args
+        sc, rate, arg, ex, rem = (info[k] for k in ("sc", "rate", "arg", "ex", "rem"))
+        e |= em_clamp_edges("stress_level", s, "0", "1")
+        if bits(s) == SIGN:
+            e.add("stress_level -0.0 kept")
+        if f_cmp(s, "<", 0.0) and bits(rem) == bits(init):
+            e.add("stress_level clamped to 0: initial_resources exactly")
+        if bits(d) == 0 and bits(rem) == bits(init):
+            e.add("duration 0: initial_resources exactly")
+        if bits(d) == SIGN and bits(rem) == bits(init):
+            e.add("duration -0.0: initial_resources exactly")
+        if f_cmp(arg, "<", 0.0) and bits(ex) == bits(1.0):
+            e.add("a nonzero exponent whose exp rounds to 1: initial_resources")
+        if f_cmp(ex, "<", 1.0) and is_normal_b(bits(ex)):
+            e.add("0 < exp < 1 (normal)")
+        if em_subnormal(ex):
+            e.add("exp underflows to a subnormal")
+        if ex == 0.0 and math.isfinite(arg):
+            e.add("exp underflows to +0.0: remaining +0.0")
+        if arg == -math.inf:
+            e.add("the exponent overflows to -inf: remaining +0.0")
+        if f_cmp(sc, ">", 0.0) and rate == 0.0:
+            e.add("effective_rate underflows to +0.0 (a nonzero rate and stress_level)")
+        if f_cmp(rate, ">", 0.0) and f_cmp(d, ">", 0.0) and bits(arg) == SIGN and bits(rem) == bits(init):
+            e.add("the exponent underflows to -0.0 (a nonzero rate and duration): initial_resources")
+        if em_subnormal(rem):
+            e.add("remaining underflows to a subnormal")
+        if rem == 0.0 and f_cmp(ex, ">", 0.0):
+            e.add("remaining underflows to +0.0 with exp > 0")
+        if init == MAX:
+            e.add("initial_resources f64::MAX: remaining finite")
+        if args == [1.0, 1.0, 1.0, 1.0]:
+            e.add("the known value e^-1 at (1, 1, 1, 1)")
+        if bits(ieee_mul(init, exp(neg(ieee_mul(r, ieee_mul(sc, d)))))) != bits(want):
+            e.add("the order matters: (rate × stress_level) × duration differs from rate × (stress_level × duration)")
+    elif name == "stress_performance":
+        s, o, sp, pk = args
+        dev, q, sq, factor, perf = (info[k] for k in ("dev", "q", "sq", "factor", "perf"))
+        if dev == 0.0:
+            e.add("deviation ±0: perf the peak" if bits(want) == bits(rust_maxmin_safe(True, pk, 0.0)) else "")
+        if bits(dev) == SIGN and bits(sq) == 0:
+            e.add("a -0.0 deviation (squared +0.0)")
+        if perf != perf:
+            e.add("perf NaN floored to +0.0 (a ±0.0 peak × -inf)" if pk == 0.0 and factor == -math.inf else "")
+        elif perf == -math.inf:
+            e.add("perf -inf floored (a positive peak, the square overflows)" if f_cmp(pk, ">", 0.0) else "")
+        elif perf == math.inf:
+            e.add("perf +inf kept (a negative peak, the square overflows)" if f_cmp(pk, "<", 0.0) else "")
+        elif bits(perf) == 0:
+            if bits(pk) == 0:
+                e.add("a +0.0 peak: +0.0")
+            elif bits(factor) == 0:
+                e.add("perf +0.0 kept (deviation = ±spread)")
+        elif bits(perf) == SIGN:
+            if bits(pk) == SIGN:
+                e.add("perf -0.0 floored to +0.0 (a -0.0 peak)")
+            elif f_cmp(pk, "<", 0.0) and bits(factor) == 0:
+                e.add("perf -0.0 floored to +0.0 (a negative peak, deviation = ±spread)")
+            elif bits(pk) == 0 and f_cmp(factor, "<", 0.0):
+                e.add("perf -0.0 floored to +0.0 (a +0.0 peak beyond the spread)")
+        elif f_cmp(perf, ">", 0.0):
+            e.add("perf > 0 kept")
+            if Fraction(perf) <= ST_TINY:
+                e.add("perf in (0, 2^-40] kept")
+            if f_cmp(pk, "<", 0.0):
+                e.add("a negative peak beyond the spread: perf > 0 kept")
+        else:
+            e.add("perf < 0 floored to +0.0")
+            if -Fraction(perf) <= ST_TINY:
+                e.add("perf in [-2^-40, 0) floored")
+            if f_cmp(pk, "<", 0.0):
+                e.add("a negative peak within the spread: floored")
+        if math.isinf(dev):
+            e.add("the deviation of finite inputs overflows")
+        elif math.isinf(q):
+            e.add("deviation / spread overflows (a tiny spread)")
+        elif math.isinf(sq):
+            e.add("the square of a finite ratio overflows")
+        if q != 0.0 and sq == 0.0:
+            e.add("a nonzero ratio whose square underflows: the peak")
+        if em_subnormal(sq):
+            e.add("the square underflows to a subnormal")
+        if is_normal_b(bits(sq)) and bits(factor) == bits(ST_SRC["sp_one"]):
+            e.add("a nonzero normal square that 1.0 - sq absorbs: the peak")
+        if args == [0.3, 0.5, 0.5, 1.0]:
+            e.add("the known value 0.84 at (0.3, 0.5, 0.5, 1)")
+        alt = ieee_mul(pk, ieee_sub(ST_SRC["sp_one"], ieee_div(ieee_mul(dev, dev), ieee_mul(sp, sp))))
+        if not same(rust_maxmin_safe(True, alt, 0.0), want):
+            e.add("the order matters: (deviation / spread)² differs from deviation² / spread²")
+    elif name == "burnout_risk":
+        si, d, res = args
+        floor, num, exposure, ex, risk = (info[k] for k in ("floor", "num", "exposure", "ex", "risk"))
+        if f_cmp(si, "<", 0.0):
+            e.add("a negative intensity floored by max(0.0): +0.0" if bits(want) == 0 else "")
+        if bits(si) == SIGN:
+            e.add("a -0.0 intensity: +0.0" if bits(want) == 0 else "")
+        if bits(si) == 0:
+            e.add("intensity +0.0: +0.0" if bits(want) == 0 else "")
+        if f_cmp(si, ">", 0.0) and bits(d) == 0:
+            e.add("duration 0 with a positive intensity: +0.0")
+        if f_cmp(si, ">", 0.0) and bits(d) == SIGN and bits(exposure) == SIGN and bits(want) == 0:
+            e.add("duration -0.0 with a positive intensity (exposure -0.0): +0.0")
+        if f_cmp(exposure, ">", 0.0) and bits(ex) == bits(1.0):
+            e.add("a nonzero exposure whose exp rounds to 1: +0.0")
+        if f_cmp(want, ">", 0.0) and f_cmp(want, "<", 1.0):
+            e.add("0 < risk < 1")
+            if Fraction(want) <= ST_TINY:
+                e.add("risk in (0, 2^-40]")
+        if bits(want) == bits(1.0) and f_cmp(ex, ">", 0.0):
+            e.add("risk rounds to 1 (0 < exp <= 2^-54)")
+        if em_subnormal(ex):
+            e.add("exp underflows to a subnormal: 1")
+        if ex == 0.0 and math.isfinite(exposure):
+            e.add("exp underflows to +0.0: 1")
+        if math.isinf(num):
+            e.add("exposure overflows to +inf (intensity × duration): 1")
+        elif math.isinf(exposure):
+            e.add("exposure overflows to +inf (÷ a small resilience): 1")
+        if f_cmp(num, ">", 0.0) and exposure == 0.0:
+            e.add("exposure underflows to +0.0 (÷ a large resilience): +0.0")
+        if f_cmp(floor, ">", 0.0) and f_cmp(d, ">", 0.0) and bits(num) == 0 and bits(want) == 0:
+            e.add("intensity × duration underflows to +0.0: +0.0")
+        if args == [1.0, 1.0, 1.0]:
+            e.add("the known value 1 - e^-1 at (1, 1, 1)")
+        if not same(ieee_sub(ST_SRC["br_one"], exp(neg(ieee_mul(floor, ieee_div(d, res))))), want):
+            e.add("the order matters: (intensity × duration) / resilience differs from intensity × (duration / "
+                  "resilience)")
+    e.discard("")
+    return e
+
+
+def st_crossover():
+    """The controllability c* where ProblemFocused's and EmotionFocused's exact fits meet (they share fit_peak), from
+    the literals read: pf_base + pf_slope · c = ef_base + ef_slope · (ef_one − c); both slopes must be positive, so
+    EmotionFocused's exact fit is the greater below c* and ProblemFocused's above."""
+    L = {k: Fraction(ST_SRC[k]) for k in ("pf_base", "pf_slope", "ef_base", "ef_slope", "ef_one")}
+    assert L["pf_slope"] > 0 and L["ef_slope"] > 0, "a fit slope that is not positive"
+    return (L["ef_base"] + L["ef_slope"] * L["ef_one"] - L["pf_base"]) / (L["pf_slope"] + L["ef_slope"])
+
+
+def st_cross_edges(cope, cstar):
+    """The ST_CROSS names reached by the controllabilities with both a ProblemFocused and an EmotionFocused Ok row."""
+    e = set()
+    for cb, by in cope.items():
+        if "ProblemFocused" not in by or "EmotionFocused" not in by:
+            continue
+        c, pf, ef = Fraction(from_bits(cb)), by["ProblemFocused"], by["EmotionFocused"]
+        side = "below" if c < cstar else "above" if c > cstar else "at"
+        if side == "at":
+            if f_cmp(pf, "==", ef):
+                e.add("at the crossover: equal")
+        elif f_cmp(pf, "==", ef):
+            e.add(f"{side} the crossover: an f64 tie (rounding)")
+        elif side == "below" and f_cmp(ef, ">", pf):
+            e.add("below the crossover: EmotionFocused > ProblemFocused")
+        elif side == "above" and f_cmp(pf, ">", ef):
+            e.add("above the crossover: ProblemFocused > EmotionFocused")
+        else:
+            raise AssertionError(f"coping_effectiveness at {from_bits(cb)!r}: rounding inverts the order ({pf!r}, "
+                                 f"{ef!r})")
+    return e
+
+
+def check_stress(root, rows, notes):
+    """Every stress row re-derived bit for bit (class C too: resource_depletion and burnout_risk at 0 ulp against MPFR's
+    exp; zeros' signs included, any NaN for any NaN), the ADR 0002 row 16 notes placed exactly (no row 8: stress has no
+    usize), every other note a description of its call, and the grid's coverage. Returns (fails, the source read and
+    the edges reached: a description)."""
+    from urllib.parse import unquote_to_bytes
+    fails = []
+    try:
+        pub, lits, fields, pa, cs, table = stress_from_source(root)
+    except AssertionError as exc:
+        return [f"stress.rs (or error.rs / math.rs) differs from the transcription: {exc}"], "-"
+    ST_SRC.clear()
+    ST_SRC.update({name: lit_f64(text) for name, text in lits.items()})
+    ST_SRC["threat"] = {v: ST_SRC[f"threat {v}"] for v in ST_THREAT_ARMS}
+    ST_SRC["effectiveness"] = table
+    if set(pub) != ST_PUB:
+        fails.append(f"stress.rs's pub fns {sorted(pub)} differ from the modelled {sorted(ST_PUB)}")
+    if sorted(ST_THREAT_ARMS) != sorted(pa):
+        return fails + [f"PrimaryAppraisal's variants {pa}: stress_intensity's arms are {ST_THREAT_ARMS}"], "-"
+    if sorted(ST_COPING_ARMS) != sorted(cs):
+        return fails + [f"CopingStrategy's variants {cs}: coping_effectiveness' arms are {ST_COPING_ARMS}"], "-"
+    if sorted(n for n, _t in fields) != sorted(ST_SECONDARY) or any(t != "f64" for _n, t in fields):
+        return fails + [f"SecondaryAppraisal's fields {fields}: the model takes the f64s {ST_SECONDARY}"], "-"
+    if [n for n, _k in ST_CHECKS["stress_intensity"]] != list(ST_SECONDARY):
+        return fails + [f"stress_intensity validates {ST_CHECKS['stress_intensity']}, not {ST_SECONDARY}"], "-"
+    for name in ST_SOURCE:
+        if [n for n, _k in ST_CHECKS[name]] != [n for n in ST_ARGS[name] if n not in ("primary", "strategy")]:
+            fails.append(f"{name} validates {ST_CHECKS[name]}, not each argument of {ST_ARGS[name]} once in order")
+    STRUCTS["SecondaryAppraisal"] = fields
+    vnames = [n for n, _ in error_variants(root)]
+    for code in (IP, CE):
+        if code[2:] not in vnames:
+            fails.append(f"{code[2:]} is no BodhError variant in rust-old/src/error.rs")
+    try:
+        cstar = st_crossover()
+    except AssertionError as exc:
+        return fails + [f"coping_effectiveness: {exc}"], "-"
+    edges_want = {n: list(w) for n, w in ST_EDGES.items()}
+    edges_want["stress_intensity"] = ([f"Ok under {v}" for v in pa] + st_check_names("stress_intensity")
+                                      + edges_want["stress_intensity"])
+    edges_want["coping_effectiveness"] = (st_check_names("coping_effectiveness") + edges_want["coping_effectiveness"]
+                                          + ST_CROSS)
+    for name in ("resource_depletion", "stress_performance", "burnout_risk"):
+        edges_want[name] = st_check_names(name) + edges_want[name]
+    pam = UnitEnumRows(ST, "PrimaryAppraisal", pa, {}, None)
+    csm = UnitEnumRows(ST, "CopingStrategy", cs, table, "average_effectiveness")
+    seen = {}                         # fn → its outcomes ("ok", an E: token; "row", "accepted", "refused" for JSON)
+    edges = {}                        # fn's short name → the ST_EDGES names reached
+    cope = {}                         # controllability's bits → {strategy: Ok value}
+    refused_under, ok_under = set(), set()
+    nonfinite_json, sequence_json = set(), set()
+    reads = mapped = 0
+    for k, fn, cls, ins, outs in rows:
+        note = notes[k]
+        if "ADR 0002 row 8" in note:
+            fails.append(f"line {k}: an ADR 0002 row 8 note, and stress has no usize: {note[:50]!r}")
+        if fn in ST_FNS:
+            want_cls = ST_FNS[fn][0]
+        elif fn in ST_JSON or fn in pam.kind or fn in csm.kind:
+            want_cls = "A"
+        else:
+            fails.append(f"line {k}: {fn} is not a stress fn")
+            continue
+        if cls != want_cls:
+            fails.append(f"line {k}: {fn} is class {cls}, must be {want_cls}")
+        if not (note.startswith(fn + "(") or note.startswith("ADR 0002 row 16: ")):
+            fails.append(f"line {k}: the note {note[:50]!r} is not a description of the {fn} call")
+        seen.setdefault(fn, set())
+        if fn in pam.kind or fn in csm.kind:
+            if len(outs) != 1:
+                fails.append(f"line {k}: {fn} has {len(outs)} outputs")
+                continue
+            seen[fn].add("row")
+            fails += (pam if fn in pam.kind else csm).check(k, fn, ins, outs, note)
+            continue
+        struct, _, method = fn[len(ST):].rpartition("::")
+        if method == "from_json":
+            if len(ins) != 1 or not isinstance(ins[0], str) or not ins[0].startswith("s:"):
+                fails.append(f"line {k}: from_json takes one s: document, the row gives {ins}")
+                continue
+            doc = unquote_to_bytes(ins[0][2:])
+            want = serde_read(struct, doc)
+            reads += 1
+            if len(want) != len(outs) or not all(dc_same(a, b) for a, b in zip(want, outs)):
+                fails.append(f"line {k}: {fn}({doc[:60]!r}) recorded {outs}, model 2 reads {want}")
+            if want == ["E:Deserialize"]:
+                seen[fn].add("refused")
+                bayan = None
+            else:
+                seen[fn].add("accepted")
+                if doc.lstrip(JSON_WS)[:1] == b"[":
+                    sequence_json.add(struct)
+                bayan = bayan_refusal(doc)
+            if (bayan is not None) != note.startswith("ADR 0002 row 16"):
+                fails.append(f"line {k}: {fn}({doc[:60]!r}): bayan's refusal {bayan!r}, the note {note[:40]!r}")
+            mapped += bayan is not None
+            continue
+        if note.startswith("ADR"):
+            fails.append(f"line {k}: an ADR 0002 note on {fn}: {note[:40]!r}")
+        if method == "to_json":
+            seen[fn].add("ok")
+            fails += struct_json_fails(k, fields, ins, outs)
+            if any(isinstance(x, float) and not is_finite_b(bits(x)) for x in ins):
+                nonfinite_json.add(struct)
+            continue
+        args, why = st_args(fn, ins, fields, pa, cs)
+        if args is None:
+            fails.append(f"line {k}: {fn}: the inputs {ins[:8]} are not its shape: {why}")
+            continue
+        if len(outs) != 1:
+            fails.append(f"line {k}: {fn} has {len(outs)} outputs")
+            continue
+        row = ByRow()
+        try:
+            want = ST_FNS[fn][2](*args, row)
+            outcome = "ok"
+        except Refusal as r:
+            want = outcome = str(r)
+        except AssertionError as exc:
+            fails.append(f"line {k}: {fn}{tuple(ins)}: {exc}")
+            continue
+        if not dc_same(want, outs[0]):                          # bit for bit, a zero's sign too; any NaN for any NaN
+            tok = lambda x: f"f:{bits(x):016x} ({x!r})" if isinstance(x, float) else repr(x)    # noqa: E731
+            fails.append(f"line {k}: {fn}{tuple(ins)} = {tok(outs[0])}, the model gives {tok(want)}")
+        seen[fn].add(outcome)
+        name = fn[len(ST):]
+        if name == "coping_effectiveness":
+            (refused_under if outcome != "ok" else ok_under).add(args[0])
+            if outcome == "ok":
+                cope.setdefault(bits(args[1]), {})[args[0]] = want
+        try:
+            edges.setdefault(name, set()).update(st_edges(name, args, outcome, want, row))
+        except AssertionError as exc:
+            fails.append(f"line {k}: {fn}{tuple(ins)}: {exc}")
+    if refused_under == set(cs):
+        edges.setdefault("coping_effectiveness", set()).add("a refusal under every strategy")
+    try:
+        edges.setdefault("coping_effectiveness", set()).update(st_cross_edges(cope, cstar))
+    except AssertionError as exc:
+        fails.append(str(exc))
+    # Coverage: every fn, each outcome it can have, the edges, the struct's JSON and the enums' rows.
+    for fn in list(ST_FNS) + list(ST_JSON) + list(pam.kind) + list(csm.kind):
+        if fn not in seen:
+            fails.append(f"coverage: no {fn} row")
+    for fn, (_c, _s, _m, errs) in ST_FNS.items():
+        missing = ({"ok"} | errs) - seen.get(fn, set())
+        extra = seen.get(fn, set()) - ({"ok"} | errs)
+        if missing:
+            fails.append(f"coverage: {fn} has no row for {sorted(missing)}")
+        if extra:
+            fails.append(f"coverage: {fn} returns {sorted(extra)}, which rust-old/src's code cannot")
+    if ok_under != set(cs):
+        fails.append(f"coverage: coping_effectiveness is Ok under {sorted(ok_under)}, not every one of {cs}")
+    gap_names = {name: [w for w, _a, _o in items] for name, items in ST_GAPS.items()}
+    for name, items in ST_GAPS.items():
+        for what, args, outs in items:
+            row = ByRow()
+            try:
+                got, oc = ST_FNS[ST + name][2](*args, row), "ok"
+            except Refusal as r:
+                got = oc = str(r)
+            reached = st_edges(name, list(args), oc, got, row)
+            if name == "coping_effectiveness" and what in ST_CROSS:
+                other = "EmotionFocused" if args[0] == "ProblemFocused" else "ProblemFocused"
+                got2 = ST_FNS[ST + name][2](other, args[1], ByRow())
+                reached |= st_cross_edges({bits(args[1]): {args[0]: got, other: got2}}, cstar)
+            if what not in edges_want.get(name, ()) or what not in reached or not same_tokens(outs, [got]):
+                fails.append(f"ST_GAPS' {name}: {what}: the witness {args} gives {got}, reaching {sorted(reached)}")
+    for name, whats in edges_want.items():
+        for what in whats:
+            if what not in edges.get(name, set()) and what not in gap_names.get(name, ()):
+                fails.append(f"coverage: no {name} row with {what}")
+    if "SecondaryAppraisal" not in nonfinite_json:
+        fails.append("coverage: no SecondaryAppraisal::to_json row with a non-finite field (written null)")
+    for what in ("accepted", "refused"):
+        if what not in seen.get(ST + "SecondaryAppraisal::from_json", set()):
+            fails.append(f"coverage: SecondaryAppraisal::from_json has no {what} row")
+    if "SecondaryAppraisal" not in sequence_json:
+        fails.append("coverage: SecondaryAppraisal::from_json accepts no sequence form")
+    fails += pam.coverage() + csm.coverage()
+    total = sum(len(w) for w in edges_want.values())
+    reached = sum(len(set(w) & edges.get(n, set())) for n, w in edges_want.items())
+    gaps = [f"{n}: {w}" for n, ws in gap_names.items() for w in ws if w not in edges.get(n, set())]
+    lit = lambda n: lits[n]                                                             # noqa: E731
+    read = (f"every fn's text, error.rs's validators and finite_result and math.rs's exp and powi shims, "
+            f"SecondaryAppraisal's fields, PrimaryAppraisal's {len(pa)} variants and stress_intensity's threat levels "
+            f"({', '.join(f'{v} {lit(f'threat {v}')}' for v in ST_THREAT_ARMS)}), CopingStrategy's {len(cs)} variants "
+            f"and table ({', '.join(f'{v} {table[v]!r}' for v in cs)}), coping's ÷ `{lit('coping_divisor')}` and "
+            f"coping_effectiveness' fits `{lit('pf_base')} + {lit('pf_slope')}c`, `{lit('ef_base')} + "
+            f"{lit('ef_slope')}({lit('ef_one')} - c)`, `{lit('ss_fit')}`, `{lit('av_base')} + {lit('av_slope')}"
+            f"({lit('av_one')} - c)` read independently (crossover c* = {cstar}); {reached} of {total} branch points "
+            f"and check-order cases reached"
+            + (f", {len(gaps)} known gaps not yet ({'; '.join(gaps)})" if gaps else "")
+            + f"; {reads + pam.reads + csm.reads} documents re-read by model 2, {mapped + pam.mapped + csm.mapped} of "
+              f"them bayan's whole-document refusals")
+    return fails, read
+
+
 STD_F64_NAMES = {name for head, name in STD if head == "f64"}
 
 
@@ -7339,6 +8235,11 @@ def main(argv):
             notes = {}
             rows = read_corpus(gold / f"{module}.tsv", module, notes)
             fails, read = check_emotion(root, rows, notes)
+            detail = f"{len(rows)} rows re-derived ({read})"
+        elif module == "stress":
+            notes = {}
+            rows = read_corpus(gold / f"{module}.tsv", module, notes)
+            fails, read = check_stress(root, rows, notes)
             detail = f"{len(rows)} rows re-derived ({read})"
         elif module == "error":
             fails = check_error(root, rows)

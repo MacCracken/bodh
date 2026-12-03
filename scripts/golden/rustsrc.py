@@ -235,6 +235,26 @@ def method_struct_table(root, module, ty, method, struct):
     return out
 
 
+def fn_match_table(root, module, fn, binding, enum):
+    """{variant: f64} of `let <binding> = match <var> { <enum>::A => <literal>, ... };` inside `pub fn <fn>(...)` in
+    rust-old/src/<module>.rs's library text (stress_intensity's threat levels). An arm may name several variants."""
+    text = library_text(Path(root) / "rust-old" / "src" / f"{module}.rs")
+    fm = re.search(r"\bpub fn %s\(" % re.escape(fn), text)
+    if not fm:
+        raise ValueError(f"{module}: no `pub fn {fn}`")
+    m = re.compile(r"\blet %s = match \w+ \{(.*?)\n\s*\};" % re.escape(binding), re.S).search(text, fm.end())
+    if not m:
+        raise ValueError(f"{module}::{fn}: no `let {binding} = match ... {{ ... }};`")
+    out = {}
+    pat = r"((?:%s::\w+\s*\|\s*)*%s::\w+)\s*=>\s*([-0-9._eE]+(?:_?f64)?),"
+    for arm in re.finditer(pat % (re.escape(enum), re.escape(enum)), m.group(1)):
+        for v in re.findall(r"%s::(\w+)" % re.escape(enum), arm.group(1)):
+            if v in out:
+                raise ValueError(f"{module}::{fn}::{binding}: {v} twice")
+            out[v] = rust_float(arm.group(2))
+    return out
+
+
 def struct_fields(root, module, name):
     """[(field, Rust type)] of `pub struct <name> { pub field: Type, ... }` in rust-old/src/<module>.rs, in order."""
     text = library_text(Path(root) / "rust-old" / "src" / f"{module}.rs")

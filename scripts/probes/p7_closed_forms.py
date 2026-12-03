@@ -11,8 +11,8 @@ worse than a few ulp is a 2.1 candidate.
     python3 -I -B scripts/probes/p7_closed_forms.py [module ...]     # default: every module listed below
 
 M2 part 1: psychophysics; part 2: learning; part 3: decision; part 4: irt; part 5: bridge. M3 part 1: cognition;
-part 2: memory; part 3: attention. M4 part 1: bayesian; part 2: perception; part 3: psychometrics. M5 part 1: emotion.
-Each later part adds its module's truths."""
+part 2: memory; part 3: attention. M4 part 1: bayesian; part 2: perception; part 3: psychometrics. M5 part 1: emotion;
+part 2: stress. Each later part adds its module's truths."""
 import ctypes
 import math
 from fractions import Fraction
@@ -36,6 +36,7 @@ from emit import m_memory as MEM  # noqa: E402
 from emit import m_perception as PER  # noqa: E402
 from emit import m_psychophysics as PSY  # noqa: E402
 from emit import m_psychometrics as PSM  # noqa: E402
+from emit import m_stress as STR  # noqa: E402
 from emit.model import Refusal  # noqa: E402
 
 # ── MPFR at 256 bits ──
@@ -626,8 +627,11 @@ def t_blend(k, sv, sa, ov, oa, t):               # field k of self + t·(other �
     return None
 
 
-def t_appraise(k, n, p, g, c, nc):               # field k: 0.5p + 0.5g, or 0.6n − 0.4c, clamped; the weights as rustc reads them
-    x = Fraction(0.5) * (Fraction(p) + Fraction(g)) if k == 0 else Fraction(0.6) * Fraction(n) - Fraction(0.4) * Fraction(c)
+def t_appraise(k, n, p, g, c, nc):               # field k: 0.5p + 0.5g, or 0.6n − 0.4c, clamped (weights as rustc reads)
+    if k == 0:
+        x = Fraction(0.5) * (Fraction(p) + Fraction(g))
+    else:
+        x = Fraction(0.6) * Fraction(n) - Fraction(0.4) * Fraction(c)
     _set_frac(0, _clampq(x, -1, 1))
     return None
 
@@ -656,6 +660,44 @@ def t_mood_bias(base, cv, ca, mv, ma, w):        # base · (1 + w · (1 − min(
     y = _m.mpfr_get_d(B(_REGS[0]), R)
     if y < 0.0 or y > 1.0:
         _set_frac(0, Fraction(min(max(y, 0.0), 1.0)))
+    return None
+
+
+def t_stress_intensity(primary, pc, cr, se):    # threat · (1 − mean of the clamped components), exact
+    coping = sum(_clampq(Fraction(x), 0, 1) for x in (pc, cr, se)) / 3
+    _set_frac(0, Fraction(STR.THREAT[primary]) * (1 - coping))
+    return None
+
+
+def t_coping(strategy, c):                       # peak · fit, clamped, exact
+    c = Fraction(c)
+    pk = Fraction(STR.AVERAGE["ProblemFocused"])
+    if strategy == "ProblemFocused":
+        v = pk * (Fraction(0.5) + Fraction(0.5) * c)
+    elif strategy == "EmotionFocused":
+        v = pk * (Fraction(0.5) + Fraction(0.5) * (1 - c))
+    elif strategy == "SocialSupport":
+        v = Fraction(STR.AVERAGE[strategy]) * Fraction(0.8)
+    else:
+        v = Fraction(STR.AVERAGE[strategy]) * (Fraction(0.3) + Fraction(0.4) * (1 - c))
+    _set_frac(0, _clampq(v, 0, 1))
+    return None
+
+
+def t_depletion(init, s, d, rate):               # initial · e^(−rate · clamp(s) · d), the exponent exact
+    _set_frac(1, -Fraction(rate) * _clampq(Fraction(s), 0, 1) * Fraction(d)); W.op("exp", 1, 1)
+    _set_frac(2, Fraction(init)); W.op("mul", 0, 1, 2)
+    return None
+
+
+def t_stress_perf(s, o, sp, pk):                 # max(peak · (1 − ((s − o) / spread)²), 0), exact
+    _set_frac(0, max(Fraction(pk) * (1 - ((Fraction(s) - Fraction(o)) / Fraction(sp)) ** 2), Fraction(0)))
+    return None
+
+
+def t_burnout(i, d, r):                          # clamp(1 − e^(−max(i, 0) · d / r)), the exponent exact
+    _set_frac(1, -max(Fraction(i), Fraction(0)) * Fraction(d) / Fraction(r)); W.op("exp", 1, 1)
+    _m.mpfr_set_ui(B(_REGS[2]), 1, R); W.op("sub", 0, 2, 1)
     return None
 
 
@@ -1313,9 +1355,46 @@ def emotion():
             report(name, "golden rows", errs, zt)
 
 
+MODEL_STRESS = {
+    "stress_intensity": (STR.stress_intensity, t_stress_intensity),
+    "coping_effectiveness": (STR.coping_effectiveness, t_coping),
+    "resource_depletion": (STR.resource_depletion, t_depletion),
+    "stress_performance": (STR.stress_performance, t_stress_perf),
+    "burnout_risk": (STR.burnout_risk, t_burnout),
+}
+
+
+def stress():
+    import random
+    g = random.Random(0x70CD)
+    n = 5000
+
+    def u(lo, hi):                                 # full 53-bit significands
+        return g.uniform(lo, hi) * 0.7853981633974483 / 0.7853981633974484
+
+    study = {
+        "stress_intensity": [((g.choice(STR.PRIMARY), u(0, 1), u(0, 1), u(0, 1)), None) for _ in range(n)],
+        "coping_effectiveness": [((g.choice(STR.STRATEGIES), u(0, 1)), None) for _ in range(n)],
+        "resource_depletion": [((u(0.1, 10), u(0, 1), u(0, 50), u(0.01, 2)), None) for _ in range(n)],
+        "stress_performance": [((u(0, 1), u(0, 1), u(0.05, 1), u(0, 2)), None) for _ in range(n)],
+        "burnout_risk": [((u(0, 1), u(0, 20), u(0.1, 5)), None) for _ in range(n)],
+    }
+    rows = golden("stress")
+    for name in MODEL_STRESS:
+        errs, zt = measure(name, study[name], MODEL_STRESS)
+        report(name, "a study's range", errs, zt)
+        if name in ("resource_depletion", "stress_performance", "burnout_risk"):
+            errs, zt = measure(name, rows.get(name, []), MODEL_STRESS)
+            report(name, "golden rows", errs, zt)
+    # burnout risk near 0: 1 − e^(−x) for a small exposure x cancels (the risk is x − x²/2 …)
+    tiny = [((10.0 ** -k, 1.0, 1.0), None) for k in range(1, 300, 4)]
+    errs, zt = measure("burnout_risk", tiny, MODEL_STRESS)
+    report("burnout_risk", "exposure 10^-k (sweep)", errs, zt)
+
+
 MODULES = {"psychophysics": psychophysics, "learning": learning, "decision": decision, "irt": irt, "bridge": bridge,
            "cognition": cognition, "memory": memory, "attention": attention, "bayesian": bayesian,
-           "perception": perception, "psychometrics": psychometrics, "emotion": emotion}
+           "perception": perception, "psychometrics": psychometrics, "emotion": emotion, "stress": stress}
 
 
 def main(argv):

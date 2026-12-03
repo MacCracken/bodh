@@ -1,0 +1,240 @@
+# stress.cyr — the transactional stress model, coping and stress-performance (port of Rust 1.1.0's src/stress.rs):
+# Lazarus & Folkman's appraisals (1984), coping's goodness of fit, Hobfoll's resource depletion (1989), the
+# stress-performance curve and burnout risk.
+#
+# Each function is 1.1.0's, in its operation order and check order. `resource_depletion` and `burnout_risk` take the
+# correctly rounded exp (src/crmath.cyr; ADR 0003), class C at 0 ulp; the rest is arithmetic, class B at 0 ulp. A
+# fallible function returns a value-form Result (ADR 0002 row 1). The SecondaryAppraisal travels by pointer (plan
+# §8.3): a null one is refused (row 20), as is a PrimaryAppraisal or CopingStrategy that is no member (row 17), before
+# any work.
+#
+# PrimaryAppraisal's and CopingStrategy's members and names, stress_intensity's threat levels (`let threat_level =
+# match primary`) and the average effectiveness table are generated into src/stress_data.cyr from the source's text.
+
+# Rust's `SecondaryAppraisal`: the evaluation of coping resources and options, 24 bytes, three f64s in 1.1.0's field
+# order, each 0 (none) to 1 (full).
+struct BdhSecondaryAppraisal {
+    # Perceived control over the situation (0 = none, 1 = full).
+    perceived_control: f64;
+    # Available coping resources (0 = depleted, 1 = abundant).
+    coping_resources: f64;
+    # Confidence in coping ability (0 = none, 1 = total).
+    self_efficacy: f64;
+}
+
+# ── Lazarus's transactional model ──
+
+# Rust's `stress_intensity`: `threat_level · (1 − coping)`, the primary appraisal's threat level (0 for an irrelevant or
+# benign appraisal, 0.3 a challenge, 0.7 a threat, 1 a harm or loss) against the mean of the three secondary components,
+# each clamped to [0, 1] first so one out-of-range value cannot cancel the others. High when the threat is high and the
+# coping resources low. Err(InvalidParameter) for a primary appraisal that is no member (ADR 0002 row 17) or a null
+# secondary (row 20), then for the first component, in field order, that is not finite.
+#must_use
+fn bdh_stress_intensity(primary, secondary: *BdhSecondaryAppraisal): Result {
+    if (primary < 0 || primary >= _BDH_PRIMARY_APPRAISAL_COUNT || secondary == 0) {
+        return Err(BDH_ERR_INVALID_PARAMETER);
+    }
+    var pc: f64 = secondary.perceived_control;
+    var cr: f64 = secondary.coping_resources;
+    var se: f64 = secondary.self_efficacy;
+    var e = _bdh_validate_finite(pc);
+    if (e == BDH_ERR_NONE) { e = _bdh_validate_finite(cr); }
+    if (e == BDH_ERR_NONE) { e = _bdh_validate_finite(se); }
+    if (e != BDH_ERR_NONE) { return Err(e); }
+    var threat_level: f64 = _bdh_primary_appraisal_threat_level(primary);
+    var c1: f64 = _bdh_clamp(pc, 0.0, 1.0);
+    var c2: f64 = _bdh_clamp(cr, 0.0, 1.0);
+    var c3: f64 = _bdh_clamp(se, 0.0, 1.0);
+    var coping: f64 = c1 + c2 + c3;
+    coping = coping / 3.0;
+    var r: f64 = threat_level * (1.0 - coping);
+    return Ok(r);
+}
+
+# ── coping ──
+
+# Rust's `coping_effectiveness`: a strategy's effectiveness adjusted for the stressor's controllability c (the
+# goodness-of-fit hypothesis; Folkman, 1984), `peak · fit` clamped to [0, 1]. Problem- and emotion-focused coping share
+# problem-focused coping's average effectiveness (0.8) as their peak, with fits `0.5 + 0.5c` and `0.5 + 0.5(1 − c)`,
+# mirror images around c = 0.5; social support is context-independent (fit 0.8); avoidance helps a little only when the
+# stressor is uncontrollable (`0.3 + 0.4(1 − c)`). Err(InvalidParameter) for a strategy that is no member (ADR 0002 row
+# 17), then for a controllability that is not finite, then outside [0, 1] (−0 is inside).
+#must_use
+fn bdh_coping_effectiveness(strategy, controllability: f64): Result {
+    if (strategy < 0 || strategy >= _BDH_COPING_STRATEGY_COUNT) { return Err(BDH_ERR_INVALID_PARAMETER); }
+    var e = _bdh_validate_finite(controllability);
+    if (e != BDH_ERR_NONE) { return Err(e); }
+    if (controllability < 0.0 || controllability > 1.0) { return Err(BDH_ERR_INVALID_PARAMETER); }
+    var peak: f64 = bdh_coping_strategy_average_effectiveness(BDH_COPING_STRATEGY_PROBLEM_FOCUSED);
+    var fit: f64 = 0.8;
+    if (strategy == BDH_COPING_STRATEGY_PROBLEM_FOCUSED) {
+        fit = 0.5 + 0.5 * controllability;
+    } elif (strategy == BDH_COPING_STRATEGY_EMOTION_FOCUSED) {
+        fit = 0.5 + 0.5 * (1.0 - controllability);
+    } elif (strategy == BDH_COPING_STRATEGY_SOCIAL_SUPPORT) {
+        peak = bdh_coping_strategy_average_effectiveness(strategy);
+    } else {
+        peak = bdh_coping_strategy_average_effectiveness(strategy);
+        fit = 0.3 + 0.4 * (1.0 - controllability);
+    }
+    var pf: f64 = peak * fit;
+    var r: f64 = _bdh_clamp(pf, 0.0, 1.0);
+    return Ok(r);
+}
+
+# ── resource depletion (Hobfoll's conservation of resources) ──
+
+# Rust's `resource_depletion`: the resources left after sustained stress, `initial · e^(−rate · stress · duration)`, the
+# stress level clamped to [0, 1] (higher stress depletes faster), on the correctly rounded exp. Err(InvalidParameter) if
+# initial_resources is not positive and finite, the stress level not finite, the duration negative or not finite, or the
+# depletion rate not positive and finite, in that order; Err(ComputationError) if the result is not finite (1.1.0's
+# `finite_result`; e^(≤ 0) ≤ 1 keeps it finite for every input the checks pass).
+#must_use
+#pure
+fn bdh_resource_depletion(initial_resources: f64, stress_level: f64, duration: f64, depletion_rate: f64): Result {
+    var e = _bdh_validate_positive(initial_resources);
+    if (e == BDH_ERR_NONE) { e = _bdh_validate_finite(stress_level); }
+    if (e == BDH_ERR_NONE) { e = _bdh_validate_non_negative(duration); }
+    if (e == BDH_ERR_NONE) { e = _bdh_validate_positive(depletion_rate); }
+    if (e != BDH_ERR_NONE) { return Err(e); }
+    var s: f64 = _bdh_clamp(stress_level, 0.0, 1.0);
+    var effective_rate: f64 = depletion_rate * s;
+    var neg: f64 = -effective_rate;
+    var x: f64 = neg * duration;
+    var ex: f64 = _bdh_cr_exp(x);
+    var r: f64 = initial_resources * ex;
+    e = _bdh_finite_result(r);
+    if (e != BDH_ERR_NONE) { return Err(e); }
+    return Ok(r);
+}
+
+# ── stress and performance ──
+
+# Rust's `stress_performance`: the inverted U of performance against stress, the stress analogue of the Yerkes-Dodson
+# law, `peak · (1 − ((stress − optimal) / spread)²)` floored at 0 (`f64::max`, so a NaN from 0 · ∞ gives 0 too).
+# Err(InvalidParameter) if stress, then the optimum, is not finite, the spread not positive and finite, or the peak not
+# finite.
+#must_use
+#pure
+fn bdh_stress_performance(stress: f64, optimal_stress: f64, spread: f64, peak_performance: f64): Result {
+    var e = _bdh_validate_finite(stress);
+    if (e == BDH_ERR_NONE) { e = _bdh_validate_finite(optimal_stress); }
+    if (e == BDH_ERR_NONE) { e = _bdh_validate_positive(spread); }
+    if (e == BDH_ERR_NONE) { e = _bdh_validate_finite(peak_performance); }
+    if (e != BDH_ERR_NONE) { return Err(e); }
+    var deviation: f64 = stress - optimal_stress;
+    var q: f64 = deviation / spread;
+    var sq: f64 = q * q;
+    var perf: f64 = peak_performance * (1.0 - sq);
+    var r: f64 = _bdh_max(perf, 0.0);
+    return Ok(r);
+}
+
+# Rust's `burnout_risk`: the probability of burnout from chronic stress, `1 − e^(−exposure)` clamped to [0, 1], the
+# exposure `max(intensity, 0) · duration / resilience`, on the correctly rounded exp. Err(InvalidParameter) if the
+# intensity is not finite, the duration negative or not finite, or the resilience not positive and finite, in that
+# order.
+#must_use
+#pure
+fn bdh_burnout_risk(stress_intensity: f64, duration: f64, resilience: f64): Result {
+    var e = _bdh_validate_finite(stress_intensity);
+    if (e == BDH_ERR_NONE) { e = _bdh_validate_non_negative(duration); }
+    if (e == BDH_ERR_NONE) { e = _bdh_validate_positive(resilience); }
+    if (e != BDH_ERR_NONE) { return Err(e); }
+    var i: f64 = _bdh_max(stress_intensity, 0.0);
+    var exposure: f64 = i * duration;
+    exposure = exposure / resilience;
+    var neg: f64 = -exposure;
+    var ex: f64 = _bdh_cr_exp(neg);
+    var risk: f64 = 1.0 - ex;
+    var r: f64 = _bdh_clamp(risk, 0.0, 1.0);
+    return Ok(r);
+}
+
+# ── JSON (ADR 0004) ──
+
+impl BdhSecondaryAppraisal {
+    # Appends the appraisal's serde_json text, `{"perceived_control":0.7,"coping_resources":0.5,"self_efficacy":0.8}`:
+    # its three f64 fields in order, each f64's shortest text, `null` for NaN and ±∞. BDH_ERR_NONE,
+    # BDH_ERR_OUT_OF_MEMORY when sb can't grow, or BDH_ERR_INVALID_PARAMETER for a null appraisal or builder.
+    #must_use
+    fn to_json(self, sb): i64 {
+        if (self == 0 || sb == 0) { return BDH_ERR_INVALID_PARAMETER; }
+        var pc: f64 = self.perceived_control;
+        var cr: f64 = self.coping_resources;
+        var se: f64 = self.self_efficacy;
+        var e = _bdh_json_w_key(sb, "perceived_control", 1);
+        if (e == BDH_ERR_NONE) { e = _bdh_json_w_f64(sb, pc); }
+        if (e == BDH_ERR_NONE) { e = _bdh_json_w_key(sb, "coping_resources", 0); }
+        if (e == BDH_ERR_NONE) { e = _bdh_json_w_f64(sb, cr); }
+        if (e == BDH_ERR_NONE) { e = _bdh_json_w_key(sb, "self_efficacy", 0); }
+        if (e == BDH_ERR_NONE) { e = _bdh_json_w_f64(sb, se); }
+        if (e == BDH_ERR_NONE) { e = _bdh_json_w_lit(sb, "}"); }
+        return e;
+    }
+}
+
+# A SecondaryAppraisal document's three f64 fields, by serde derive's struct rules, into out, written only when all
+# read.
+#must_use
+fn _bdh_secondary_appraisal_from_doc(doc, out): i64 {
+    var names[24];
+    store64(&names, "perceived_control");
+    store64(&names + 8, "coping_resources");
+    store64(&names + 16, "self_efficacy");
+    var slots[24];
+    var e = _bdh_json_struct(_bdh_json_root(doc), &names, 3, &slots);
+    if (e != BDH_ERR_NONE) { return e; }
+    var vals[24];
+    for (var k = 0; k < 3; k = k + 1) {
+        if (e == BDH_ERR_NONE) { e = _bdh_json_f64(load64(&slots + k * 8), &vals + k * 8); }
+    }
+    if (e != BDH_ERR_NONE) { return e; }
+    _bdh_copy_words(out, &vals, 3);
+    return BDH_ERR_NONE;
+}
+
+# Reads a SecondaryAppraisal document, buf[0, len), into out: the map form (unknown members skipped) or the sequence
+# form of three numbers, each any JSON number (null refused), as serde_json does. BDH_ERR_NONE, BDH_ERR_DESERIALIZE for
+# any document serde_json refuses (ADR 0002 row 16 for bayan's whole-document refusals), BDH_ERR_OUT_OF_MEMORY, or
+# BDH_ERR_INVALID_PARAMETER for a null out, a null buffer with len > 0 or a negative len. out is written only on
+# success.
+#must_use
+fn BdhSecondaryAppraisal_from_json(out: *BdhSecondaryAppraisal, buf, len): i64 {
+    if (out == 0) { return BDH_ERR_INVALID_PARAMETER; }
+    return _bdh_json_decode(buf, len, &_bdh_secondary_appraisal_from_doc, out);
+}
+
+# Appends a PrimaryAppraisal's serde_json text, its unit variant `"Threat"`. BDH_ERR_NONE, BDH_ERR_OUT_OF_MEMORY, or
+# BDH_ERR_INVALID_PARAMETER for a value that is no member or a null builder (ADR 0002 row 17).
+#must_use
+fn bdh_primary_appraisal_to_json(v, sb): i64 {
+    return _bdh_json_w_enum(sb, bdh_primary_appraisal_name(v));
+}
+
+# Reads a PrimaryAppraisal document, buf[0, len): Ok(the member) for `"Name"` or `{"Name":null}`,
+# Err(BDH_ERR_DESERIALIZE) for any document serde_json refuses, Err(BDH_ERR_OUT_OF_MEMORY), or
+# Err(BDH_ERR_INVALID_PARAMETER) for a null buffer with len > 0 or a negative len.
+#must_use
+fn bdh_primary_appraisal_from_json(buf, len): Result {
+    var t, v = _bdh_json_read_enum(buf, len, &bdh_primary_appraisal_name, _BDH_PRIMARY_APPRAISAL_COUNT);
+    if (is_ok(t) == 0) { return Err(v); }
+    return Ok(v);
+}
+
+# Appends a CopingStrategy's serde_json text, its unit variant `"ProblemFocused"`. BDH_ERR_NONE, BDH_ERR_OUT_OF_MEMORY,
+# or BDH_ERR_INVALID_PARAMETER for a value that is no member or a null builder (ADR 0002 row 17).
+#must_use
+fn bdh_coping_strategy_to_json(v, sb): i64 {
+    return _bdh_json_w_enum(sb, bdh_coping_strategy_name(v));
+}
+
+# Reads a CopingStrategy document, buf[0, len): Ok(the member) for `"Name"` or `{"Name":null}`,
+# Err(BDH_ERR_DESERIALIZE) for any document serde_json refuses, Err(BDH_ERR_OUT_OF_MEMORY), or
+# Err(BDH_ERR_INVALID_PARAMETER) for a null buffer with len > 0 or a negative len.
+#must_use
+fn bdh_coping_strategy_from_json(buf, len): Result {
+    var t, v = _bdh_json_read_enum(buf, len, &bdh_coping_strategy_name, _BDH_COPING_STRATEGY_COUNT);
+    if (is_ok(t) == 0) { return Err(v); }
+    return Ok(v);
+}
