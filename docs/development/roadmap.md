@@ -32,7 +32,10 @@ Milestones (plan §7):
   - the decision sums. `expected_utility`'s Σ p·u and `anchoring_bias`'s a + k·(t − a) lose bits to cancellation, up
     to 1,200 and 116 ulp in a study's range; compensated summation and the (1 − k)·a + k·t form would fix them.
     `probability_weighting`'s `|p − 1| < EPSILON` shortcut returns exactly 1 at p = 1 − 2⁻⁵³, where w is about 2⁻³²
-    below 1.
+    below 1;
+  - IRT information in the tails. `item_information_2pl` / `_3pl` take 1 − P from the rounded P, so where P nears 1
+    they lose up to 1.1·10⁷ ulp in a study's range (θ − b ≈ 7, a ≈ 2.4), and give 0 once P rounds to 1. The fix is
+    Q = 1 − P from the logistic of −x, and P·Q from e^−x / (1 + e^−x)².
 - **Later:** the candidate additions below, each on the oracle from day one.
 
 ## v1.0 Criteria (met)

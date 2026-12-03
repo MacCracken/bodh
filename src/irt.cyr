@@ -1,0 +1,247 @@
+# irt.cyr — item response theory: the 1PL (Rasch), 2PL and 3PL models, item and test information, and the ability
+# estimate's standard error (port of Rust 1.1.0's src/irt.rs). Every model uses the logistic metric (D = 1).
+#
+# Each function is 1.1.0's, in its operation order and check order, on the correctly rounded exp (src/crmath.cyr;
+# ADR 0003) and the builtin sqrt (correctly rounded by IEEE 754): its golden rows are class C at 0 ulp
+# (ability_standard_error's, arithmetic only, class B). A fallible function returns a value-form Result: Ok with the
+# f64, or Err with a BDH_ERR_* code (ADR 0002 row 1). test_information_2pl's items are a pointer and a count of 16-byte
+# (difficulty, discrimination) records, checked first (ADR 0002 row 18); 1.1.0 has no finite_result on their sum, so
+# one that overflows is Ok(+∞), here too.
+#
+# ItemParameters is the port's first struct (ADR 0002 rows 2 and 15): `BdhItemParameters`, its methods
+# `BdhItemParameters_probability` / `_information` / `_to_json` and its reader `BdhItemParameters_from_json`.
+
+# Rust's `ItemParameters`: an item's 3PL parameters (they subsume the 1PL and the 2PL), 24 bytes, three f64s in 1.1.0's
+# field order. 1.1.0 has no constructor and checks nothing until a method runs; neither does the port.
+struct BdhItemParameters {
+    # Item difficulty (location on the ability scale).
+    difficulty: f64;
+    # Item discrimination (slope of the item characteristic curve at its inflection point).
+    discrimination: f64;
+    # Pseudo-guessing parameter (lower asymptote).
+    guessing: f64;
+}
+
+# 1.1.0's private `logistic`: the standard logistic `1 / (1 + e^−x)`. e^−x overflows to +∞ below x ≈ −709.78, giving
+# +0; above x ≈ 36.7, 1 + e^−x rounds to 1.
+#must_use
+#pure
+fn _bdh_irt_logistic(x: f64): f64 {
+    var nx: f64 = -x;
+    var e: f64 = _bdh_cr_exp(nx);
+    var den: f64 = 1.0 + e;
+    var p: f64 = 1.0 / den;
+    return p;
+}
+
+# Rust's `rasch_probability`, the 1PL model: `P(θ) = 1 / (1 + e^−(θ − b))` for ability θ and difficulty b.
+# InvalidParameter if either is not finite.
+#must_use
+#pure
+fn bdh_rasch_probability(ability: f64, difficulty: f64): Result {
+    var e = _bdh_validate_finite(ability);
+    if (e != BDH_ERR_NONE) { return Err(e); }
+    e = _bdh_validate_finite(difficulty);
+    if (e != BDH_ERR_NONE) { return Err(e); }
+    var d: f64 = ability - difficulty;
+    var p: f64 = _bdh_irt_logistic(d);
+    return Ok(p);
+}
+
+# Rust's `two_pl_probability`, the 2PL model: `P(θ) = 1 / (1 + e^−a(θ − b))` with discrimination a. InvalidParameter if
+# θ or b is not finite, or a is not positive and finite (in that order).
+#must_use
+#pure
+fn bdh_two_pl_probability(ability: f64, difficulty: f64, discrimination: f64): Result {
+    var e = _bdh_validate_finite(ability);
+    if (e != BDH_ERR_NONE) { return Err(e); }
+    e = _bdh_validate_finite(difficulty);
+    if (e != BDH_ERR_NONE) { return Err(e); }
+    e = _bdh_validate_positive(discrimination);
+    if (e != BDH_ERR_NONE) { return Err(e); }
+    var d: f64 = ability - difficulty;
+    var x: f64 = discrimination * d;
+    var p: f64 = _bdh_irt_logistic(x);
+    return Ok(p);
+}
+
+# Rust's `three_pl_probability`, the 3PL model: `P(θ) = c + (1 − c) / (1 + e^−a(θ − b))` with pseudo-guessing c.
+# InvalidParameter if θ or b is not finite, a is not positive and finite, c is not finite, or c is outside [0, 1)
+# (in that order; −0 is in it).
+#must_use
+#pure
+fn bdh_three_pl_probability(ability: f64, difficulty: f64, discrimination: f64, guessing: f64): Result {
+    var e = _bdh_validate_finite(ability);
+    if (e != BDH_ERR_NONE) { return Err(e); }
+    e = _bdh_validate_finite(difficulty);
+    if (e != BDH_ERR_NONE) { return Err(e); }
+    e = _bdh_validate_positive(discrimination);
+    if (e != BDH_ERR_NONE) { return Err(e); }
+    e = _bdh_validate_finite(guessing);
+    if (e != BDH_ERR_NONE) { return Err(e); }
+    if (guessing < 0.0 || guessing >= 1.0) { return Err(BDH_ERR_INVALID_PARAMETER); }
+    var d: f64 = ability - difficulty;
+    var x: f64 = discrimination * d;
+    var p_star: f64 = _bdh_irt_logistic(x);
+    var q: f64 = 1.0 - guessing;
+    var qp: f64 = q * p_star;
+    var p: f64 = guessing + qp;
+    return Ok(p);
+}
+
+# Rust's `item_information_2pl`: `I(θ) = a² · P · (1 − P)`, greatest at θ = b. two_pl_probability's checks first;
+# ComputationError if the information is not finite (a² overflows).
+#must_use
+#pure
+fn bdh_item_information_2pl(ability: f64, difficulty: f64, discrimination: f64): Result {
+    var t, v = bdh_two_pl_probability(ability, difficulty, discrimination);
+    if (is_ok(t) == 0) { return Err(v); }
+    var p: f64 = v;
+    var aa: f64 = discrimination * discrimination;
+    var aap: f64 = aa * p;
+    var q: f64 = 1.0 - p;
+    var info: f64 = aap * q;
+    var e = _bdh_finite_result(info);
+    if (e != BDH_ERR_NONE) { return Err(e); }
+    return Ok(info);
+}
+
+# Rust's `item_information_3pl` (Birnbaum; Lord 1980): `I(θ) = a² · ((P − c) / ((1 − c) · P))² · P · (1 − P)`.
+# three_pl_probability's checks first; Ok(+0) when P < 1e-15, as 1.1.0 short-cuts it; ComputationError if the
+# information is not finite.
+#must_use
+#pure
+fn bdh_item_information_3pl(ability: f64, difficulty: f64, discrimination: f64, guessing: f64): Result {
+    var t, v = bdh_three_pl_probability(ability, difficulty, discrimination, guessing);
+    if (is_ok(t) == 0) { return Err(v); }
+    var p: f64 = v;
+    if (p < 0.000000000000001) { return Ok(0.0); }
+    var num: f64 = p - guessing;
+    var qc: f64 = 1.0 - guessing;
+    var den: f64 = qc * p;
+    var ratio: f64 = num / den;
+    var aa: f64 = discrimination * discrimination;
+    var r1: f64 = aa * ratio;
+    var r2: f64 = r1 * ratio;
+    var r3: f64 = r2 * p;
+    var q: f64 = 1.0 - p;
+    var info: f64 = r3 * q;
+    var e = _bdh_finite_result(info);
+    if (e != BDH_ERR_NONE) { return Err(e); }
+    return Ok(info);
+}
+
+# Rust's `test_information_2pl`: `TI(θ) = Σ I_i(θ)` over n items at `items`, 16-byte (difficulty, discrimination)
+# records, folded left to right from +0. InvalidParameter for a null pointer with n > 0 or a negative n (ADR 0002 row
+# 18), then if θ is not finite; then each item's item_information_2pl error, the first that fails. A sum that
+# overflows is Ok(+∞), as in 1.1.0.
+#must_use
+fn bdh_test_information_2pl(ability: f64, items, n): Result {
+    if (n < 0 || (items == 0 && n > 0)) { return Err(BDH_ERR_INVALID_PARAMETER); }
+    var e = _bdh_validate_finite(ability);
+    if (e != BDH_ERR_NONE) { return Err(e); }
+    var total: f64 = 0.0;
+    for (var k = 0; k < n; k = k + 1) {
+        var b: f64 = load64(items + k * 16);
+        var a: f64 = load64(items + k * 16 + 8);
+        var t, v = bdh_item_information_2pl(ability, b, a);
+        if (is_ok(t) == 0) { return Err(v); }
+        var info: f64 = v;
+        total = total + info;
+    }
+    return Ok(total);
+}
+
+# Rust's `ability_standard_error`: `SE(θ) = 1 / √TI(θ)`. InvalidParameter if the test information is not finite;
+# ComputationError if it is zero or negative (−0 included).
+#must_use
+#pure
+fn bdh_ability_standard_error(test_info: f64): Result {
+    var e = _bdh_validate_finite(test_info);
+    if (e != BDH_ERR_NONE) { return Err(e); }
+    if (test_info <= 0.0) { return Err(BDH_ERR_COMPUTATION_ERROR); }
+    var s: f64 = f64_sqrt(test_info);
+    var se: f64 = 1.0 / s;
+    return Ok(se);
+}
+
+impl BdhItemParameters {
+    # Rust's `ItemParameters::probability`: three_pl_probability at this item and the given ability, in its check
+    # order (ability first). InvalidParameter for a null item too.
+    #must_use
+    fn probability(self, ability: f64): Result {
+        if (self == 0) { return Err(BDH_ERR_INVALID_PARAMETER); }
+        var d: f64 = self.difficulty;
+        var a: f64 = self.discrimination;
+        var c: f64 = self.guessing;
+        var t, v = bdh_three_pl_probability(ability, d, a, c);
+        if (is_ok(t) == 0) { return Err(v); }
+        return Ok(v);
+    }
+
+    # Rust's `ItemParameters::information`: item_information_3pl at this item and the given ability. InvalidParameter
+    # for a null item too.
+    #must_use
+    fn information(self, ability: f64): Result {
+        if (self == 0) { return Err(BDH_ERR_INVALID_PARAMETER); }
+        var d: f64 = self.difficulty;
+        var a: f64 = self.discrimination;
+        var c: f64 = self.guessing;
+        var t, v = bdh_item_information_3pl(ability, d, a, c);
+        if (is_ok(t) == 0) { return Err(v); }
+        return Ok(v);
+    }
+
+    # Appends the item's serde_json text, `{"difficulty":1.2,"discrimination":0.8,"guessing":0.2}`: its fields in
+    # order, each f64's shortest text, `null` for NaN and ±∞ (ADR 0004). BDH_ERR_NONE, BDH_ERR_OUT_OF_MEMORY when sb
+    # can't grow (its text is then incomplete), BDH_ERR_INVALID_PARAMETER for a null item or builder.
+    #must_use
+    fn to_json(self, sb): i64 {
+        if (self == 0 || sb == 0) { return BDH_ERR_INVALID_PARAMETER; }
+        var d: f64 = self.difficulty;
+        var a: f64 = self.discrimination;
+        var c: f64 = self.guessing;
+        var e = _bdh_json_w_key(sb, "difficulty", 1);
+        if (e == BDH_ERR_NONE) { e = _bdh_json_w_f64(sb, d); }
+        if (e == BDH_ERR_NONE) { e = _bdh_json_w_key(sb, "discrimination", 0); }
+        if (e == BDH_ERR_NONE) { e = _bdh_json_w_f64(sb, a); }
+        if (e == BDH_ERR_NONE) { e = _bdh_json_w_key(sb, "guessing", 0); }
+        if (e == BDH_ERR_NONE) { e = _bdh_json_w_f64(sb, c); }
+        if (e == BDH_ERR_NONE) { e = _bdh_json_w_lit(sb, "}"); }
+        return e;
+    }
+}
+
+# An ItemParameters document's three f64 fields, by serde derive's struct rules (`_bdh_json_struct`), into out, which
+# is written only when every field reads.
+#must_use
+fn _bdh_item_parameters_from_doc(doc, out): i64 {
+    var names[24];
+    store64(&names, "difficulty");
+    store64(&names + 8, "discrimination");
+    store64(&names + 16, "guessing");
+    var slots[24];
+    var e = _bdh_json_struct(_bdh_json_root(doc), &names, 3, &slots);
+    if (e != BDH_ERR_NONE) { return e; }
+    var vals[24];
+    for (var k = 0; k < 3; k = k + 1) {
+        e = _bdh_json_f64(load64(&slots + k * 8), &vals + k * 8);
+        if (e != BDH_ERR_NONE) { return e; }
+    }
+    store64(out, load64(&vals));
+    store64(out + 8, load64(&vals + 8));
+    store64(out + 16, load64(&vals + 16));
+    return BDH_ERR_NONE;
+}
+
+# Reads an ItemParameters document, buf[0, len), into out: the map form `{"difficulty":…,"discrimination":…,
+# "guessing":…}` (unknown members skipped) or the sequence form `[d, a, c]`, each field any JSON number (null refused),
+# as serde_json does; nothing is checked beyond that, as in 1.1.0. BDH_ERR_NONE, BDH_ERR_DESERIALIZE for any document
+# serde_json refuses (ADR 0002 row 16 for bayan's whole-document refusals), BDH_ERR_OUT_OF_MEMORY when the tree can't be
+# had, BDH_ERR_INVALID_PARAMETER for a null out, a null buffer with len > 0 or a negative len. out is written only on
+# success.
+#must_use
+fn BdhItemParameters_from_json(out: *BdhItemParameters, buf, len): i64 {
+    if (out == 0) { return BDH_ERR_INVALID_PARAMETER; }
+    return _bdh_json_decode(buf, len, &_bdh_item_parameters_from_doc, out);
+}

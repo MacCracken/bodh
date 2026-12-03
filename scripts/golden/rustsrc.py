@@ -210,6 +210,24 @@ def method_table(root, module, ty, method):
     return out
 
 
+def struct_fields(root, module, name):
+    """[(field, Rust type)] of `pub struct <name> { pub field: Type, ... }` in rust-old/src/<module>.rs, in order."""
+    text = library_text(Path(root) / "rust-old" / "src" / f"{module}.rs")
+    m = re.search(r"\bpub struct %s \{(.*?)\n\}" % re.escape(name), text, re.S)
+    if not m:
+        raise ValueError(f"{module}::{name}: no `pub struct` block")
+    out = []
+    for ln in m.group(1).split("\n"):
+        ln = ln.strip()
+        if not ln:
+            continue
+        f = re.fullmatch(r"pub (\w+): ([\w<>]+),?", ln)
+        if not f:
+            raise ValueError(f"{module}::{name}: not a plain pub field: {ln!r}")
+        out.append((f.group(1), f.group(2)))
+    return out
+
+
 def public_constants(root):
     """`pub const` items at a module's top level: the public constants (decision's five TK92 values)."""
     out = set()

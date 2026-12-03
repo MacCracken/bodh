@@ -122,6 +122,17 @@ functional spec, frozen in `rust-old/`; the oracle is Python with MPFR, and no R
   - **Tests:** all 24 of decision.rs's tests are carried in `tests/decision.tcyr`, TK92's published values included.
   - **P7:** regret is correctly rounded and prospect theory within 1.9 ulp. The decision sums' cancellation and the
     weighting function's EPSILON shortcut are 2.1 candidates.
+- M2 part 4: irt.
+  - **Module:** `src/irt.cyr` ports the 1PL, 2PL and 3PL probabilities, item and test information, and
+    `ability_standard_error`.
+  - **The first struct:** `BdhItemParameters`, with its methods (`probability`, `information`, `to_json`) and
+    `BdhItemParameters_from_json`, serde's text both ways.
+  - **Golden rows:** `irt.tsv`, 22,759 rows, the struct's documents from the new `scripts/golden/emit/structrows.py`.
+    The corpus is 104,016 rows ok and 458 accepted on three targets.
+  - **Tests:** all 23 of irt.rs's tests are carried in `tests/irt.tcyr`, Baker's 3PL table and Lord's maximum
+    included. The fuzz harness reads ItemParameters.
+  - **P7:** the item information functions lose up to 1.1·10⁷ ulp where P nears 1. They take 1 − P from the rounded P,
+    which is 1.1.0's formula and a 2.1 candidate in the roadmap.
 
 ### Fixed
 

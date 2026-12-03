@@ -26,7 +26,7 @@ SRC = ROOT / "src"
 
 # The modules ported so far, in the plan's order. A milestone adds its modules here with their SURFACE entries.
 # math.rs has no public item (its shims are crate-private); it is listed so the table shows it.
-PORTED = ["error", "math", "psychophysics", "learning", "decision"]
+PORTED = ["error", "math", "psychophysics", "learning", "decision", "irt"]
 # Modules in progress, part by part: an item without a SURFACE entry is listed as pending, not failed, until the
 # module moves to PORTED at its milestone's gate.
 PARTIAL = {}
@@ -77,6 +77,22 @@ SURFACE = {
     "decision::satisfice": ["fn bdh_satisfice"],
     "decision::regret": ["fn bdh_regret"],
     "decision::probability_weighting": ["fn bdh_probability_weighting"],
+    # irt.rs (M2 part 4; ItemParameters is the port's first struct, ADR 0002 rows 2 and 15)
+    "irt::rasch_probability": ["fn bdh_rasch_probability"],
+    "irt::two_pl_probability": ["fn bdh_two_pl_probability"],
+    "irt::three_pl_probability": ["fn bdh_three_pl_probability"],
+    "irt::item_information_2pl": ["fn bdh_item_information_2pl"],
+    "irt::item_information_3pl": ["fn bdh_item_information_3pl"],
+    "irt::test_information_2pl": ["fn bdh_test_information_2pl"],
+    "irt::ability_standard_error": ["fn bdh_ability_standard_error"],
+    "irt::ItemParameters": ["struct BdhItemParameters"],
+    "irt::ItemParameters.probability": ["method BdhItemParameters.probability"],
+    "irt::ItemParameters.information": ["method BdhItemParameters.information"],
+    "irt::ItemParameters#Debug": "plan D11: not carried",
+    "irt::ItemParameters#Clone": "a struct copy (24 bytes, memcpy or field by field) clones it",
+    "irt::ItemParameters#PartialEq": "the tests compare fields (plan §4.2); `memeq` on the 24 bytes where no field is NaN",
+    "irt::ItemParameters#Serialize": ["method BdhItemParameters.to_json"],
+    "irt::ItemParameters#Deserialize": ["fn BdhItemParameters_from_json"],
 }
 
 DERIVES = {"Debug", "Clone", "PartialEq", "Serialize", "Deserialize", "Error"}

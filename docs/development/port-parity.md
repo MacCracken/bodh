@@ -809,3 +809,123 @@ of six runs):
 - **The EPSILON shortcut** at p = 1 − 2⁻⁵³ returns 1 where the true weight is about 1 − 2⁻³².
 
 All three are 2.1 candidates in the roadmap.
+
+### 5d. Part 4: irt (2026-12-02)
+
+**What ports.** `src/irt.cyr` holds 1.1.0's seven functions:
+- the 1PL (Rasch), 2PL and 3PL probabilities;
+- item information for the 2PL and the 3PL;
+- `test_information_2pl`;
+- `ability_standard_error`.
+
+It also holds the port's first struct, `BdhItemParameters` (three f64s, 24 bytes), with:
+- the methods `probability` and `information`;
+- serde's text written by `to_json`, a method, and read by `BdhItemParameters_from_json(out, buf, len)`, which writes
+  `out` only on success (pramana's form).
+
+Details the rows pin:
+- 1.1.0's private logistic: e⁻ˣ overflows to +∞ (P = +0) below x ≈ −709.78, and 1 + e⁻ˣ rounds to 1 above x ≈ 36.7;
+- guessing's half-open [0, 1), with −0 inside it;
+- the 3PL information's `P < 1e-15 → Ok(0)` shortcut;
+- `test_information_2pl`'s sum has no `finite_result`, so an overflowing sum is Ok(+∞);
+- the items slice is checked first (ADR 0002 row 18).
+
+**Golden rows**, `irt.tsv`, 22,759 in all:
+
+| Function | Class | Rows | Ok | InvalidParameter | ComputationError |
+|---|---|---|---|---|---|
+| `rasch_probability` | C | 731 | 644 | 87 | — |
+| `two_pl_probability` | C | 4,608 | 1,864 | 2,744 | — |
+| `three_pl_probability` | C | 4,710 | 1,887 | 2,823 | — |
+| `item_information_2pl` | C | 4,571 | 1,609 | 2,744 | 218 |
+| `item_information_3pl` | C | 4,670 | 1,678 | 2,792 | 200 |
+| `test_information_2pl` | C | 658 | 472 | 170 | 16 |
+| `ability_standard_error` | B | 421 | 413 | 3 | 5 |
+| `ItemParameters::probability` | C | 879 | 267 | 612 | — |
+| `ItemParameters::information` | C | 879 | 259 | 612 | 8 |
+| `ItemParameters::to_json` | A | 199 | 199 texts | — | — |
+| `ItemParameters::from_json` | A | 433 | 227 read | 206 `Deserialize` | — |
+
+The grid has these branch points:
+- the logistic's edges;
+- a² at and past overflow (a near √MAX);
+- the 3PL's P = 1e-15 crossing, found by bisection on θ. 13 consecutive abilities straddle it, one of them giving P
+  exactly 1e-15, at c = 0 and at c = 5·10⁻¹⁶. With the logistic saturated, P is exactly c, so c steps P across 1e-15
+  one ulp at a time;
+- Baker's (2001) 3PL table and Lord's (1980) maximum.
+
+The item lists run from empty to 64 items: an error at the first, a middle or the last item, and sums that overflow.
+
+The struct's documents come from the new `emit/structrows.py`, generic over a struct's fields as `emit/enumrows.py` is
+over an enum's. They cover:
+- both forms, in shuffled orders;
+- each field missing or twice;
+- M1's 27 kinds of skipped member;
+- 9 bad values per f64 field;
+- one-byte mutations.
+
+9 of them hold bayan's whole-document refusals in a skipped member (ADR 0002 row 16). The corpus's accepted count grows
+from 449 to 458.
+
+**Tamper tests on the port** (each restored):
+
+| Change | Rows that fail |
+|---|---|
+| item_information_3pl's `p < 1e-15` written `<=` | 1 (P exactly 1e-15) |
+| item_information_2pl's `a² · P · (1 − P)` regrouped as `a² · (P · (1 − P))` | 184 (115 item, 69 test information) |
+
+**Two models.** Model 2 was again written by a separate agent from the Rust source alone, and it agreed on every row
+the first time. It proves sqrt by bracketing, not by calling it. Each to_json text is checked field by field with M1's
+float-text proof, and each document is read with `SerdeModel.struct`. It reads the struct's fields, the public fns and
+the `1e-15` with its own lexer. It found two gaps in model 1's grid, both now filled:
+- no `ItemParameters::information` row reached its ComputationError;
+- no P sat exactly one ulp below 1e-15.
+
+Its 27 tamper tests each behaved as expected, from flipped bits to a space after a colon in a JSON text.
+
+**Harness:** `8 modules, 0 failing | rows: 104016 ok, 0 failed, 0 measured, 0 pending, 458 accepted`, one line on
+ELF, `--bounds`, PE and aarch64. `scripts/gates.sh`: all steps exit 0 (136 s); execution coverage 40 of 40 public
+functions.
+
+**Tests:**
+- `tests/irt.tcyr` has 53 checks:
+  - all 23 of irt.rs's tests, including Baker's table, to 4 places, and Lord's θ_max and I_max, to 1e-12;
+  - the items slice and a null item;
+  - the branch points;
+  - the struct's documents, written as a consumer would: a struct literal, `item.probability(θ)`, `item.to_json(sb)`.
+- The ledger carries 101 of 422 tests, and surface parity maps 56 items in 6 modules.
+- `tests/bodh.fcyr` reads 10 kinds: 30,000 documents a pass, 2,071 accepted and round-tripped.
+
+**Bench** (`tests/irt.bcyr`, x86_64):
+
+| Twin | Rust | Cyrius | Ratio |
+|---|---|---|---|
+| `rasch_probability(1, 0.5)` | 6.13 ns | 65 ns | 10.6× |
+| `three_pl_probability(1, 0.5, 1.5, 0.25)` | 12.02 ns | 83 ns | 6.9× |
+| `item_information_2pl(0, 0, 1.5)` | 5.37 ns | 37 ns | 6.9× |
+| `test_information_2pl` (five items) | 39.10 ns | 419 ns | 10.7× |
+| `item_information_3pl(0.5, 0, 1.2, 0.2)` | 16.96 ns | 112 ns | 6.6× |
+
+`item_information_2pl(0, 0, 1.5)` is e⁰, the primitive's exact case.
+
+**P7** (`p7_closed_forms.py irt`):
+
+| Function | A study's range: max (≤ 1 ulp) |
+|---|---|
+| `ability_standard_error` | 1.44 ulp (98.5 %) |
+| `three_pl_probability` | 3.64 ulp |
+| `rasch_probability` | 5.46 ulp (94.1 %) |
+| `two_pl_probability` | 10.3 ulp (80.6 %) |
+| `test_information_2pl` | 266 ulp |
+| `item_information_3pl` | 4.67·10⁶ ulp |
+| `item_information_2pl` | 1.14·10⁷ ulp (48.7 %) |
+
+The study's range is θ in [−4, 4], b in [−3, 3], a in [0.2, 2.5], c in [0, 0.35], 5–20 items, and TI in [0.1, 50].
+
+- **The probabilities** carry the rounding of x = a·(θ − b) through exp, whose relative error grows with |x|.
+- **The information functions** take 1 − P from the rounded P. Where P nears 1 the difference cancels:
+  - at θ − b ≈ 6.8 and a ≈ 2.45, P ≈ 1 − 5.6·10⁻⁸, and P's half-ulp rounding is a 2·10⁻⁹ relative error in 1 − P,
+    about 10⁷ ulp of the information;
+  - once P rounds to 1, the information is 0 where the truth is a²e⁻ˣ: θ − b = 30 is 7.6·10¹² ulp off.
+  - This is 1.1.0's formula, and the roadmap lists the 2.1 fix: Q = 1 − P as the logistic of −x, and P·Q as
+    e⁻ˣ / (1 + e⁻ˣ)².

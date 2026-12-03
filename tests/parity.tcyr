@@ -40,7 +40,9 @@
 # - `learning` rows (M2 part 2): src/learning.cyr, class C at 0 ulp (rescorla_wagner's B), ReinforcementSchedule's
 #   generated table (src/learning_data.cyr) and its JSON codec, class A;
 # - `decision` rows (M2 part 3): src/decision.cyr, class C at 0 ulp (prospect theory, probability weighting), B at
-#   0 ulp (expected utility, anchoring, regret), A (satisfice: its index, or None for the port's Ok(−1)).
+#   0 ulp (expected utility, anchoring, regret), A (satisfice: its index, or None for the port's Ok(−1));
+# - `irt` rows (M2 part 4): src/irt.cyr, class C at 0 ulp (ability_standard_error's B), and ItemParameters' methods and
+#   JSON codec (A), the struct built from the row's field tokens.
 
 include "tests/ulp.cyr"
 include "src/constants.cyr"
@@ -58,6 +60,7 @@ include "src/psychophysics.cyr"
 include "src/learning_data.cyr"
 include "src/learning.cyr"
 include "src/decision.cyr"
+include "src/irt.cyr"
 
 alloc_init();
 
@@ -690,6 +693,99 @@ fn _par_decision(fp, fl): i64 {
     return 0;
 }
 
+# ── irt ─────────────────────────────────────────────────────────────────────────────
+# `irt` rows (M2 part 4): src/irt.cyr against 1.1.0's irt.rs.
+
+fn _par_irt(fp, fl): i64 {
+    var item[24];
+    if (_par_eq(fp, fl, "irt::ItemParameters::from_json") == 1) {
+        var n = _par_in_doc(0);
+        if (n < 0) { return 0 - 1; }
+        var e = BdhItemParameters_from_json(&item, _par_doc_buf, n);
+        if (e != BDH_ERR_NONE) {
+            _par_got_err(e);
+            return 1;
+        }
+        _par_got_f(load64(&item));
+        _par_got_f(load64(&item + 8));
+        _par_got_f(load64(&item + 16));
+        return 1;
+    }
+    if (_par_eq(fp, fl, "irt::test_information_2pl") == 1) {
+        var m = _par_in_pairs(1);
+        if (m < 0) { return 0 - 1; }
+        var th: f64 = _par_in(0);
+        var t0, v0 = bdh_test_information_2pl(th, _par_fbuf, m);
+        _par_got_result(t0, v0);
+        return 1;
+    }
+    if (_par_in_n == 1) {
+        if (_par_eq(fp, fl, "irt::ability_standard_error") == 1) {
+            var ti: f64 = _par_in(0);
+            var t1, v1 = bdh_ability_standard_error(ti);
+            _par_got_result(t1, v1);
+            return 1;
+        }
+        return 0;
+    }
+    var x: f64 = _par_in(0);
+    var y: f64 = _par_in(1);
+    if (_par_eq(fp, fl, "irt::rasch_probability") == 1) {
+        var t2, v2 = bdh_rasch_probability(x, y);
+        _par_got_result(t2, v2);
+        return 1;
+    }
+    if (_par_in_n < 3) { return 0; }
+    var z: f64 = _par_in(2);
+    if (_par_eq(fp, fl, "irt::two_pl_probability") == 1) {
+        var t3, v3 = bdh_two_pl_probability(x, y, z);
+        _par_got_result(t3, v3);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "irt::item_information_2pl") == 1) {
+        var t4, v4 = bdh_item_information_2pl(x, y, z);
+        _par_got_result(t4, v4);
+        return 1;
+    }
+    store64(&item, _par_in(0));
+    store64(&item + 8, _par_in(1));
+    store64(&item + 16, _par_in(2));
+    if (_par_eq(fp, fl, "irt::ItemParameters::to_json") == 1) {
+        if (_par_json_sb == 0) { _par_json_sb = str_builder_new(); }
+        store64(_par_json_sb + 8, 0);
+        var ej = BdhItemParameters_to_json(&item, _par_json_sb);
+        if (ej != BDH_ERR_NONE) {
+            _par_got_err(ej);
+        } else {
+            _par_got_text(load64(_par_json_sb), load64(_par_json_sb + 8));
+        }
+        return 1;
+    }
+    if (_par_in_n < 4) { return 0; }
+    var w: f64 = _par_in(3);
+    if (_par_eq(fp, fl, "irt::three_pl_probability") == 1) {
+        var t5, v5 = bdh_three_pl_probability(x, y, z, w);
+        _par_got_result(t5, v5);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "irt::item_information_3pl") == 1) {
+        var t6, v6 = bdh_item_information_3pl(x, y, z, w);
+        _par_got_result(t6, v6);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "irt::ItemParameters::probability") == 1) {
+        var t7, v7 = BdhItemParameters_probability(&item, w);
+        _par_got_result(t7, v7);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "irt::ItemParameters::information") == 1) {
+        var t8, v8 = BdhItemParameters_information(&item, w);
+        _par_got_result(t8, v8);
+        return 1;
+    }
+    return 0;
+}
+
 # ── routing and hooks ───────────────────────────────────────────────────────────────
 
 # Routes a row to its module's dispatcher. 0 (pending) for a module or function with no Cyrius code yet: the science
@@ -703,6 +799,7 @@ fn _par_dispatch(mp, ml, fp, fl): i64 {
     if (_par_eq(mp, ml, "psychophysics") == 1) { return _par_psychophysics(fp, fl); }
     if (_par_eq(mp, ml, "learning") == 1) { return _par_learning(fp, fl); }
     if (_par_eq(mp, ml, "decision") == 1) { return _par_decision(fp, fl); }
+    if (_par_eq(mp, ml, "irt") == 1) { return _par_irt(fp, fl); }
     return 0;
 }
 
@@ -844,6 +941,7 @@ fn _par_c_bound(fp, fl): i64 {
     if (fl > 15 && memeq(fp, "psychophysics::", 15) == 1) { return 0; }
     if (fl > 10 && memeq(fp, "learning::", 10) == 1) { return 0; }
     if (fl > 10 && memeq(fp, "decision::", 10) == 1) { return 0; }
+    if (fl > 5 && memeq(fp, "irt::", 5) == 1) { return 0; }
     return 0 - 1;
 }
 

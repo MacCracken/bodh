@@ -10,7 +10,7 @@ worse than a few ulp is a 2.1 candidate.
 
     python3 -I -B scripts/probes/p7_closed_forms.py [module ...]     # default: every module listed below
 
-M2 part 1: psychophysics; part 2: learning; part 3: decision. Each later part adds its module's truths."""
+M2 part 1: psychophysics; part 2: learning; part 3: decision; part 4: irt. Each later part adds its module's truths."""
 import ctypes
 import math
 import struct
@@ -22,6 +22,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts" / "golden"))
 import mpfr_ref  # noqa: E402
 from emit import m_decision as DEC  # noqa: E402  (the models: 1.1.0's order, MPFR primitives)
+from emit import m_irt as IRT  # noqa: E402
 from emit import m_learning as LRN  # noqa: E402
 from emit import m_psychophysics as PSY  # noqa: E402
 from emit.model import Refusal  # noqa: E402
@@ -42,6 +43,9 @@ for name, args in (("log", [_P, _P, ctypes.c_int]), ("exp", [_P, _P, ctypes.c_in
                                                                                ctypes.c_int])):
     getattr(_m, "mpfr_" + name).argtypes = args
 _m.mpfr_sgn.argtypes = [_P]
+_m.mpfr_set.argtypes = [_P, _P, ctypes.c_int]
+_m.mpfr_sqrt.argtypes = [_P, _P, ctypes.c_int]
+_m.mpfr_clear.argtypes = [_P]
 _m.mpfr_get_emin_min.restype = ctypes.c_long
 _m.mpfr_get_emax_max.restype = ctypes.c_long
 _REGS = [_T() for _ in range(8)]
@@ -190,6 +194,66 @@ def t_weighting(p, g):                           # p^γ / (p^γ + (1 − p)^γ)^
     _m.mpfr_set_ui(B(_REGS[5]), 1, R)
     W.op("div", 5, 5, 2)                         # 1 / γ
     W.op("pow", 3, 3, 5); W.op("div", 0, 4, 3)
+
+
+def _p3(theta, b, a, c, k):                      # register k: c + (1 − c) / (1 + e^−a(θ − b)), exact
+    W.d(1, theta); W.d(2, b); W.d(3, a)
+    W.op("sub", 1, 1, 2); W.op("mul", 1, 1, 3); W.op("neg", 1, 1); W.op("exp", 1, 1)
+    _m.mpfr_set_ui(B(_REGS[2]), 1, R)
+    W.op("add", 1, 1, 2); W.op("div", 1, 2, 1)   # the logistic
+    W.d(3, c)
+    W.op("sub", 2, 2, 3); W.op("mul", 1, 1, 2); W.op("add", k, 1, 3)
+
+
+def t_rasch(theta, b):
+    _p3(theta, b, 1.0, 0.0, 0)
+
+
+def t_2pl(theta, b, a):
+    _p3(theta, b, a, 0.0, 0)
+
+
+def t_3pl(theta, b, a, c):
+    _p3(theta, b, a, c, 0)
+
+
+def t_info3(theta, b, a, c):                     # a² · ((P − c) / ((1 − c)·P))² · P · (1 − P), P exact
+    _p3(theta, b, a, c, 4)                       # P in register 4
+    W.d(3, c)
+    W.op("sub", 5, 4, 3)                         # P − c
+    _m.mpfr_set_ui(B(_REGS[6]), 1, R)
+    W.op("sub", 6, 6, 3); W.op("mul", 6, 6, 4)   # (1 − c)·P
+    W.op("div", 5, 5, 6); W.op("mul", 5, 5, 5)   # ratio²
+    W.d(3, a); W.op("mul", 3, 3, 3)              # a²
+    W.op("mul", 0, 3, 5); W.op("mul", 0, 0, 4)
+    _m.mpfr_set_ui(B(_REGS[6]), 1, R)
+    W.op("sub", 6, 6, 4); W.op("mul", 0, 0, 6)
+
+
+def t_info2(theta, b, a):                        # a² · P · (1 − P), P exact
+    _p3(theta, b, a, 0.0, 4)
+    W.d(3, a); W.op("mul", 3, 3, 3)
+    W.op("mul", 0, 3, 4)
+    _m.mpfr_set_ui(B(_REGS[6]), 1, R)
+    W.op("sub", 6, 6, 4); W.op("mul", 0, 0, 6)
+
+
+def _sum_terms(theta, items):
+    total = _T()
+    _m.mpfr_init2(B(total), PREC)
+    _m.mpfr_set_ui(B(total), 0, R)
+    for b, a in items:
+        t_info2(theta, b, a)
+        _m.mpfr_add(B(total), B(total), B(_REGS[0]), R)
+    _m.mpfr_set(B(_REGS[0]), B(total), R)
+    _m.mpfr_clear(B(total))
+
+
+def t_se(x):                                     # 1 / √x
+    W.d(1, x)
+    _m.mpfr_sqrt(B(_REGS[1]), B(_REGS[1]), R)
+    _m.mpfr_set_ui(B(_REGS[0]), 1, R)
+    W.op("div", 0, 0, 1)
 
 
 W = Wide()
@@ -418,7 +482,48 @@ def decision():
     report("probability_weighting", "p = 1 − 2^-k (sweep)", errs, zt)
 
 
-MODULES = {"psychophysics": psychophysics, "learning": learning, "decision": decision}
+MODEL_IRT = {
+    "rasch_probability": (IRT.rasch_probability, t_rasch),
+    "two_pl_probability": (IRT.two_pl_probability, t_2pl),
+    "three_pl_probability": (IRT.three_pl_probability, t_3pl),
+    "item_information_2pl": (IRT.item_information_2pl, t_info2),
+    "item_information_3pl": (IRT.item_information_3pl, t_info3),
+    "test_information_2pl": (lambda th, *its: IRT.test_information_2pl(th, its), lambda th, *its: _sum_terms(th, its)),
+    "ability_standard_error": (IRT.ability_standard_error, t_se),
+}
+
+
+def irt():
+    import random
+    g = random.Random(0x70C4)
+    n = 20000
+
+    def ab():
+        return g.uniform(-4.0, 4.0), g.uniform(-3.0, 3.0), g.uniform(0.2, 2.5)
+
+    study = {
+        "rasch_probability": [((g.uniform(-4.0, 4.0), g.uniform(-3.0, 3.0)), None) for _ in range(n)],
+        "two_pl_probability": [(ab(), None) for _ in range(n)],
+        "three_pl_probability": [(ab() + (g.uniform(0.0, 0.35),), None) for _ in range(n)],
+        "item_information_2pl": [(ab(), None) for _ in range(n)],
+        "item_information_3pl": [(ab() + (g.uniform(0.0, 0.35),), None) for _ in range(n)],
+        "test_information_2pl": [((g.uniform(-4.0, 4.0),) + tuple((g.uniform(-3.0, 3.0), g.uniform(0.3, 2.5))
+                                  for _ in range(g.randint(5, 20))), None) for _ in range(5000)],
+        "ability_standard_error": [((g.uniform(0.1, 50.0),), None) for _ in range(n)],
+    }
+    rows = golden("irt")
+    for name in MODEL_IRT:
+        errs, zt = measure(name, study[name], MODEL_IRT)
+        report(name, "a study's range", errs, zt)
+        if name != "test_information_2pl":
+            errs, zt = measure(name, rows.get(name, []), MODEL_IRT)
+            report(name, "golden rows (full range)", errs, zt)
+    tail = [((th, 0.0, 1.0), None) for th in (2.0, 5.0, 10.0, 15.0, 20.0, 30.0, -5.0, -20.0)]
+    errs, zt = measure("item_information_2pl", tail, MODEL_IRT)
+    report("item_information_2pl", "θ − b from −20 to 30", errs, zt)
+
+
+MODULES = {"psychophysics": psychophysics, "learning": learning, "decision": decision, "irt": irt}
 
 
 def main(argv):

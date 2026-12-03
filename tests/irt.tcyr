@@ -1,0 +1,304 @@
+# irt.tcyr — Rust 1.1.0's src/irt.rs tests, carried over (port plan M2 part 4), and the port's own checks of what
+# Cyrius adds: the items slice's pointer checks (ADR 0002 row 18), a null ItemParameters, and the struct's JSON edges.
+#
+# Each 1.1.0 test is a group named `irt::<its Rust name>`, with its own reference values and tolerances (Baker 2001's
+# 3PL table, Lord 1980's maximum). Where 1.1.0 asserts `is_err()`, the group asserts the variant its doc comment names.
+# An ItemParameters is a struct literal, called through its methods as a consumer would. The golden rows
+# (tests/golden/irt.tsv) pin every result's bits.
+
+include "tests/lib.cyr"
+include "tests/ulp.cyr"
+
+# 1 if |a - b| < tol.
+#must_use
+fn _t_close(a: f64, b: f64, tol: f64): i64 {
+    var d: f64 = a - b;
+    var ad: f64 = f64_abs(d);
+    if (ad < tol) { return 1; }
+    return 0;
+}
+
+# 1 when the Result is Err(code).
+#must_use
+fn _t_err(t, v, code): i64 {
+    if (is_ok(t) == 1) { return 0; }
+    if (v == code) { return 1; }
+    return 0;
+}
+
+# The Ok value of a Result known to succeed (NaN otherwise, which fails any comparison).
+#must_use
+fn _t_val(t, v): f64 {
+    if (is_ok(t) == 0) {
+        var nan: f64 = _BDH_F64_NAN;
+        return nan;
+    }
+    var x: f64 = v;
+    return x;
+}
+
+# The f64 with the given bits.
+#must_use
+fn _t_f(bits): f64 {
+    var x: f64 = 0.0;
+    store64(&x, bits);
+    return x;
+}
+
+# Writes the item (b, a) as record k of the table at r.
+fn _t_item(r, k, b: f64, a: f64) {
+    store64(r + k * 16, load64(&b));
+    store64(r + k * 16 + 8, load64(&a));
+    return 0;
+}
+
+#must_use
+fn _t_rasch(t: f64, b: f64): f64 {
+    var r, v = bdh_rasch_probability(t, b);
+    return _t_val(r, v);
+}
+
+#must_use
+fn _t_2pl(t: f64, b: f64, a: f64): f64 {
+    var r, v = bdh_two_pl_probability(t, b, a);
+    return _t_val(r, v);
+}
+
+#must_use
+fn _t_3pl(t: f64, b: f64, a: f64, c: f64): f64 {
+    var r, v = bdh_three_pl_probability(t, b, a, c);
+    return _t_val(r, v);
+}
+
+#must_use
+fn _t_i2(t: f64, b: f64, a: f64): f64 {
+    var r, v = bdh_item_information_2pl(t, b, a);
+    return _t_val(r, v);
+}
+
+#must_use
+fn _t_i3(t: f64, b: f64, a: f64, c: f64): f64 {
+    var r, v = bdh_item_information_3pl(t, b, a, c);
+    return _t_val(r, v);
+}
+
+# Baker's tabulated 3PL point at θ: P and I within 5e-5 of the 4-place table.
+#must_use
+fn _t_baker(theta: f64, p: f64, info: f64): i64 {
+    var gp: f64 = _t_3pl(theta, 1.0, 1.5, 0.2);
+    var gi: f64 = _t_i3(theta, 1.0, 1.5, 0.2);
+    if (_t_close(gp, p, 0.00005) == 1 && _t_close(gi, info, 0.00005) == 1) { return 1; }
+    return 0;
+}
+
+# Runs 1.1.0's irt.rs tests on the port.
+fn main(): i64 {
+    alloc_init();
+    var t10: f64 = 0.0000000001;
+    var t12: f64 = 0.000000000001;
+    var bad = BDH_ERR_INVALID_PARAMETER;
+
+    test_group("irt::test_rasch_at_difficulty");
+    var r1: f64 = _t_rasch(1.0, 1.0);
+    assert(_t_close(r1, 0.5, t10) == 1, "θ = b: P = 0.5");
+
+    test_group("irt::test_rasch_high_ability");
+    var r2: f64 = _t_rasch(3.0, 0.0);
+    assert(r2 > 0.95, "θ − b = 3: P > 0.95");
+
+    test_group("irt::test_rasch_low_ability");
+    var r3: f64 = _t_rasch(-3.0, 0.0);
+    assert(r3 < 0.05, "θ − b = −3: P < 0.05");
+
+    test_group("irt::test_rasch_monotonic");
+    var m1: f64 = _t_rasch(0.0, 1.0);
+    var m2: f64 = _t_rasch(1.0, 1.0);
+    var m3: f64 = _t_rasch(2.0, 1.0);
+    assert(m1 < m2 && m2 < m3, "P rises with ability");
+
+    test_group("irt::test_2pl_at_difficulty");
+    var p1: f64 = _t_2pl(1.0, 1.0, 1.5);
+    assert(_t_close(p1, 0.5, t10) == 1, "θ = b: P = 0.5 at any a");
+
+    test_group("irt::test_2pl_high_discrimination_steeper");
+    var lo: f64 = _t_2pl(1.5, 1.0, 0.5);
+    var hi: f64 = _t_2pl(1.5, 1.0, 2.0);
+    assert(hi > lo, "a higher a is steeper: more extreme above b");
+
+    test_group("irt::test_2pl_matches_rasch_at_a1");
+    var ra: f64 = _t_rasch(1.5, 0.5);
+    var tw: f64 = _t_2pl(1.5, 0.5, 1.0);
+    assert(_t_close(ra, tw, t10) == 1, "the 2PL at a = 1 is the Rasch model");
+
+    test_group("irt::test_3pl_guessing_floor");
+    var g1: f64 = _t_3pl(-10.0, 0.0, 1.0, 0.25);
+    assert(_t_close(g1, 0.25, 0.01) == 1, "very low ability: P ≈ c");
+
+    test_group("irt::test_3pl_high_ability");
+    var g2: f64 = _t_3pl(10.0, 0.0, 1.0, 0.25);
+    assert(_t_close(g2, 1.0, 0.01) == 1, "very high ability: P ≈ 1");
+
+    test_group("irt::test_3pl_no_guessing_matches_2pl");
+    var n2: f64 = _t_2pl(1.0, 0.5, 1.5);
+    var n3: f64 = _t_3pl(1.0, 0.5, 1.5, 0.0);
+    assert(_t_close(n2, n3, t10) == 1, "the 3PL at c = 0 is the 2PL");
+
+    test_group("irt::test_3pl_invalid_guessing");
+    var e1, f1 = bdh_three_pl_probability(1.0, 0.0, 1.0, -0.1);
+    assert(_t_err(e1, f1, bad) == 1, "c = −0.1: InvalidParameter");
+    var e2, f2 = bdh_three_pl_probability(1.0, 0.0, 1.0, 1.0);
+    assert(_t_err(e2, f2, bad) == 1, "c = 1: InvalidParameter ([0, 1) is half-open)");
+
+    test_group("irt::test_info_2pl_peaks_at_difficulty");
+    var ib: f64 = _t_i2(1.0, 1.0, 1.5);
+    var ia: f64 = _t_i2(3.0, 1.0, 1.5);
+    assert(ib > ia, "information is greater at θ = b than away from it");
+
+    test_group("irt::test_info_2pl_known_value");
+    var ik: f64 = _t_i2(0.0, 0.0, 2.0);
+    assert(_t_close(ik, 1.0, t10) == 1, "θ = b, a = 2: a²/4 = 1");
+
+    test_group("irt::test_info_increases_with_discrimination");
+    var il: f64 = _t_i2(0.0, 0.0, 0.5);
+    var ih: f64 = _t_i2(0.0, 0.0, 2.0);
+    assert(ih > il, "information grows with a");
+
+    test_group("irt::test_info_3pl_less_than_2pl");
+    var i2: f64 = _t_i2(0.0, 0.0, 1.5);
+    var i3: f64 = _t_i3(0.0, 0.0, 1.5, 0.25);
+    assert(i2 > i3, "guessing reduces information");
+
+    test_group("irt::test_test_information_additive");
+    var items[96];
+    var it = &items;
+    _t_item(it, 0, 0.0, 1.0);
+    _t_item(it, 1, 1.0, 1.0);
+    _t_item(it, 2, -1.0, 1.0);
+    var tt, tv = bdh_test_information_2pl(0.0, it, 3);
+    var ti: f64 = _t_val(tt, tv);
+    var s0: f64 = _t_i2(0.0, 0.0, 1.0);
+    var s1: f64 = _t_i2(0.0, 1.0, 1.0);
+    var s2: f64 = _t_i2(0.0, -1.0, 1.0);
+    var sum: f64 = -0.0;
+    sum = sum + s0;
+    sum = sum + s1;
+    sum = sum + s2;
+    assert(_t_close(ti, sum, t10) == 1, "test information is the items' sum");
+
+    test_group("irt::test_ability_se");
+    var se1, se2 = bdh_ability_standard_error(4.0);
+    var se: f64 = _t_val(se1, se2);
+    assert(_t_close(se, 0.5, t10) == 1, "TI = 4: SE = 1/√4 = 0.5");
+
+    test_group("irt::test_ability_se_zero_info");
+    var z1, z2 = bdh_ability_standard_error(0.0);
+    assert(_t_err(z1, z2, BDH_ERR_COMPUTATION_ERROR) == 1, "TI = 0: ComputationError");
+
+    test_group("irt::test_item_params_probability");
+    var item: BdhItemParameters = BdhItemParameters { 0.0, 1.0, 0.25 };
+    var ip1, ip2 = item.probability(-10.0);
+    var ipp: f64 = _t_val(ip1, ip2);
+    assert(_t_close(ipp, 0.25, 0.01) == 1, "{0, 1, 0.25}.probability(−10) ≈ 0.25");
+
+    test_group("irt::test_item_params_information");
+    var item2: BdhItemParameters = BdhItemParameters { 0.0, 1.5, 0.0 };
+    var in1, in2 = item2.information(0.0);
+    var inf: f64 = _t_val(in1, in2);
+    var want: f64 = _t_i3(0.0, 0.0, 1.5, 0.0);
+    assert(_t_close(inf, want, t10) == 1, "{0, 1.5, 0}.information(0) is item_information_3pl's");
+
+    test_group("irt::test_item_parameters_serde_roundtrip");
+    var item3: BdhItemParameters = BdhItemParameters { 1.2, 0.8, 0.2 };
+    var sb = str_builder_new();
+    assert_eq(item3.to_json(sb), BDH_ERR_NONE, "to_string writes");
+    var back[24];
+    assert_eq(BdhItemParameters_from_json(&back, load64(sb), load64(sb + 8)), BDH_ERR_NONE, "from_str reads");
+    assert(memeq(&back, &item3, 24) == 1, "the same item, field for field");
+
+    test_group("irt::test_3pl_information_reference_values");
+    var at_b: f64 = _t_i3(1.0, 1.0, 1.5, 0.2);
+    assert(_t_close(at_b, 0.375, t12) == 1, "θ = b: 2.25 · (0.4 / 0.6) · 0.25 = 0.375");
+    var c8: f64 = 8.0 * 0.2;
+    var r8: f64 = 1.0 + c8;
+    var sq: f64 = f64_sqrt(r8);
+    var half: f64 = 1.0 + sq;
+    var hh: f64 = half / 2.0;
+    var lg: f64 = _bdh_cr_ln(hh);
+    var shift: f64 = lg / 1.5;
+    var theta_max: f64 = 1.0 + shift;
+    assert(_t_close(theta_max, 1.1780945939828085, t12) == 1, "θ_max = b + ln((1 + √(1 + 8c)) / 2) / a (Lord 1980)");
+    var i_max: f64 = _t_i3(theta_max, 1.0, 1.5, 0.2);
+    assert(_t_close(i_max, 0.3833674932635356, t12) == 1, "I(θ_max) = 0.3833674932635356");
+    var below: f64 = theta_max - 0.01;
+    var above: f64 = theta_max + 0.01;
+    var ibl: f64 = _t_i3(below, 1.0, 1.5, 0.2);
+    var iab: f64 = _t_i3(above, 1.0, 1.5, 0.2);
+    assert(ibl < i_max && iab < i_max, "the maximum: lower on either side");
+    assert(_t_baker(-1.0, 0.2379, 0.0162) == 1, "θ = −1: P 0.2379, I 0.0162 (Baker 2001)");
+    assert(_t_baker(0.0, 0.3459, 0.1416) == 1, "θ = 0: P 0.3459, I 0.1416");
+    assert(_t_baker(2.0, 0.8541, 0.2570) == 1, "θ = 2: P 0.8541, I 0.2570");
+    assert(_t_baker(3.0, 0.9621, 0.0805) == 1, "θ = 3: P 0.9621, I 0.0805");
+
+    test_group("irt::test_item_information_overflow_is_error");
+    var e200: f64 = _t_f(0x6974E718D7D7625A);         # 1e200
+    var o1, o2 = bdh_item_information_2pl(0.5, 0.0, e200);
+    assert(_t_err(o1, o2, BDH_ERR_COMPUTATION_ERROR) == 1, "a = 1e200: a² overflows, ComputationError");
+
+    # ── the port's own checks ──
+
+    test_group("irt: the items slice and a null item (ADR 0002 row 18)");
+    var q1, q2 = bdh_test_information_2pl(0.0, 0, 2);
+    assert(_t_err(q1, q2, bad) == 1, "a null pointer with n > 0");
+    var q3, q4 = bdh_test_information_2pl(0.0, it, 0 - 1);
+    assert(_t_err(q3, q4, bad) == 1, "a negative n");
+    var q5, q6 = bdh_test_information_2pl(0.0, 0, 0);
+    assert(is_ok(q5) == 1 && q6 == 0, "the empty slice is Ok(+0)");
+    var q7, q8 = BdhItemParameters_probability(0, 0.0);
+    assert(_t_err(q7, q8, bad) == 1, "probability of a null item");
+    var q9, q10 = BdhItemParameters_information(0, 0.0);
+    assert(_t_err(q9, q10, bad) == 1, "information of a null item");
+    assert_eq(BdhItemParameters_to_json(0, sb), bad, "to_json of a null item");
+
+    test_group("irt: the branch points");
+    var negz: f64 = -0.0;
+    var gz: f64 = _t_3pl(0.0, 0.0, 1.0, negz);
+    assert(_t_close(gz, 0.5, t10) == 1, "c = −0 is in [0, 1)");
+    var almost: f64 = 0.9999999999999999;
+    var ga: f64 = _t_3pl(0.0, 0.0, 1.0, almost);
+    assert(ga < 1.0 || ga == 1.0, "c = 1 − 2^-53 is in [0, 1)");
+    var floor: f64 = _t_i3(-40.0, 0.0, 1.0, 0.0);
+    assert(floor == 0.0, "P < 1e-15: Ok(+0) by 1.1.0's shortcut");
+    var sat: f64 = _t_rasch(-800.0, 0.0);
+    assert(sat == 0.0, "e^800 overflows: P = +0");
+    var one: f64 = _t_rasch(40.0, 0.0);
+    assert(one == 1.0, "1 + e^−40 rounds to 1: P = 1");
+
+    test_group("irt: ItemParameters documents");
+    var doc = "[1.5,2,0.25]";
+    assert_eq(BdhItemParameters_from_json(&back, doc, strlen(doc)), BDH_ERR_NONE, "the sequence form [d, a, c]");
+    var bd: f64 = load64(&back + 8);
+    assert(bd == 2.0, "an integer reads as an f64");
+    var doc2 = "{\"difficulty\":1,\"discrimination\":null,\"guessing\":0}";
+    var keep[24];
+    memcpy(&keep, &back, 24);
+    assert_eq(BdhItemParameters_from_json(&back, doc2, strlen(doc2)), BDH_ERR_DESERIALIZE, "null for an f64 refuses");
+    assert(memeq(&keep, &back, 24) == 1, "and leaves out untouched");
+    var doc3 = "{\"guessing\":0,\"difficulty\":1}";
+    assert_eq(BdhItemParameters_from_json(&back, doc3, strlen(doc3)), BDH_ERR_DESERIALIZE, "a missing field refuses");
+    assert_eq(BdhItemParameters_from_json(0, doc, strlen(doc)), bad, "a null out");
+    var nan: f64 = _BDH_F64_NAN;
+    var item4: BdhItemParameters = BdhItemParameters { 0.0, 1.0, 0.0 };
+    item4.guessing = nan;
+    store64(sb + 8, 0);
+    assert_eq(item4.to_json(sb), BDH_ERR_NONE, "a NaN field writes");
+    var want4 = "{\"difficulty\":0.0,\"discrimination\":1.0,\"guessing\":null}";
+    var w4 = strlen(want4);
+    assert(load64(sb + 8) == w4 && memeq(load64(sb), want4, w4) == 1, "as null, serde_json's text");
+    assert_eq(_bdh_scratch_claimed(), 0, "no work-table slot left claimed");
+
+    return assert_summary();
+}
+
+var exit_code = main();
+if (exit_code > 0) { exit_code = 1; }
+sys_exit_group(exit_code);

@@ -33,11 +33,11 @@ Rust.
 | `emotion/appraise` | M5 | 6.44 | — | — |
 | `emotion/classify_emotion` | M5 | 13.46 | — | — |
 | `emotion/yerkes_dodson` | M5 | 2.78 | — | — |
-| `irt/item_information_2pl` | M2 | 5.37 | — | — |
-| `irt/item_information_3pl` | M2 | 16.96 | — | — |
-| `irt/rasch_probability` | M2 | 6.13 | — | — |
-| `irt/test_information_2pl` | M2 | 39.10 | — | — |
-| `irt/three_pl_probability` | M2 | 12.02 | — | — |
+| `irt/item_information_2pl` | M2 | 5.37 | 37 | 6.9× |
+| `irt/item_information_3pl` | M2 | 16.96 | 112 | 6.6× |
+| `irt/rasch_probability` | M2 | 6.13 | 65 | 10.6× |
+| `irt/test_information_2pl` | M2 | 39.10 | 419 | 10.7× |
+| `irt/three_pl_probability` | M2 | 12.02 | 83 | 6.9× |
 | `learning/ebbinghaus_forgetting` | M2 | 5.76 | 64 | 11.1× |
 | `learning/power_law_of_practice` | M2 | 14.19 | 157 | 11.1× |
 | `learning/rescorla_wagner` | M2 | 2.88 | 22 | 7.6× |
@@ -94,3 +94,5 @@ Rust.
   machine carried other builds (load average 6–10), so each is the fastest of six runs (the last in `scripts/gates.sh`);
   the same twins measured up to 2.1× slower under that load. In isolation one `pow(100, 0.88)` takes 154 ns and the whole of prospect_theory_value
   177 ns.
+- **M2 part 4, irt** (2026-12-02): 5 of 5 twins, 6.6–10.7× Rust. `item_information_2pl(0, 0, 1.5)` is e⁰, the
+  primitive's exact case (37 ns); `test_information_2pl` is five items' logistic each (419 ns).

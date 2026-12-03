@@ -18,7 +18,10 @@ Written apart from gen.py on purpose, with other methods wherever there is a cho
   its rows checked by UnitEnumRows, serde_json's verdicts from SerdeModel. learning's `math::powi(x, n)` is the
   correctly rounded pow(x, n) (port plan D5), its exponent `repetition − 1` saturated to i32::MAX as 1.1.0 converts it.
   decision's comparisons are IEEE 754's on the bit patterns (order_key), its consts come from the token scanner, and
-  expected_utility's `1.0 + 1e-9` is read from the source and added in binary64.
+  expected_utility's `1.0 + 1e-9` is read from the source and added in binary64. irt's sqrt is a candidate from the
+  integer square root, proved by the bracketing above; its `1e-15`, its pub fns and ItemParameters' fields are read
+  with the token scanner; the struct's serde_json text is proved field by field (check_float_text), its documents read
+  by SerdeModel.struct (serde derive's map and sequence forms).
 
 Every module's rows are also checked for format: header, row count, classes, and the class each fn must have."""
 import math
@@ -31,7 +34,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import mpfr_ref  # noqa: E402
 
-MODULES = ["constants", "math", "error", "json", "psychophysics", "learning", "decision"]
+MODULES = ["constants", "math", "error", "json", "psychophysics", "learning", "decision", "irt"]
 U64 = (1 << 64) - 1
 
 # ── tokens ──
@@ -961,11 +964,14 @@ class SerdeModel:
         if ty in UNIT_ENUMS:
             names = UNIT_ENUMS[ty]
             return self.enum(ty, names, None, lambda k: [f"e:{ty}." + names[k]])
+        if ty in STRUCTS:
+            return self.struct(STRUCTS[ty])
         raise ValueError(f"no model for {ty}")
 
 
 ERROR_NAMES = []
 UNIT_ENUMS = {}         # a fieldless enum → its variants, filled by each module's check from its own reading of the .rs
+STRUCTS = {}            # a struct → its [(field, type)] in declaration order, likewise read from the .rs
 
 
 def model2_float(kind, v, ty):
@@ -1383,20 +1389,17 @@ def closing_brace(toks, j):
         j += 1
 
 
-def unit_enum_from_source(root, module, enum, table_fn):
-    """A fieldless enum's variants in declaration order, and its f64 table, read from rust-old/src/<module>.rs's library
-    code with the token scanner `lex`: the enum's body (unit variants only, no serde attribute that would rename them),
-    then the arms `Self::V => <literal>` of the `match self` that is the whole body of `fn <table_fn>(self) -> f64` in
-    an `impl <enum>` block (braces tracked, so the fn is the impl's own). A literal is parsed by num_value (Python's
-    float() of its text: correctly rounded). Returns (variants, {variant: value})."""
+def library_tokens(root, module):
+    """rust-old/src/<module>.rs's library code (the text above `#[cfg(test)] mod tests`), lexed."""
     text = (root / "rust-old" / "src" / f"{module}.rs").read_text(encoding="utf-8")
     if "\n#[cfg(test)]\nmod tests" in text:
         text = text[: text.index("\n#[cfg(test)]\nmod tests")]
-    toks = lex(text)
-    at = [k for k in range(len(toks) - 1) if toks[k] == ("id", "enum") and toks[k + 1] == ("id", enum)]
-    assert len(at) == 1, f"one `enum {enum}`"
-    k = at[0]
-    # The attributes before `pub enum`: serde's derives present, no #[serde(...)].
+    return lex(text)
+
+
+def check_serde_item(toks, k, what):
+    """toks[k] is the `enum` or `struct` keyword of an item: walks back over `pub` and the outer attributes before it,
+    and asserts serde's derives are there and no #[serde(...)] attribute is."""
     start = k - 1 if toks[k - 1] == ("id", "pub") else k
     attrs, j = [], start
     while j > 0 and toks[j - 1] == ("p", "]"):
@@ -1411,9 +1414,23 @@ def unit_enum_from_source(root, module, enum, table_fn):
         _end, ids = skip_attribute(toks, i - 1)
         attrs.append(ids)
         j = i - 1
-    assert not any(ids and ids[0] == "serde" for ids in attrs), "a #[serde(...)] attribute on the enum"
+    assert not any(ids and ids[0] == "serde" for ids in attrs), f"a #[serde(...)] attribute on {what}"
     derives = [x for ids in attrs if ids and ids[0] == "derive" for x in ids[1:]]
     assert "Serialize" in derives and "Deserialize" in derives, derives
+
+
+def unit_enum_from_source(root, module, enum, table_fn):
+    """A fieldless enum's variants in declaration order, and its f64 table, read from rust-old/src/<module>.rs's library
+    code with the token scanner `lex`: the enum's body (unit variants only, no serde attribute that would rename them),
+    then the arms `Self::V => <literal>` of the `match self` that is the whole body of `fn <table_fn>(self) -> f64` in
+    an `impl <enum>` block (braces tracked, so the fn is the impl's own). A literal is parsed by num_value (Python's
+    float() of its text: correctly rounded). Returns (variants, {variant: value})."""
+    toks = library_tokens(root, module)
+    at = [k for k in range(len(toks) - 1) if toks[k] == ("id", "enum") and toks[k + 1] == ("id", enum)]
+    assert len(at) == 1, f"one `enum {enum}`"
+    k = at[0]
+    # The attributes before `pub enum`: serde's derives present, no #[serde(...)].
+    check_serde_item(toks, k, f"enum {enum}")
     # The body.
     assert toks[k + 2] == ("p", "{")
     j, variants = k + 3, []
@@ -2078,6 +2095,367 @@ def check_decision(root, rows, notes):
     return fails, f"PROBABILITY_WEIGHTING_MIN_GAMMA, the TK92 medians, f64::EPSILON and `{limit_text}`"
 
 
+# irt.rs, one fn each, in the same manner: comparisons by f_cmp on the bit patterns, `-x` by neg, every `+ − × ÷`
+# exact and rounded once. The private `logistic(x)` is `1.0 / (1.0 + math::exp(-x))`, exp MPFR's. math::sqrt is
+# libm's IEEE square root: a candidate from the integer square root of the exact value, proved by sqrt_is_correct's
+# bracketing. irt_from_source reads, with lex, the pub fns (so none goes unmodelled), item_information_3pl's
+# `if p < <literal>` (rounded once from its exact decimal value) and ItemParameters' fields; the struct's text is proved
+# field by field (frame and names from the source, each number by check_float_text), its documents read by
+# SerdeModel.struct.
+
+IR = "irt::"
+IRT = {}                # filled by check_irt: "floor" (item_information_3pl's literal), "fields" (ItemParameters')
+
+
+def irt_logistic(x, info):
+    """`fn logistic(x: f64) -> f64 { 1.0 / (1.0 + math::exp(-x)) }`; `info["logistic"]` gets (e^-x, 1 + e^-x, result)."""
+    e = exp(neg(x))
+    s = ieee_add(1.0, e, F64)
+    r = ieee_div(1.0, s)
+    info.setdefault("logistic", []).append((e, s, r))
+    return r
+
+
+def irt_rasch(ability, difficulty, info):
+    v_finite(ability)
+    v_finite(difficulty)
+    return irt_logistic(ieee_sub(ability, difficulty), info)
+
+
+def irt_two_pl(ability, difficulty, a, info):
+    v_finite(ability)
+    v_finite(difficulty)
+    v_positive(a)
+    return irt_logistic(ieee_mul(a, ieee_sub(ability, difficulty)), info)
+
+
+def irt_three_pl(ability, difficulty, a, c, info):
+    v_finite(ability)
+    v_finite(difficulty)
+    v_positive(a)
+    v_finite(c)
+    info["guessing"] = c
+    if not (f_cmp(0.0, "<=", c) and f_cmp(c, "<", 1.0)):       # `!(0.0..1.0).contains(&guessing)`: half-open
+        info["range_refused"] = True
+        raise Refusal(IP)
+    p_star = irt_logistic(ieee_mul(a, ieee_sub(ability, difficulty)), info)
+    return ieee_add(c, ieee_mul(ieee_sub(1.0, c), p_star), F64)    # `guessing + (1.0 - guessing) * p_star`
+
+
+def irt_info_2pl(ability, difficulty, a, info):
+    p = irt_two_pl(ability, difficulty, a, info)
+    # `discrimination * discrimination * p * (1.0 - p)`, left-associative: ((a · a) · p) · (1 − p)
+    return finite_result(ieee_mul(ieee_mul(ieee_mul(a, a), p), ieee_sub(1.0, p)))
+
+
+def irt_info_3pl(ability, difficulty, a, c, info):
+    p = irt_three_pl(ability, difficulty, a, c, info)
+    info["p"] = p
+    if f_cmp(p, "<", IRT["floor"]):                            # `if p < 1e-15 { return Ok(0.0); }`, before any work
+        info["branch"] = "shortcut"
+        return 0.0
+    info["branch"] = "computed"
+    ratio = ieee_div(ieee_sub(p, c), ieee_mul(ieee_sub(1.0, c), p))   # `(p - guessing) / ((1.0 - guessing) * p)`
+    # `discrimination * discrimination * ratio * ratio * p * (1.0 - p)`, left to right
+    v = ieee_mul(ieee_mul(ieee_mul(ieee_mul(ieee_mul(a, a), ratio), ratio), p), ieee_sub(1.0, p))
+    return finite_result(v)
+
+
+def irt_test_info_2pl(ability, items, info):
+    v_finite(ability)
+    total = 0.0                                                 # `let mut total = 0.0;`: +0.0
+    for idx, (difficulty, a) in enumerate(items):
+        info["at"] = idx
+        total = ieee_add(total, irt_info_2pl(ability, difficulty, a, {}), F64)   # the `?` fires before the `+=`
+    return total                                                # no finite_result on the total
+
+
+def irt_sqrt(x):
+    """IEEE sqrt of a positive finite x. x · 2^1074 is an integer n, so √x = √(n · 4^k) / 2^(537 + k); with k making
+    n · 4^k at least 2^128, s = isqrt(n · 4^k) has 65+ bits, every rounding midpoint at that scale is an integer, and
+    s + ½ (or s, when exact) rounds as √ does. The candidate is then proved by sqrt_is_correct's bracketing."""
+    q = Fraction(x) * (1 << 1074)
+    assert q.denominator == 1 and q > 0
+    n = q.numerator
+    k = max(0, (129 - n.bit_length() + 1) // 2)
+    big = n << (2 * k)
+    s = math.isqrt(big)
+    scale = 537 + k
+    exact = Fraction(s, 1 << scale) if s * s == big else Fraction(2 * s + 1, 1 << (scale + 1))
+    r = round_rational(exact, F64)
+    if not sqrt_is_correct(x, r):
+        raise AssertionError(f"sqrt({x!r}): the candidate {r!r} fails the bracketing proof")
+    return r
+
+
+def irt_ability_se(t, info):
+    v_finite(t)
+    if f_cmp(t, "<=", 0.0):                                     # −0.0 <= 0.0 holds
+        info["zero_or_less"] = t
+        raise Refusal(CE)
+    return ieee_div(1.0, irt_sqrt(t))                           # `1.0 / math::sqrt(test_info)`
+
+
+IRT_FNS = {  # fn: (class, the row's input arity, model, the errors it must show a row for, the errors it can return)
+    IR + "rasch_probability": ("C", 2, irt_rasch, {IP}, {IP}),
+    IR + "two_pl_probability": ("C", 3, irt_two_pl, {IP}, {IP}),
+    IR + "three_pl_probability": ("C", 4, irt_three_pl, {IP}, {IP}),
+    IR + "item_information_2pl": ("C", 3, irt_info_2pl, {IP, CE}, {IP, CE}),
+    IR + "item_information_3pl": ("C", 4, irt_info_3pl, {IP, CE}, {IP, CE}),
+    IR + "test_information_2pl": ("C", None, irt_test_info_2pl, {IP, CE}, {IP, CE}),
+    IR + "ability_standard_error": ("B", 1, irt_ability_se, {IP, CE}, {IP, CE}),
+    # A row holds the struct's fields in declaration order, then the ability.
+    IR + "ItemParameters::probability": ("C", 4, lambda d, a, c, ab, info: irt_three_pl(ab, d, a, c, info), {IP}, {IP}),
+    IR + "ItemParameters::information": ("C", 4, lambda d, a, c, ab, info: irt_info_3pl(ab, d, a, c, info), {IP},
+                                         {IP, CE}),
+}
+IRT_JSON = {IR + "ItemParameters::to_json": "A", IR + "ItemParameters::from_json": "A"}
+
+
+def irt_from_source(root):
+    """From rust-old/src/irt.rs's library code, with lex: the pub fns (`impl` methods as `Type::name`); ItemParameters'
+    fields [(name, type)] in declaration order (serde's derives, no #[serde]); and the literal of the one
+    `if p < <literal> { return Ok(0.0); }` in item_information_3pl, as (its value rounded once, its text)."""
+    toks = library_tokens(root, "irt")
+    impls = [(toks[i + 1][1], i + 2, closing_brace(toks, i + 2)) for i in range(len(toks) - 2)
+             if toks[i] == ("id", "impl") and toks[i + 1][0] == "id" and toks[i + 2] == ("p", "{")]
+    pub = set()
+    for k in range(len(toks) - 2):
+        if toks[k] == ("id", "pub") and toks[k + 1] == ("id", "fn"):
+            owner = [name for name, a, b in impls if a < k < b]
+            pub.add(f"{owner[0]}::{toks[k + 2][1]}" if owner else toks[k + 2][1])
+    at = [k for k in range(len(toks) - 1) if toks[k] == ("id", "struct") and toks[k + 1] == ("id", "ItemParameters")]
+    assert len(at) == 1, "one `struct ItemParameters`"
+    k = at[0]
+    check_serde_item(toks, k, "struct ItemParameters")
+    assert toks[k + 2] == ("p", "{"), toks[k + 2]
+    j, fields = k + 3, []
+    while toks[j] != ("p", "}"):
+        if toks[j] == ("p", "#"):
+            j, ids = skip_attribute(toks, j)
+            assert not (ids and ids[0] == "serde"), "a #[serde(...)] attribute on a field"
+            continue
+        j += toks[j] == ("id", "pub")
+        assert toks[j][0] == "id" and toks[j + 1] == ("p", ":") and toks[j + 2][0] == "id", toks[j:j + 3]
+        assert toks[j + 3] in (("p", ","), ("p", "}")), f"a field type that is not one identifier: {toks[j:j + 4]}"
+        fields.append((toks[j][1], toks[j + 2][1]))
+        j += 4 if toks[j + 3] == ("p", ",") else 3
+    fn = [i for i in range(len(toks) - 1) if toks[i] == ("id", "fn") and toks[i + 1] == ("id", "item_information_3pl")]
+    assert len(fn) == 1, "one `fn item_information_3pl`"
+    body = next(i for i in range(fn[0], len(toks)) if toks[i] == ("p", "{"))
+    end = closing_brace(toks, body)
+    hits = [i for i in range(body, end) if toks[i:i + 3] == [("id", "if"), ("id", "p"), ("p", "<")]]
+    assert len(hits) == 1, f"one `if p <` in item_information_3pl, found {len(hits)}"
+    h = hits[0]
+    lit = toks[h + 3]
+    want = [("p", "{"), ("id", "return"), ("id", "Ok"), ("p", "("), ("num", "0.0"), ("p", ")"), ("p", ";"), ("p", "}")]
+    assert lit[0] == "num" and toks[h + 4:h + 12] == want, toks[h + 3:h + 12]
+    text = lit[1].replace("_", "")
+    text = text[:-3] if text.endswith("f64") else text
+    return pub, fields, round_rational(Fraction(text), F64), lit[1]
+
+
+def irt_args(fn, ins):
+    """The row's inputs as the model's arguments, or None when they are not the fn's shape: a fixed count of f64s;
+    test_information_2pl the ability, `v:n`, then n (difficulty, discrimination) pairs as 2n f64s."""
+    arity = IRT_FNS[fn][1]
+    if arity is not None:
+        return list(ins) if len(ins) == arity and all(isinstance(x, float) for x in ins) else None
+    if len(ins) < 2 or not isinstance(ins[0], float) or not (isinstance(ins[1], tuple) and ins[1][0] == "v"):
+        return None
+    n, rest = ins[1][1], ins[2:]
+    if n < 0 or len(rest) != 2 * n or not all(isinstance(x, float) for x in rest):
+        return None
+    return [ins[0], [(rest[2 * j], rest[2 * j + 1]) for j in range(n)]]
+
+
+def irt_to_json_fails(k, ins, outs):
+    """serde_json's `{"<field>":<value>,…}` for ItemParameters: the frame and the names in declaration order from
+    rust-old/src, each value's text proved by check_float_text."""
+    from urllib.parse import unquote_to_bytes
+    fields = IRT["fields"]
+    if len(ins) != len(fields) or not all(isinstance(x, float) for x in ins):
+        return [f"line {k}: to_json takes the {len(fields)} fields as f64s, the row gives {ins}"]
+    if len(outs) != 1 or not isinstance(outs[0], str) or not outs[0].startswith("s:"):
+        return [f"line {k}: to_json's output is one s: text, the row gives {outs}"]
+    try:
+        text = unquote_to_bytes(outs[0][2:]).decode("utf-8")
+    except UnicodeDecodeError:
+        return [f"line {k}: to_json's text is not UTF-8"]
+    pos = 0
+    for idx, ((name, _ty), x) in enumerate(zip(fields, ins)):
+        head = ("{" if idx == 0 else ",") + '"' + name + '":'      # identifiers: serde_json escapes nothing in them
+        if not text.startswith(head, pos):
+            return [f"line {k}: {text!r}: expected {head!r} at {pos}"]
+        pos += len(head)
+        end = pos
+        while end < len(text) and text[end] not in ",}":
+            end += 1
+        why = check_float_text(text[pos:end], x, "f64")
+        if why:
+            return [f"line {k}: {name} {x!r} written {text[pos:end]!r}: {why}"]
+        pos = end
+    return [] if text[pos:] == "}" else [f"line {k}: {text!r}: the object does not close after the last field"]
+
+
+def check_irt(root, rows, notes):
+    """Every irt row re-derived, the ADR 0002 row 16 notes placed exactly, and the grid's coverage. Returns (fails,
+    documents read, bayan's refusals among them, the source values read: a description)."""
+    from urllib.parse import unquote_to_bytes
+    fails = []
+    pub, fields, floor, floor_text = irt_from_source(root)
+    IRT["floor"], IRT["fields"] = floor, fields
+    STRUCTS["ItemParameters"] = fields
+    if any(ty != "f64" for _n, ty in fields):
+        fails.append(f"ItemParameters' fields {fields}: the model reads and writes f64 fields only")
+    modelled = {fn[len(IR):] for fn in IRT_FNS}
+    if pub != modelled:
+        fails.append(f"irt.rs's pub fns {sorted(pub)} differ from the modelled {sorted(modelled)}")
+    vnames = [n for n, _ in error_variants(root)]
+    for code in (IP, CE):
+        if code[2:] not in vnames:
+            fails.append(f"{code[2:]} is no BodhError variant in rust-old/src/error.rs")
+    seen = {}                         # fn → the set of its outcomes ("ok" or an E: token)
+    sat = set()                       # (fn, "exp overflow" | "1 + e rounds to 1"): the logistic's saturations
+    i3 = {}                           # item_information_3pl: (p's bits, branch) → the outcome
+    g_ok, g_range_refused = set(), set()
+    ti = set()
+    se_zero = set()
+    nonfinite_json = 0
+    reads = mapped = 0
+    fj = set()
+    for k, fn, cls, ins, outs in rows:
+        note = notes[k]
+        if fn in IRT_FNS:
+            want_cls = IRT_FNS[fn][0]
+        elif fn in IRT_JSON:
+            want_cls = IRT_JSON[fn]
+        else:
+            fails.append(f"line {k}: {fn} is not an irt fn")
+            continue
+        if cls != want_cls:
+            fails.append(f"line {k}: {fn} is class {cls}, must be {want_cls}")
+        seen.setdefault(fn, set())
+        if fn == IR + "ItemParameters::from_json":
+            if len(ins) != 1 or not isinstance(ins[0], str) or not ins[0].startswith("s:"):
+                fails.append(f"line {k}: from_json takes one s: document, the row gives {ins}")
+                continue
+            doc = unquote_to_bytes(ins[0][2:])
+            want = serde_read("ItemParameters", doc)
+            reads += 1
+            if not same_tokens(want, outs):
+                fails.append(f"line {k}: from_json({doc[:60]!r}) recorded {outs}, model 2 reads {want}")
+            if want == ["E:Deserialize"]:
+                seen[fn].add("refused")
+                bayan = None
+            else:
+                seen[fn].add("accepted")
+                if doc.lstrip(JSON_WS)[:1] == b"[":
+                    fj.add("sequence")
+                bayan = bayan_refusal(doc)
+            if (bayan is not None) != note.startswith("ADR 0002 row 16"):
+                fails.append(f"line {k}: from_json({doc[:60]!r}): bayan's refusal {bayan!r}, the note {note[:40]!r}")
+            mapped += bayan is not None
+            continue
+        if note.startswith("ADR 0002"):
+            fails.append(f"line {k}: an ADR 0002 note on {fn}: {note[:40]!r}")
+        if fn == IR + "ItemParameters::to_json":
+            seen[fn].add("ok")
+            fails += irt_to_json_fails(k, ins, outs)
+            nonfinite_json += any(isinstance(x, float) and not is_finite_b(bits(x)) for x in ins)
+            continue
+        args = irt_args(fn, ins)
+        if args is None:
+            fails.append(f"line {k}: {fn}: the inputs {ins} are not its shape")
+            continue
+        if len(outs) != 1:
+            fails.append(f"line {k}: {fn} has {len(outs)} outputs")
+            continue
+        info = {}
+        try:
+            want = IRT_FNS[fn][2](*args, info)
+            outcome = "ok"
+        except Refusal as r:
+            want = outcome = str(r)
+        except AssertionError as exc:
+            fails.append(f"line {k}: {fn}{tuple(ins)}: {exc}")
+            continue
+        if not dc_same(want, outs[0]):
+            fails.append(f"line {k}: {fn}{tuple(ins)} = {outs[0]!r}, the model gives {want!r}")
+        seen[fn].add(outcome)
+        for e, s, r in info.get("logistic", []):
+            if math.isinf(e) and e > 0 and bits(r) == 0:
+                sat.add((fn, "exp overflow"))
+            if is_finite_b(bits(e)) and f_cmp(e, ">", 0.0) and bits(s) == bits(1.0) and bits(r) == bits(1.0):
+                sat.add((fn, "1 + e rounds to 1"))
+        name = fn[len(IR):]
+        if name in ("three_pl_probability", "ItemParameters::probability") and "guessing" in info:
+            if outcome == "ok":
+                g_ok.add((name, bits(info["guessing"])))
+            elif info.get("range_refused"):
+                g_range_refused.add((name, bits(info["guessing"])))
+        if name in ("item_information_3pl", "ItemParameters::information") and "branch" in info:
+            i3.setdefault((name, bits(info["p"]), info["branch"]), set()).add(
+                outcome if outcome != "ok" else ("+0.0" if bits(want) == 0 else "value"))
+        if name == "test_information_2pl":
+            if not args[1] and outcome == "ok" and bits(want) == 0:
+                ti.add("an empty list giving +0.0")
+            if outcome != "ok" and info.get("at", 0) >= 1:
+                ti.add(f"a refusal ({outcome}) at a later item")
+            if outcome == "ok" and math.isinf(want) and want > 0:
+                ti.add("a sum overflowing to +inf")
+        if name == "ability_standard_error" and "zero_or_less" in info:
+            se_zero.add(bits(info["zero_or_less"]))
+    # Coverage: every fn, each outcome it must and can have, and the edges named in the brief above.
+    for fn in list(IRT_FNS) + list(IRT_JSON):
+        if fn not in seen:
+            fails.append(f"coverage: no {fn} row")
+    for fn, (_c, _n, _m, must, can) in IRT_FNS.items():
+        missing = ({"ok"} | must) - seen.get(fn, set())
+        extra = seen.get(fn, set()) - ({"ok"} | can)
+        if missing:
+            fails.append(f"coverage: {fn} has no row for {sorted(missing)}")
+        if extra:
+            fails.append(f"coverage: {fn} returns {sorted(extra)}, which rust-old/src's code cannot")
+    for fn in ("rasch_probability", "two_pl_probability", "three_pl_probability"):
+        for what in ("exp overflow", "1 + e rounds to 1"):
+            if (IR + fn, what) not in sat:
+                fails.append(f"coverage: no {fn} row whose logistic saturates by {what}")
+    # The `p < 1e-15` shortcut: p within 8 ulps below the literal gives Ok(+0.0) untouched, and p exactly at it (which
+    # `<` lets through, `<=` would not) is computed.
+    fw = bits(floor)
+    below = [fw - w for (n, w, b), o in i3.items() if n == "item_information_3pl" and b == "shortcut"
+             and 1 <= fw - w <= 8 and o == {"+0.0"}]
+    if not below:
+        fails.append(f"coverage: no item_information_3pl row with p within 8 ulps below {floor_text} giving Ok(+0.0) "
+                     f"by the shortcut")
+    if "value" not in i3.get(("item_information_3pl", fw, "computed"), set()):
+        fails.append(f"coverage: no item_information_3pl row computed with p exactly {floor_text}")
+    for w, what in ((0, "+0.0"), (SIGN, "-0.0"), (bits(1.0) - 1, "the largest f64 below 1")):
+        if ("three_pl_probability", w) not in g_ok:
+            fails.append(f"coverage: three_pl_probability accepts no row with guessing = {what}")
+    if ("three_pl_probability", bits(1.0)) not in g_range_refused:
+        fails.append("coverage: three_pl_probability refuses no row at guessing = 1 by the range check")
+    for what in ("an empty list giving +0.0", "a sum overflowing to +inf"):
+        if what not in ti:
+            fails.append(f"coverage: no test_information_2pl row with {what}")
+    if not any(w.startswith("a refusal") for w in ti):
+        fails.append("coverage: no test_information_2pl row refused at an item after the first")
+    for w, what in ((0, "+0.0"), (SIGN, "-0.0")):
+        if w not in se_zero:
+            fails.append(f"coverage: no ability_standard_error row refused at test_info = {what}")
+    if not nonfinite_json:
+        fails.append("coverage: no ItemParameters::to_json row with a non-finite field (written null)")
+    for what in ("accepted", "refused"):
+        if what not in seen.get(IR + "ItemParameters::from_json", set()):
+            fails.append(f"coverage: ItemParameters::from_json has no {what} row")
+    if "sequence" not in fj:
+        fails.append("coverage: ItemParameters::from_json accepts no sequence form [d, a, c]")
+    read = (f"ItemParameters' {len(fields)} fields, the pub fns and item_information_3pl's `{floor_text}` read "
+            f"independently; p {min(below) if below else '-'} ulps below the `{floor_text}` and exactly at it")
+    return fails, reads, mapped, read
+
+
 def main(argv):
     root = Path(argv[1] if len(argv) > 1 else ".").resolve()
     gold = root / "tests" / "golden"
@@ -2127,6 +2505,12 @@ def main(argv):
             rows = read_corpus(gold / f"{module}.tsv", module, notes)
             fails, read = check_decision(root, rows, notes)
             detail = f"{len(rows)} rows re-derived ({read} read independently)"
+        elif module == "irt":
+            notes = {}
+            rows = read_corpus(gold / f"{module}.tsv", module, notes)
+            fails, reads, mapped, read = check_irt(root, rows, notes)
+            detail = (f"{len(rows)} rows re-derived ({read}; {reads} documents re-read by model 2, {mapped} of them "
+                      f"bayan's whole-document refusals)")
         elif module == "error":
             fails = check_error(root, rows)
             detail = f"{len(rows)} rows re-derived ({len(error_variants(root))} variants read independently)"
