@@ -50,6 +50,10 @@ The plan of record is [`bodh-port-plan.md`](bodh-port-plan.md); its §13 tracks 
 **M2 is complete** (`port-parity.md` §5f): five modules, 71,434 golden rows from two independent models, 108 of 109 Rust
 tests carried and 1 retired, 18 of 48 bench twins.
 
+| Milestone | Status |
+|---|---|
+| M3 part 1 — cognition | ✅ `src/cognition.cyr` (1.1.0's five functions and two structs: `BdhWorkingMemory` with usize and f32 fields, `BdhDualProcess`; their methods, `Bdh<Type>_default(out)` with the values generated into `src/cognition_data.cyr`, and JSON both ways); attention_bottleneck's stable sort (insertion in the frame up to 32 items, merge in a pool claim past that) into `(out, cap)`; ADR 0002 row 20 (an infallible method's null struct gives its neutral value). Golden `cognition.tsv` 15,022 rows, the struct generator taking usize and f32 fields; model 2 by a separate agent, agreeing on every row and finding two grid gaps, now filled. The corpus 126,013 ok and 700 accepted (rows 8 and 16, now counted quietly) on three targets; all 27 Rust tests carried (`tests/cognition.tcyr`, 62 checks; 147 of 422); fuzz 13 readers, 39,000 documents a pass; 3 bench twins 58–130 ns, 3.1–10.3× Rust (attention_bottleneck 259 → 130 ns); P7 within 3.5 ulp; `scripts/gates.sh` green (149 s) (`port-parity.md` §6a) |
+
 ## Consumers
 
 | Consumer | Language | Depends on |

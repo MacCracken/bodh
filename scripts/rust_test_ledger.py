@@ -22,7 +22,7 @@ RUST = ROOT / "rust-old"
 OUT = ROOT / "docs" / "development" / "rust-test-ledger.md"
 
 # The modules whose tests must be accounted for now; a milestone part adds its modules here.
-PORTED = ["error", "math", "psychophysics", "learning", "decision", "irt", "bridge"]
+PORTED = ["error", "math", "psychophysics", "learning", "decision", "irt", "bridge", "cognition"]
 # Every module's milestone (port plan §4.1).
 MILESTONE = {
     "error": "M1", "math": "M1", "lib": "M6",

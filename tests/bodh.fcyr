@@ -1,9 +1,9 @@
 # bodh.fcyr — the fuzz harness for the JSON readers (M1 part 3b): src/json.cyr's readers for each kind bodh 1.1.0's
 # types hold (f64, f32, usize, Vec<f64>, a struct of all four, a unit-variant enum), bdh_err_from_json, and each science
-# type's reader as its module lands (M2: StevensExponent, ReinforcementSchedule, ItemParameters, EffectSize), on
-# documents mutated from a valid one by a seeded xorshift (a bit flipped, a byte dropped or inserted from JSON's
-# alphabet, a span doubled, the text cut, another seed spliced in, deep nesting). pramana 2.0.1's tests/pramana.fcyr,
-# cut to bodh's readers.
+# type's reader as its module lands (M2: StevensExponent, ReinforcementSchedule, ItemParameters, EffectSize; M3:
+# WorkingMemory, DualProcess), on documents mutated from a valid one by a seeded xorshift (a bit flipped, a byte dropped
+# or inserted from JSON's alphabet, a span doubled, the text cut, another seed spliced in, deep nesting). pramana
+# 2.0.1's tests/pramana.fcyr, cut to bodh's readers.
 #
 # For each it checks:
 # - a refusal is BDH_ERR_DESERIALIZE, never a crash or another code (no document here is big enough to make memory
@@ -16,7 +16,7 @@
 
 include "tests/lib.cyr"
 
-var FZ_KINDS = 11;
+var FZ_KINDS = 13;
 var FZ_OUT = 768;
 var fz_x = 88172645463325252;
 var fz_fail = 0;
@@ -105,6 +105,8 @@ fn fz_dec(k, buf, n, out): i64 {
         return BDH_ERR_NONE;
     }
     if (k == 9) { return BdhItemParameters_from_json(out, buf, n); }
+    if (k == 11) { return BdhWorkingMemory_from_json(out, buf, n); }
+    if (k == 12) { return BdhDualProcess_from_json(out, buf, n); }
     if (k == 10) {
         var et, ev = bdh_effect_size_from_json(buf, n);
         if (is_ok(et) == 0) { return ev; }
@@ -152,6 +154,8 @@ fn fz_enc(k, out, sb): i64 {
     if (k == 7) { return bdh_stevens_exponent_to_json(load64(out), sb); }
     if (k == 8) { return bdh_reinforcement_schedule_to_json(load64(out), sb); }
     if (k == 9) { return BdhItemParameters_to_json(out, sb); }
+    if (k == 11) { return BdhWorkingMemory_to_json(out, sb); }
+    if (k == 12) { return BdhDualProcess_to_json(out, sb); }
     if (k == 10) { return bdh_effect_size_to_json(load64(out), sb); }
     return bdh_err_to_json(load64(out), sb);
 }
@@ -168,6 +172,11 @@ fn fz_seed(k): i64 {
     if (k == 7) { return "{ \"ElectricShock\" : null }"; }
     if (k == 8) { return "\"VariableInterval\""; }
     if (k == 10) { return "{\"Negligible\" :null}"; }
+    if (k == 11) {
+        var w = "{\"central_executive_load\":0.1,\"visuospatial_capacity\":4,\"phonological_loop_capacity\":7}";
+        return w;
+    }
+    if (k == 12) { return "[200,2.0e3]"; }
     if (k == 9) { return "{\"guessing\":0.2,\"zz\":[1,{}],\"difficulty\":-1.25e-3,\"discrimination\":17}"; }
     return "{\"ComputationError\":\"overflow \\u00e9 \\ud83d\\ude00\"}";
 }

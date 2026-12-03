@@ -1050,3 +1050,116 @@ What M2 changed for every later milestone:
 
 P7's 2.1 candidates are in the roadmap: the log forms near a zero result, the Ebbinghaus exp, the decision sums, the
 weighting function's EPSILON shortcut, and IRT information's tails.
+
+## 6. M3, cognition and memory
+
+### 6a. Part 1: cognition (2026-12-02)
+
+**What ports.** `src/cognition.cyr` holds 1.1.0's two structs, each with its `Default`, methods and JSON codec:
+- `BdhWorkingMemory`: two usize words and an f32, 20 bytes;
+- `BdhDualProcess`: two f64s.
+
+The Defaults' values are generated into `src/cognition_data.cyr` (`emit/datafile.py` now reads `impl Default` blocks
+too), and `Bdh<Type>_default(out)` writes them.
+
+It also holds five functions:
+- `cognitive_load`, over n 16-byte (intrinsic, extraneous) records;
+- `attention_bottleneck`, which writes min(capacity, n) indices into the caller's `(out, cap)` (ADR 0002 row 5);
+- `nback_accuracy`, `complex_span_capacity` and `updating_cost`.
+
+Details the rows pin:
+- `total_capacity`'s `usize::saturating_add`;
+- `available_capacity`'s `math::clamp01` of the f32 load widened exactly, so NaN is idle;
+- `speed_ratio`'s +∞ for a zero System 1 (−0 too);
+- `capacity / n` at 1 and a ulp either side, through `.min(1.0)`;
+- attention_bottleneck's stable descending order, ties and ±0 in index order.
+
+Two rules are recorded:
+- **ADR 0002 row 8:** the three fallible functions with a usize (attention_bottleneck's capacity, nback_accuracy's n,
+  updating_cost's n_updates) refuse one at or past 2⁶³.
+- **ADR 0002 row 20 (new):** an infallible method given a null struct returns its neutral value, 0 for a count and NaN
+  for an f64.
+
+**The sort.** Lists of up to 32 saliences sort in the frame by a stable insertion sort; longer ones use a bottom-up
+merge sort (probe P3's) in a work-table pool claim. The golden lists run from empty to 30 items and, for the merge path,
+100 to 200 items with many ties. Each path has its own stability tamper below.
+
+**Golden rows**, `cognition.tsv`, 15,022 in all:
+
+| Function | Class | Rows | Ok | InvalidParameter | ComputationError |
+|---|---|---|---|---|---|
+| `WorkingMemory::total_capacity` | A | 2,015 | 2,015 | — | — |
+| `WorkingMemory::available_capacity` | B | 2,015 | 2,015 | — | — |
+| `WorkingMemory::default`, `DualProcess::default` | A | 1 + 1 | 2 | — | — |
+| `DualProcess::speed_ratio` | B | 558 | 558 | — | — |
+| `cognitive_load` | B | 659 | 446 | 187 | 26 |
+| `attention_bottleneck` | A | 370 | 358 | 12 | — |
+| `nback_accuracy` | C | 3,003 | 1,160 | 1,843 | — |
+| `complex_span_capacity` | B | 4,411 | 1,667 | 2,744 | — |
+| `updating_cost` | B | 848 | 527 | 302 | 19 |
+| `WorkingMemory::to_json` / `from_json` | A | 138 / 448 | 138 texts, 201 read | 247 `Deserialize` | — |
+| `DualProcess::to_json` / `from_json` | A | 133 / 422 | 133 texts, 225 read | 197 `Deserialize` | — |
+
+The struct rows generator now has usize and f32 fields:
+- a usize reads only a JSON integer in [0, 2⁶⁴);
+- an f32 is written with f32's shortest digits and read with one rounding to f32;
+- a usize field's edges are 0, 2⁶⁴ − 1 and 2⁵³ + 1;
+- an f32 field's edges are f32's largest value and a decimal past it but below the overflow threshold, half the
+  smallest subnormal (a tie, to 0) and a value just past it, and the 16777217 midpoint nudged either way.
+
+**Two models.** Model 2 was written by a separate agent from the Rust source alone. It reads the structs, their serde
+derives and the Defaults' literals with its own lexer, each literal rounded to its field's type. It places each
+attention_bottleneck index by counting, not sorting: the number of strictly greater saliences, plus the equal ones (±0
+included) at lower indices. It agrees on every row. Its tamper tests each failed exactly the planted row:
+- two equal-salience indices swapped, and a −0/+0 tie swapped;
+- a total that wraps;
+- an f32 written with f64 digits;
+- flipped bits;
+- both from_json verdicts;
+- a row-8 note dropped.
+
+It found two gaps in model 1's grid, now filled:
+- no `cognitive_load` row refused a pair after the total had already overflowed. 1.1.0 checks finiteness only at the
+  end, so InvalidParameter wins, and 3 rows now pin that;
+- the struct documents had no f32 rounding edges, now the f32 kind's edge list above.
+
+224 rows fall under ADR 0002 row 8 and 18 under row 16, so the corpus's accepted count grows from 458 to 700. The
+harness now counts row 16's acceptances quietly too, on their functions' lines.
+
+**Tamper tests on the port** (each restored):
+
+| Change | Rows that fail |
+|---|---|
+| the merge sort taking the right run on equal keys (unstable) | 204 |
+| the insertion sort moving an index past an equal key (unstable) | 184 |
+| `total_capacity`'s saturating add written as a wrapping add | 490 (300 total, 190 available capacity) |
+
+**Harness:** `10 modules, 0 failing | rows: 126013 ok, 0 failed, 0 measured, 0 pending, 700 accepted`, one line on
+ELF, `--bounds`, PE and aarch64. `scripts/gates.sh`: all steps exit 0 (149 s); execution coverage 63 of 63 public
+functions. A first attempt had two runs of the script overlapping (a launch that didn't detach as meant). Both wrote
+`build/`, and one run's `cr_verify.py` failed. Run alone, every step was clean: never two runs at once (§5 step 8).
+
+**Tests:**
+- `tests/cognition.tcyr` has 62 checks:
+  - all 27 of cognition.rs's tests, on struct literals and methods as a consumer writes them;
+  - the slices', buffers' and counts' checks;
+  - the stable order with ties and both zeros;
+  - a null struct;
+  - the JSON edges: a usize refuses `1.0`, and `0.1` is read once into an f32 and written back as `0.1`.
+- The ledger carries 147 of 422 tests, and surface parity maps 94 items in 8 modules.
+- `tests/bodh.fcyr` reads 13 kinds: 39,000 documents a pass, 2,233 accepted and round-tripped.
+
+**Bench** (`tests/cognition.bcyr`, x86_64):
+
+| Twin | Rust | Cyrius | Ratio |
+|---|---|---|---|
+| `cognitive_load` (four tasks) | 11.63 ns | 58 ns | 5.0× |
+| `attention_bottleneck` (eight saliences, capacity 3) | 42.15 ns | 130 ns | 3.1× |
+| `nback_accuracy(3, 4, 0.4)` | 7.30 ns | 75 ns | 10.3× |
+
+attention_bottleneck first ran at 259 ns with the merge sort in a pool claim. A frame table saved 31 ns, and the
+insertion sort for short lists brought it to 130 ns, with the same rows passing.
+
+**P7** (`p7_closed_forms.py cognition`, a study's range): `available_capacity` exact (0 ulp, a small integer times an
+exact 1 − f32), `speed_ratio` 0.5 ulp, `complex_span_capacity` 1.28 ulp, `updating_cost` 1.49 ulp, `cognitive_load`
+2.51 ulp (its sum of positive terms), `nback_accuracy` 3.46 ulp. None is a 2.1 candidate.

@@ -26,7 +26,7 @@ SRC = ROOT / "src"
 
 # The modules ported so far, in the plan's order. A milestone adds its modules here with their SURFACE entries.
 # math.rs has no public item (its shims are crate-private); it is listed so the table shows it.
-PORTED = ["error", "math", "psychophysics", "learning", "decision", "irt", "bridge"]
+PORTED = ["error", "math", "psychophysics", "learning", "decision", "irt", "bridge", "cognition"]
 # Modules in progress, part by part: an item without a SURFACE entry is listed as pending, not failed, until the
 # module moves to PORTED at its milestone's gate.
 PARTIAL = {}
@@ -113,6 +113,27 @@ SURFACE = {
     "bridge::variance_to_arousal": ["fn bdh_variance_to_arousal"],
     "bridge::z_score_to_valence": ["fn bdh_z_score_to_valence"],
     "bridge::f_statistic_to_eta_squared": ["fn bdh_f_statistic_to_eta_squared"],
+    # cognition.rs (M3 part 1; the Defaults' values generated into src/cognition_data.cyr, `Bdh<Type>_default(out)`)
+    "cognition::WorkingMemory": ["struct BdhWorkingMemory", "fn BdhWorkingMemory_default"],
+    "cognition::WorkingMemory.total_capacity": ["method BdhWorkingMemory.total_capacity"],
+    "cognition::WorkingMemory.available_capacity": ["method BdhWorkingMemory.available_capacity"],
+    "cognition::WorkingMemory#Debug": "plan D11: not carried",
+    "cognition::WorkingMemory#Clone": "a struct copy (20 bytes) clones it",
+    "cognition::WorkingMemory#PartialEq": "the tests compare fields; `memeq` on the 20 bytes where the load is no NaN",
+    "cognition::WorkingMemory#Serialize": ["method BdhWorkingMemory.to_json"],
+    "cognition::WorkingMemory#Deserialize": ["fn BdhWorkingMemory_from_json"],
+    "cognition::DualProcess": ["struct BdhDualProcess", "fn BdhDualProcess_default"],
+    "cognition::DualProcess.speed_ratio": ["method BdhDualProcess.speed_ratio"],
+    "cognition::DualProcess#Debug": "plan D11: not carried",
+    "cognition::DualProcess#Clone": "a struct copy (16 bytes) clones it",
+    "cognition::DualProcess#PartialEq": "the tests compare fields; `memeq` on the 16 bytes where no field is NaN",
+    "cognition::DualProcess#Serialize": ["method BdhDualProcess.to_json"],
+    "cognition::DualProcess#Deserialize": ["fn BdhDualProcess_from_json"],
+    "cognition::cognitive_load": ["fn bdh_cognitive_load"],
+    "cognition::attention_bottleneck": ["fn bdh_attention_bottleneck"],
+    "cognition::nback_accuracy": ["fn bdh_nback_accuracy"],
+    "cognition::complex_span_capacity": ["fn bdh_complex_span_capacity"],
+    "cognition::updating_cost": ["fn bdh_updating_cost"],
 }
 
 DERIVES = {"Debug", "Clone", "PartialEq", "Serialize", "Deserialize", "Error"}

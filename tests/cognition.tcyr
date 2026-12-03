@@ -1,0 +1,324 @@
+# cognition.tcyr — Rust 1.1.0's src/cognition.rs tests, carried over (port plan M3 part 1), and the port's own checks
+# of what Cyrius adds: the slices' and buffers' checks (ADR 0002 rows 5, 18), the usize refusals (row 8), a null struct
+# (row 20), and the structs' JSON edges.
+#
+# Each 1.1.0 test is a group named `cognition::<its Rust name>`, with its own reference values and tolerances. Where
+# 1.1.0 asserts `is_err()`, the group asserts the variant its doc comment names. The structs are literals, called
+# through their methods as a consumer would. The golden rows (tests/golden/cognition.tsv) pin every result's bits.
+
+include "tests/lib.cyr"
+include "tests/ulp.cyr"
+
+# 1 if |a - b| < tol.
+#must_use
+fn _t_close(a: f64, b: f64, tol: f64): i64 {
+    var d: f64 = a - b;
+    var ad: f64 = f64_abs(d);
+    if (ad < tol) { return 1; }
+    return 0;
+}
+
+# 1 when the Result is Err(code).
+#must_use
+fn _t_err(t, v, code): i64 {
+    if (is_ok(t) == 1) { return 0; }
+    if (v == code) { return 1; }
+    return 0;
+}
+
+# The Ok value of a Result known to succeed (NaN otherwise, which fails any comparison).
+#must_use
+fn _t_val(t, v): f64 {
+    if (is_ok(t) == 0) {
+        var nan: f64 = _BDH_F64_NAN;
+        return nan;
+    }
+    var x: f64 = v;
+    return x;
+}
+
+# The f64 with the given bits.
+#must_use
+fn _t_f(bits): f64 {
+    var x: f64 = 0.0;
+    store64(&x, bits);
+    return x;
+}
+
+# Writes the pair (a, b) as record k of the table at r.
+fn _t_pair(r, k, a: f64, b: f64) {
+    store64(r + k * 16, load64(&a));
+    store64(r + k * 16 + 8, load64(&b));
+    return 0;
+}
+
+# Writes x as element k of the f64 array at r.
+fn _t_put(r, k, x: f64) {
+    store64(r + k * 8, load64(&x));
+    return 0;
+}
+
+#must_use
+fn _t_nback(n, cap: f64, decay: f64): f64 {
+    var t, v = bdh_nback_accuracy(n, cap, decay);
+    return _t_val(t, v);
+}
+
+#must_use
+fn _t_span(s: f64, d: f64, e: f64): f64 {
+    var t, v = bdh_complex_span_capacity(s, d, e);
+    return _t_val(t, v);
+}
+
+#must_use
+fn _t_update(b: f64, s: f64, n, i: f64, m: f64): f64 {
+    var t, v = bdh_updating_cost(b, s, n, i, m);
+    return _t_val(t, v);
+}
+
+# Runs 1.1.0's cognition.rs tests on the port.
+fn main(): i64 {
+    alloc_init();
+    var t10: f64 = 0.0000000001;
+    var bad = BDH_ERR_INVALID_PARAMETER;
+    var sb = str_builder_new();
+    var rec[128];
+    var r = &rec;
+    var sal[64];
+    var s = &sal;
+    var idx[64];
+    var ix = &idx;
+
+    test_group("cognition::test_working_memory_default");
+    var wm: BdhWorkingMemory = BdhWorkingMemory { 0, 0, 0.0 };
+    assert_eq(BdhWorkingMemory_default(&wm), BDH_ERR_NONE, "default fills");
+    assert_eq(wm.total_capacity(), 11, "7 + 4 = 11");
+    var a0: f64 = wm.available_capacity();
+    assert(_t_close(a0, 11.0, t10) == 1, "no load: all 11 available");
+
+    test_group("cognition::test_working_memory_loaded");
+    var half: f32 = 0.5;
+    wm.central_executive_load = half;
+    var a1: f64 = wm.available_capacity();
+    assert(_t_close(a1, 5.5, t10) == 1, "load 0.5: 5.5 available");
+
+    test_group("cognition::test_dual_process_speed_ratio");
+    var dp: BdhDualProcess = BdhDualProcess { 0.0, 0.0 };
+    assert_eq(BdhDualProcess_default(&dp), BDH_ERR_NONE, "default fills");
+    var sr: f64 = dp.speed_ratio();
+    assert(_t_close(sr, 10.0, t10) == 1, "2000 / 200 = 10");
+
+    test_group("cognition::test_cognitive_load_basic");
+    _t_pair(r, 0, 0.3, 0.1);
+    _t_pair(r, 1, 0.2, 0.05);
+    var c1, c2 = bdh_cognitive_load(r, 2, 1.0);
+    var cl: f64 = _t_val(c1, c2);
+    assert(_t_close(cl, 0.65, t10) == 1, "0.4 + 0.25 = 0.65");
+
+    test_group("cognition::test_cognitive_load_overload");
+    _t_pair(r, 0, 0.8, 0.5);
+    var c3, c4 = bdh_cognitive_load(r, 1, 1.0);
+    var co: f64 = _t_val(c3, c4);
+    assert(co > 1.0, "1.3 of capacity: overloaded");
+
+    test_group("cognition::test_attention_bottleneck");
+    _t_put(s, 0, 0.2);
+    _t_put(s, 1, 0.9);
+    _t_put(s, 2, 0.5);
+    _t_put(s, 3, 0.1);
+    _t_put(s, 4, 0.7);
+    var b1, b2 = bdh_attention_bottleneck(s, 5, 3, ix, 8);
+    assert(is_ok(b1) == 1 && b2 == 3, "three pass");
+    assert(load64(ix) == 1 && load64(ix + 8) == 4 && load64(ix + 16) == 2, "1 (0.9), 4 (0.7), 2 (0.5)");
+
+    test_group("cognition::test_attention_bottleneck_capacity_exceeds");
+    _t_put(s, 0, 0.5);
+    _t_put(s, 1, 0.3);
+    var b3, b4 = bdh_attention_bottleneck(s, 2, 10, ix, 8);
+    assert(is_ok(b3) == 1 && b4 == 2, "capacity 10 over 2 stimuli: both pass");
+
+    test_group("cognition::test_working_memory_serde_roundtrip");
+    var w1: BdhWorkingMemory = BdhWorkingMemory { 0, 0, 0.0 };
+    assert_eq(BdhWorkingMemory_default(&w1), BDH_ERR_NONE, "default");
+    store64(sb + 8, 0);
+    assert_eq(w1.to_json(sb), BDH_ERR_NONE, "to_string writes");
+    var back[24];
+    assert_eq(BdhWorkingMemory_from_json(&back, load64(sb), load64(sb + 8)), BDH_ERR_NONE, "from_str reads");
+    assert(memeq(&back, &w1, 20) == 1, "the default, field for field");
+    var quarter: f32 = 0.25;
+    var w2: BdhWorkingMemory = BdhWorkingMemory { 5, 3, 0.0 };
+    w2.central_executive_load = quarter;
+    store64(sb + 8, 0);
+    assert_eq(w2.to_json(sb), BDH_ERR_NONE, "a loaded item writes");
+    assert_eq(BdhWorkingMemory_from_json(&back, load64(sb), load64(sb + 8)), BDH_ERR_NONE, "and reads");
+    assert(memeq(&back, &w2, 20) == 1, "{5, 3, 0.25}, field for field");
+
+    test_group("cognition::test_working_memory_out_of_range_load_is_clamped");
+    var w3: BdhWorkingMemory = BdhWorkingMemory { 7, 4, 0.0 };
+    var over: f32 = 1.5;
+    w3.central_executive_load = over;
+    var o1: f64 = w3.available_capacity();
+    assert(o1 == 0.0, "load 1.5 clamps to 1: 0 available");
+    var under: f32 = -0.5;
+    w3.central_executive_load = under;
+    var o2: f64 = w3.available_capacity();
+    assert(o2 == 11.0, "load −0.5 clamps to 0: 11 available");
+    var nan64: f64 = _BDH_F64_NAN;
+    var nan32: f32 = nan64;
+    w3.central_executive_load = nan32;
+    var o3: f64 = w3.available_capacity();
+    assert(o3 == 11.0, "a NaN load is idle: 11 available");
+
+    test_group("cognition::test_working_memory_total_capacity_saturates");
+    var w4: BdhWorkingMemory = BdhWorkingMemory { 0, 1, 0.0 };
+    w4.phonological_loop_capacity = 0 - 1;
+    assert_eq(w4.total_capacity(), 0 - 1, "usize::MAX + 1 saturates at usize::MAX");
+
+    test_group("cognition::test_nback_rejects_negative_decay");
+    var n1, n2 = bdh_nback_accuracy(2, 2.0, -0.5);
+    assert(_t_err(n1, n2, bad) == 1, "decay −0.5: InvalidParameter");
+
+    test_group("cognition::test_updating_cost_rejects_negative_costs");
+    var u1, u2 = bdh_updating_cost(500.0, -100.0, 5, 0.0, 0.0);
+    assert(_t_err(u1, u2, bad) == 1, "switch cost −100: InvalidParameter");
+    var u3, u4 = bdh_updating_cost(500.0, 10.0, 5, -50.0, 0.5);
+    assert(_t_err(u3, u4, bad) == 1, "interference −50: InvalidParameter");
+
+    test_group("cognition::test_cognitive_load_overflow_is_error");
+    var e308: f64 = _t_f(0x7FE1CCF385EBC8A0);          # 1e308
+    _t_pair(r, 0, e308, e308);
+    var c5, c6 = bdh_cognitive_load(r, 1, 1.0);
+    assert(_t_err(c5, c6, BDH_ERR_COMPUTATION_ERROR) == 1, "1e308 + 1e308 overflows: ComputationError");
+
+    test_group("cognition::test_dual_process_speed_ratio_zero_system1");
+    var dz: BdhDualProcess = BdhDualProcess { 0.0, 2000.0 };
+    var zr: f64 = dz.speed_ratio();
+    assert(zr > 0.0 && _bdh_is_finite(zr) == 0, "System 1 at 0 ms: +∞");
+
+    test_group("cognition::test_cognitive_load_zero_capacity");
+    _t_pair(r, 0, 0.3, 0.1);
+    var c7, c8 = bdh_cognitive_load(r, 1, 0.0);
+    assert(_t_err(c7, c8, bad) == 1, "capacity 0: InvalidParameter");
+
+    test_group("cognition::test_cognitive_load_empty_tasks");
+    var c9, c10 = bdh_cognitive_load(r, 0, 1.0);
+    var ce: f64 = _t_val(c9, c10);
+    assert(_t_close(ce, 0.0, t10) == 1, "no tasks: 0");
+
+    test_group("cognition::test_attention_bottleneck_nan_salience");
+    _t_put(s, 0, 0.5);
+    _t_put(s, 1, nan64);
+    _t_put(s, 2, 0.3);
+    var b5, b6 = bdh_attention_bottleneck(s, 3, 2, ix, 8);
+    assert(_t_err(b5, b6, bad) == 1, "a NaN salience: InvalidParameter");
+
+    test_group("cognition::test_dual_process_serde_roundtrip");
+    store64(sb + 8, 0);
+    assert_eq(dp.to_json(sb), BDH_ERR_NONE, "to_string writes");
+    var dback[16];
+    assert_eq(BdhDualProcess_from_json(&dback, load64(sb), load64(sb + 8)), BDH_ERR_NONE, "from_str reads");
+    assert(memeq(&dback, &dp, 16) == 1, "the default, field for field");
+
+    test_group("cognition::test_nback_1back_near_ceiling");
+    var g1: f64 = _t_nback(1, 4.0, 0.4);
+    assert(g1 > 0.9, "1-back: near ceiling");
+
+    test_group("cognition::test_nback_decreases_with_n");
+    var h1: f64 = _t_nback(1, 4.0, 0.4);
+    var h2: f64 = _t_nback(2, 4.0, 0.4);
+    var h3: f64 = _t_nback(3, 4.0, 0.4);
+    assert(h1 > h2 && h2 > h3, "accuracy falls with n");
+
+    test_group("cognition::test_nback_higher_capacity_better");
+    var lo: f64 = _t_nback(5, 3.0, 0.4);
+    var hi: f64 = _t_nback(5, 7.0, 0.4);
+    assert(hi > lo, "at n = 5, a larger capacity scores higher");
+
+    test_group("cognition::test_nback_zero_n");
+    var n3, n4 = bdh_nback_accuracy(0, 4.0, 0.4);
+    assert(_t_err(n3, n4, bad) == 1, "n = 0: InvalidParameter");
+
+    test_group("cognition::test_complex_span_no_demand");
+    var p1: f64 = _t_span(4.0, 0.0, 1.0);
+    assert(_t_close(p1, 4.0, t10) == 1, "no demand: the full 4");
+
+    test_group("cognition::test_complex_span_full_demand");
+    var p2: f64 = _t_span(4.0, 1.0, 1.0);
+    var p2a: f64 = f64_abs(p2);
+    assert(p2a < t10, "full demand: 0");
+
+    test_group("cognition::test_complex_span_typical");
+    var p3: f64 = _t_span(4.0, 0.5, 0.7);
+    assert(_t_close(p3, 1.4, t10) == 1, "4 · 0.5 · 0.7 = 1.4");
+
+    test_group("cognition::test_updating_cost_no_updates");
+    var q1: f64 = _t_update(300.0, 50.0, 0, 100.0, 0.5);
+    assert(_t_close(q1, 350.0, t10) == 1, "300 + 0 + 100 · 0.5 = 350");
+
+    test_group("cognition::test_updating_cost_increases");
+    var q2: f64 = _t_update(300.0, 50.0, 0, 100.0, 0.5);
+    var q3: f64 = _t_update(300.0, 50.0, 3, 100.0, 0.5);
+    assert(q3 > q2, "three updates cost more than none");
+
+    # ── the port's own checks ──
+
+    test_group("cognition: slices, buffers and counts (ADR 0002 rows 5, 8, 18)");
+    var x1, x2 = bdh_cognitive_load(0, 2, 1.0);
+    assert(_t_err(x1, x2, bad) == 1, "cognitive_load: a null pointer with n > 0");
+    var x3, x4 = bdh_attention_bottleneck(0, 3, 2, ix, 8);
+    assert(_t_err(x3, x4, bad) == 1, "attention_bottleneck: a null pointer with n > 0");
+    _t_put(s, 0, 0.2);
+    _t_put(s, 1, 0.9);
+    _t_put(s, 2, 0.5);
+    var x5, x6 = bdh_attention_bottleneck(s, 3, 2, ix, 1);
+    assert(_t_err(x5, x6, BDH_ERR_BUFFER_TOO_SMALL) == 1, "cap 1 < min(2, 3): BufferTooSmall");
+    var x7, x8 = bdh_attention_bottleneck(s, 3, 0 - 1, ix, 8);
+    assert(_t_err(x7, x8, bad) == 1, "a capacity at 2^64 − 1 (past 2^63): refused, row 8");
+    var x9, x10 = bdh_attention_bottleneck(s, 3, 0, 0, 0);
+    assert(is_ok(x9) == 1 && x10 == 0, "capacity 0: nothing to write, a null out is fine");
+    var y1, y2 = bdh_nback_accuracy(0 - 9223372036854775807 - 1, 4.0, 0.4);
+    assert(_t_err(y1, y2, bad) == 1, "nback_accuracy: n = 2^63 refused, row 8");
+    var y3, y4 = bdh_updating_cost(300.0, 50.0, 0 - 1, 100.0, 0.5);
+    assert(_t_err(y3, y4, bad) == 1, "updating_cost: n_updates past 2^63 refused, row 8");
+
+    test_group("cognition: the stable order (ties and both zeros)");
+    var negz: f64 = -0.0;
+    _t_put(s, 0, 0.5);
+    _t_put(s, 1, 0.0);
+    _t_put(s, 2, 0.5);
+    _t_put(s, 3, negz);
+    _t_put(s, 4, 0.0);
+    var z1, z2 = bdh_attention_bottleneck(s, 5, 5, ix, 8);
+    assert(is_ok(z1) == 1 && z2 == 5, "all five");
+    assert(load64(ix) == 0 && load64(ix + 8) == 2, "the two 0.5s in index order");
+    assert(load64(ix + 16) == 1 && load64(ix + 24) == 3 && load64(ix + 32) == 4, "+0, −0, +0 in index order");
+    assert_eq(_bdh_scratch_claimed(), 0, "no work-table slot left claimed");
+
+    test_group("cognition: a null struct (ADR 0002 row 20) and JSON edges");
+    assert_eq(BdhWorkingMemory_total_capacity(0), 0, "total_capacity of a null item: 0");
+    var na: f64 = BdhWorkingMemory_available_capacity(0);
+    assert(na != na, "available_capacity of a null item: NaN");
+    var ns: f64 = BdhDualProcess_speed_ratio(0);
+    assert(ns != ns, "speed_ratio of a null item: NaN");
+    assert_eq(BdhWorkingMemory_default(0), bad, "default into a null out");
+    var doc = "{\"phonological_loop_capacity\":1.0,\"visuospatial_capacity\":4,\"central_executive_load\":0}";
+    assert_eq(BdhWorkingMemory_from_json(&back, doc, strlen(doc)), BDH_ERR_DESERIALIZE, "a usize field refuses 1.0");
+    var doc2 = "[7,4,0.1]";
+    assert_eq(BdhWorkingMemory_from_json(&back, doc2, strlen(doc2)), BDH_ERR_NONE, "the sequence form");
+    var tenth: f64 = f32_to(load32(&back + 16));
+    assert(tenth == 0.10000000149011612, "0.1 read into an f32, once");
+    store64(sb + 8, 0);
+    var w5: BdhWorkingMemory = BdhWorkingMemory { 7, 4, 0.0 };
+    var t32: f32 = 0.1;
+    w5.central_executive_load = t32;
+    assert_eq(w5.to_json(sb), BDH_ERR_NONE, "writes");
+    var want = "{\"phonological_loop_capacity\":7,\"visuospatial_capacity\":4,\"central_executive_load\":0.1}";
+    var wl = strlen(want);
+    assert(load64(sb + 8) == wl && memeq(load64(sb), want, wl) == 1, "the f32 with f32's shortest digits");
+
+    return assert_summary();
+}
+
+var exit_code = main();
+if (exit_code > 0) { exit_code = 1; }
+sys_exit_group(exit_code);

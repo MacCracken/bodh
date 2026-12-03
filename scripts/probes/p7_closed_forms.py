@@ -10,7 +10,7 @@ worse than a few ulp is a 2.1 candidate.
 
     python3 -I -B scripts/probes/p7_closed_forms.py [module ...]     # default: every module listed below
 
-M2 part 1: psychophysics; part 2: learning; part 3: decision; part 4: irt; part 5: bridge. Each later part adds its module's truths."""
+M2 part 1: psychophysics; part 2: learning; part 3: decision; part 4: irt; part 5: bridge. M3 part 1: cognition. Each later part adds its module's truths."""
 import ctypes
 import math
 import struct
@@ -22,6 +22,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts" / "golden"))
 import mpfr_ref  # noqa: E402
 from emit import m_bridge as BRG  # noqa: E402  (the models: 1.1.0's order, MPFR primitives)
+from emit import m_cognition as COG  # noqa: E402
 from emit import m_decision as DEC  # noqa: E402
 from emit import m_irt as IRT  # noqa: E402
 from emit import m_learning as LRN  # noqa: E402
@@ -44,6 +45,7 @@ for name, args in (("log", [_P, _P, ctypes.c_int]), ("exp", [_P, _P, ctypes.c_in
                                                                                ctypes.c_int])):
     getattr(_m, "mpfr_" + name).argtypes = args
 _m.mpfr_sgn.argtypes = [_P]
+_m.mpfr_cmp.argtypes = [_P, _P]
 _m.mpfr_set_si.argtypes = [_P, ctypes.c_long, ctypes.c_int]
 _m.mpfr_log1p.argtypes = [_P, _P, ctypes.c_int]
 _m.mpfr_set.argtypes = [_P, _P, ctypes.c_int]
@@ -297,6 +299,51 @@ def t_eta(fv, dfb, dfw):                         # F·df_b / (F·df_b + df_w)
         return SKIP
     W.d(1, fv); W.u(2, dfb); W.op("mul", 1, 1, 2)
     W.u(3, dfw); W.op("add", 3, 3, 1); W.op("div", 0, 1, 3)
+
+
+def t_available(p, v, load):                     # (p + v) · (1 − clamp01(load)), the sum saturating as 1.1.0's
+    tot = min(p + v, (1 << 64) - 1)
+    lo = 0.0 if load != load else min(max(load, 0.0), 1.0)
+    W.u(1, tot); W.d(2, lo)
+    _m.mpfr_set_ui(B(_REGS[3]), 1, R)
+    W.op("sub", 3, 3, 2); W.op("mul", 0, 1, 3)
+
+
+def t_speed(s1, s2):                             # s2 / s1
+    if s1 == 0.0:
+        return SKIP
+    W.d(1, s2); W.d(2, s1); W.op("div", 0, 1, 2)
+
+
+def t_load(*args):                               # Σ (i + e) / capacity, exact
+    pairs, cap = args[:-1], args[-1]
+    _m.mpfr_set_ui(B(_REGS[0]), 0, R)
+    for a, b in pairs:
+        W.d(1, a); W.d(2, b); W.op("add", 0, 0, 1); W.op("add", 0, 0, 2)
+    W.d(1, cap); W.op("div", 0, 0, 1)
+
+
+def t_nback(n, cap, decay):                      # min(cap / n, 1) · e^(−decay·(n − 1))
+    W.d(1, cap); W.u(2, n); W.op("div", 1, 1, 2)
+    _m.mpfr_set_ui(B(_REGS[3]), 1, R)
+    if _m.mpfr_cmp(B(_REGS[1]), B(_REGS[3])) > 0:
+        _m.mpfr_set_ui(B(_REGS[1]), 1, R)
+    W.u(2, n - 1); W.d(3, decay); W.op("mul", 2, 2, 3); W.op("neg", 2, 2); W.op("exp", 2, 2)
+    W.op("mul", 0, 1, 2)
+
+
+def t_span(s, d, e):                             # s · (1 − d) · e, d and e clamped
+    d = min(max(d, 0.0), 1.0); e = min(max(e, 0.0), 1.0)
+    W.d(1, s); W.d(2, d); W.d(3, e)
+    _m.mpfr_set_ui(B(_REGS[4]), 1, R)
+    W.op("sub", 4, 4, 2); W.op("mul", 0, 1, 4); W.op("mul", 0, 0, 3)
+
+
+def t_updating(b, s, n, i, m):                   # b + s·n + i·clamp(m)
+    m = min(max(m, 0.0), 1.0)
+    W.d(1, s); W.u(2, n); W.op("mul", 1, 1, 2)
+    W.d(3, i); W.d(4, m); W.op("mul", 3, 3, 4)
+    W.d(0, b); W.op("add", 0, 0, 1); W.op("add", 0, 0, 3)
 
 
 W = Wide()
@@ -602,7 +649,41 @@ def bridge():
     report("posterior_to_odds", "p = 1 − 2^-k (sweep)", errs, zt)
 
 
-MODULES = {"psychophysics": psychophysics, "learning": learning, "decision": decision, "irt": irt, "bridge": bridge}
+MODEL_COGNITION = {
+    "available_capacity": (COG.available_capacity, t_available),
+    "speed_ratio": (COG.speed_ratio, t_speed),
+    "cognitive_load": (lambda *a: COG.cognitive_load(a[:-1], a[-1]), t_load),
+    "nback_accuracy": (COG.nback_accuracy, t_nback),
+    "complex_span_capacity": (COG.complex_span_capacity, t_span),
+    "updating_cost": (COG.updating_cost, t_updating),
+}
+
+
+def cognition():
+    import random
+    g = random.Random(0x70C6)
+    n = 20000
+
+    def f32(x):
+        return struct.unpack("<f", struct.pack("<f", x))[0]
+
+    study = {
+        "available_capacity": [((g.randint(3, 9), g.randint(2, 6), f32(g.random())), None) for _ in range(n)],
+        "speed_ratio": [((g.uniform(50.0, 500.0), g.uniform(500.0, 5000.0)), None) for _ in range(n)],
+        "cognitive_load": [(tuple((g.uniform(0.0, 0.5), g.uniform(0.0, 0.3)) for _ in range(g.randint(1, 8)))
+                            + (g.uniform(0.5, 4.0),), None) for _ in range(n)],
+        "nback_accuracy": [((g.randint(1, 6), g.uniform(2.0, 7.0), g.uniform(0.2, 0.6)), None) for _ in range(n)],
+        "complex_span_capacity": [((g.uniform(3.0, 5.0), g.random(), g.uniform(0.5, 0.9)), None) for _ in range(n)],
+        "updating_cost": [((g.uniform(300.0, 700.0), g.uniform(10.0, 100.0), g.randint(0, 20), g.uniform(0.0, 80.0),
+                            g.random()), None) for _ in range(n)],
+    }
+    for name in MODEL_COGNITION:
+        errs, zt = measure(name, study[name], MODEL_COGNITION)
+        report(name, "a study's range", errs, zt)
+
+
+MODULES = {"psychophysics": psychophysics, "learning": learning, "decision": decision, "irt": irt, "bridge": bridge,
+           "cognition": cognition}
 
 
 def main(argv):

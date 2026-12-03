@@ -1,0 +1,71 @@
+# cognition.bcyr — twins of 1.1.0's three cognition criterion benches (rust-old/benches/benchmarks.rs), same names and
+# arguments. Every result goes into a sink the loop's end reads, as criterion's `black_box` keeps Rust's. The Rust
+# column is in docs/benchmarks-rust-v-cyrius.md.
+
+include "tests/lib.cyr"
+
+var BM_N = 1000000;
+
+# Writes x as element k of the f64 array at r.
+fn bm_put(r, k, x: f64) {
+    store64(r + k * 8, load64(&x));
+    return 0;
+}
+
+# Runs 1.1.0's cognition benches.
+fn main(): i64 {
+    alloc_init();
+    var sink = 0;
+
+    var tasks[64];
+    bm_put(&tasks, 0, 0.3);
+    bm_put(&tasks, 1, 0.1);
+    bm_put(&tasks, 2, 0.2);
+    bm_put(&tasks, 3, 0.05);
+    bm_put(&tasks, 4, 0.4);
+    bm_put(&tasks, 5, 0.2);
+    bm_put(&tasks, 6, 0.1);
+    bm_put(&tasks, 7, 0.05);
+    var b1 = bench_new("cognition/cognitive_load");
+    bench_batch_start(b1);
+    for (var i = 0; i < BM_N; i = i + 1) {
+        var t1, v1 = bdh_cognitive_load(&tasks, 4, 1.0);
+        sink = sink + t1 + v1;
+    }
+    bench_batch_stop(b1, BM_N);
+    bench_report(b1);
+
+    var sal[64];
+    bm_put(&sal, 0, 0.2);
+    bm_put(&sal, 1, 0.9);
+    bm_put(&sal, 2, 0.5);
+    bm_put(&sal, 3, 0.1);
+    bm_put(&sal, 4, 0.7);
+    bm_put(&sal, 5, 0.3);
+    bm_put(&sal, 6, 0.8);
+    bm_put(&sal, 7, 0.6);
+    var out[64];
+    var b2 = bench_new("cognition/attention_bottleneck");
+    bench_batch_start(b2);
+    for (var j = 0; j < BM_N; j = j + 1) {
+        var t2, v2 = bdh_attention_bottleneck(&sal, 8, 3, &out, 8);
+        sink = sink + t2 + v2 + load64(&out);
+    }
+    bench_batch_stop(b2, BM_N);
+    bench_report(b2);
+
+    var b3 = bench_new("cognition/nback_accuracy");
+    bench_batch_start(b3);
+    for (var k = 0; k < BM_N; k = k + 1) {
+        var t3, v3 = bdh_nback_accuracy(3, 4.0, 0.4);
+        sink = sink + t3 + v3;
+    }
+    bench_batch_stop(b3, BM_N);
+    bench_report(b3);
+
+    if (sink == 7) { println("sink"); }
+    return 0;
+}
+
+var rc = main();
+sys_exit_group(rc);

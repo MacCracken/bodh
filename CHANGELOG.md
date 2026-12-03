@@ -145,6 +145,17 @@ functional spec, frozen in `rust-old/`; the oracle is Python with MPFR, and no R
   - **Tests:** 19 of bridge.rs's 20 tests are carried in `tests/bridge.tcyr`, and its deprecated function's test is
     retired. The fuzz harness reads EffectSize.
   - **P7:** every composite bridge is within 2 ulp of its formula.
+- M3 part 1: cognition.
+  - **Module:** `src/cognition.cyr` ports `cognitive_load`, `attention_bottleneck`, `nback_accuracy`,
+    `complex_span_capacity` and `updating_cost`, and the structs `BdhWorkingMemory` and `BdhDualProcess` with their
+    methods, `Bdh<Type>_default(out)` (the values generated into `src/cognition_data.cyr`) and JSON both ways.
+  - **attention_bottleneck:** sorts stably, as Rust's `sort_by` does, and writes into the caller's `(out, cap)`.
+  - **New divergence:** an infallible method given a null struct returns 0 or NaN
+    ([ADR 0002](docs/adr/0002-port-api-divergences.md) row 20).
+  - **Golden rows:** `cognition.tsv`, 15,022 rows. The struct rows generator takes usize and f32 fields. The corpus is
+    126,013 rows ok and 700 accepted on three targets.
+  - **Tests:** all 27 of cognition.rs's tests are carried in `tests/cognition.tcyr`, and the fuzz harness reads both
+    structs.
 
 ### Fixed
 
@@ -159,6 +170,8 @@ functional spec, frozen in `rust-old/`; the oracle is Python with MPFR, and no R
   `#inline`, with the same bits on every row. `_bdh_validate_unit` goes from 11 to 4 ns, `rescorla_wagner` from 47 to
   22 ns (Rust 2.88), `ebbinghaus_forgetting` from 85 to 64 ns (Rust 5.76), and `weber_fechner` from 105 to 85 ns
   (Rust 8.23). Every closed form is 2–25 ns faster (`docs/benchmarks-rust-v-cyrius.md`).
+- M3 part 1: `attention_bottleneck` sorts a list of up to 32 saliences in its frame by a stable insertion sort, not by
+  a merge sort in a work-table claim: 259 → 130 ns on 1.1.0's eight-stimulus bench (Rust 42.15 ns), the same rows.
 
 ## [1.1.0] - 2026-12-01
 

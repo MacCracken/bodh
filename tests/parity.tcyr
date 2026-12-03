@@ -44,7 +44,10 @@
 # - `irt` rows (M2 part 4): src/irt.cyr, class C at 0 ulp (ability_standard_error's B), and ItemParameters' methods and
 #   JSON codec (A), the struct built from the row's field tokens;
 # - `bridge` rows (M2 part 5): src/bridge.cyr, class C at 0 ulp (exp, log1p, tanh), B at 0 ulp, A (the clamp, and
-#   EffectSize's JSON codec); the tuple results read from the port's `out`.
+#   EffectSize's JSON codec); the tuple results read from the port's `out`;
+# - `cognition` rows (M3 part 1): src/cognition.cyr, class C at 0 ulp (nback_accuracy), B at 0 ulp, A (the integers,
+#   attention_bottleneck's indices, the Defaults, the structs' JSON); the structs built from the row's field tokens, an
+#   f32 narrowed from its exact widening.
 
 include "tests/ulp.cyr"
 include "src/constants.cyr"
@@ -65,6 +68,8 @@ include "src/decision.cyr"
 include "src/irt.cyr"
 include "src/bridge_data.cyr"
 include "src/bridge.cyr"
+include "src/cognition_data.cyr"
+include "src/cognition.cyr"
 
 alloc_init();
 
@@ -864,6 +869,152 @@ fn _par_bridge(fp, fl): i64 {
     return 0;
 }
 
+# ── cognition ───────────────────────────────────────────────────────────────────────
+# `cognition` rows (M3 part 1): src/cognition.cyr against 1.1.0's cognition.rs.
+
+var _par_idx_buf = 0;
+var _par_idx_cap = 0;
+
+fn _par_cognition(fp, fl): i64 {
+    var wm[24];
+    var dp[16];
+    if (_par_eq(fp, fl, "cognition::WorkingMemory::default") == 1) {
+        if (BdhWorkingMemory_default(&wm) != BDH_ERR_NONE) { return 0 - 1; }
+        _par_got_i(load64(&wm));
+        _par_got_i(load64(&wm + 8));
+        var dl: f64 = f32_to(load32(&wm + 16));
+        _par_got_f(dl);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "cognition::DualProcess::default") == 1) {
+        if (BdhDualProcess_default(&dp) != BDH_ERR_NONE) { return 0 - 1; }
+        _par_got_f(load64(&dp));
+        _par_got_f(load64(&dp + 8));
+        return 1;
+    }
+    if (_par_eq(fp, fl, "cognition::WorkingMemory::from_json") == 1) {
+        var n = _par_in_doc(0);
+        if (n < 0) { return 0 - 1; }
+        var e = BdhWorkingMemory_from_json(&wm, _par_doc_buf, n);
+        if (e != BDH_ERR_NONE) {
+            _par_got_err(e);
+            return 1;
+        }
+        _par_got_i(load64(&wm));
+        _par_got_i(load64(&wm + 8));
+        var rl: f64 = f32_to(load32(&wm + 16));
+        _par_got_f(rl);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "cognition::DualProcess::from_json") == 1) {
+        var n2 = _par_in_doc(0);
+        if (n2 < 0) { return 0 - 1; }
+        var e2 = BdhDualProcess_from_json(&dp, _par_doc_buf, n2);
+        if (e2 != BDH_ERR_NONE) {
+            _par_got_err(e2);
+            return 1;
+        }
+        _par_got_f(load64(&dp));
+        _par_got_f(load64(&dp + 8));
+        return 1;
+    }
+    if (_par_eq(fp, fl, "cognition::cognitive_load") == 1) {
+        var m = _par_in_pairs(0);
+        if (m < 0 || _par_in_n != 2 + 2 * m) { return 0 - 1; }
+        var c: f64 = _par_in(1 + 2 * m);
+        var t1, v1 = bdh_cognitive_load(_par_fbuf, m, c);
+        _par_got_result(t1, v1);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "cognition::attention_bottleneck") == 1) {
+        var k = _par_in_f64_list(0);
+        if (k < 0 || _par_in_n != k + 2) { return 0 - 1; }
+        if (k + 1 > _par_idx_cap) {
+            _par_idx_cap = k + 1;
+            _par_idx_buf = alloc(_par_idx_cap * 8);
+        }
+        var t2, v2 = bdh_attention_bottleneck(_par_fbuf, k, _par_in(k + 1), _par_idx_buf, k);
+        if (is_ok(t2) == 0) {
+            _par_got_err(v2);
+            return 1;
+        }
+        _par_got_seq(v2);
+        for (var j = 0; j < v2; j = j + 1) { _par_got_i(load64(_par_idx_buf + j * 8)); }
+        return 1;
+    }
+    if (_par_in_n == 3 && load64(_par_in_k) == 105 && load64(_par_in_k + 8) == 105) {
+        store64(&wm, _par_in(0));
+        store64(&wm + 8, _par_in(1));
+        var lw: f64 = _par_in(2);
+        var lf: f32 = lw;
+        store32(&wm + 16, lf);
+        if (_par_eq(fp, fl, "cognition::WorkingMemory::total_capacity") == 1) {
+            _par_got_i(BdhWorkingMemory_total_capacity(&wm));
+            return 1;
+        }
+        if (_par_eq(fp, fl, "cognition::WorkingMemory::available_capacity") == 1) {
+            var av: f64 = BdhWorkingMemory_available_capacity(&wm);
+            _par_got_f(av);
+            return 1;
+        }
+        if (_par_eq(fp, fl, "cognition::WorkingMemory::to_json") == 1) {
+            if (_par_json_sb == 0) { _par_json_sb = str_builder_new(); }
+            store64(_par_json_sb + 8, 0);
+            var ej = BdhWorkingMemory_to_json(&wm, _par_json_sb);
+            if (ej != BDH_ERR_NONE) {
+                _par_got_err(ej);
+            } else {
+                _par_got_text(load64(_par_json_sb), load64(_par_json_sb + 8));
+            }
+            return 1;
+        }
+    }
+    if (_par_eq(fp, fl, "cognition::nback_accuracy") == 1) {
+        var nc: f64 = _par_in(1);
+        var nd: f64 = _par_in(2);
+        var t3, v3 = bdh_nback_accuracy(_par_in(0), nc, nd);
+        _par_got_result(t3, v3);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "cognition::updating_cost") == 1) {
+        var ub: f64 = _par_in(0);
+        var us: f64 = _par_in(1);
+        var ui: f64 = _par_in(3);
+        var um: f64 = _par_in(4);
+        var t4, v4 = bdh_updating_cost(ub, us, _par_in(2), ui, um);
+        _par_got_result(t4, v4);
+        return 1;
+    }
+    var x: f64 = _par_in(0);
+    var y: f64 = _par_in(1);
+    store64(&dp, _par_in(0));
+    store64(&dp + 8, _par_in(1));
+    if (_par_eq(fp, fl, "cognition::DualProcess::speed_ratio") == 1) {
+        var sr: f64 = BdhDualProcess_speed_ratio(&dp);
+        _par_got_f(sr);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "cognition::DualProcess::to_json") == 1) {
+        if (_par_json_sb == 0) { _par_json_sb = str_builder_new(); }
+        store64(_par_json_sb + 8, 0);
+        var ed = BdhDualProcess_to_json(&dp, _par_json_sb);
+        if (ed != BDH_ERR_NONE) {
+            _par_got_err(ed);
+        } else {
+            _par_got_text(load64(_par_json_sb), load64(_par_json_sb + 8));
+        }
+        return 1;
+    }
+    if (_par_in_n < 3) { return 0; }
+    var z: f64 = _par_in(2);
+    if (_par_eq(fp, fl, "cognition::complex_span_capacity") == 1) {
+        var t5, v5 = bdh_complex_span_capacity(x, y, z);
+        _par_got_result(t5, v5);
+        return 1;
+    }
+    return 0;
+}
+
 # ── routing and hooks ───────────────────────────────────────────────────────────────
 
 # Routes a row to its module's dispatcher. 0 (pending) for a module or function with no Cyrius code yet: the science
@@ -879,6 +1030,7 @@ fn _par_dispatch(mp, ml, fp, fl): i64 {
     if (_par_eq(mp, ml, "decision") == 1) { return _par_decision(fp, fl); }
     if (_par_eq(mp, ml, "irt") == 1) { return _par_irt(fp, fl); }
     if (_par_eq(mp, ml, "bridge") == 1) { return _par_bridge(fp, fl); }
+    if (_par_eq(mp, ml, "cognition") == 1) { return _par_cognition(fp, fl); }
     return 0;
 }
 
@@ -1022,6 +1174,7 @@ fn _par_c_bound(fp, fl): i64 {
     if (fl > 10 && memeq(fp, "decision::", 10) == 1) { return 0; }
     if (fl > 5 && memeq(fp, "irt::", 5) == 1) { return 0; }
     if (fl > 8 && memeq(fp, "bridge::", 8) == 1) { return 0; }
+    if (fl > 11 && memeq(fp, "cognition::", 11) == 1) { return 0; }
     return 0 - 1;
 }
 
@@ -1046,11 +1199,12 @@ fn _par_accepted(fp, fl, ip, il): i64 {
     return 16;
 }
 
-# ADR 0002 row 8's rows (hundreds, one refusal each, the input's word printed in the note) are counted on their
-# function's line, not printed one by one; row 16's few documents are printed.
+# Accepted rows are counted on their function's line, not printed one by one: ADR 0002 row 8's (hundreds, one refusal
+# each, the input's word in the note) and row 16's (bayan's whole-document refusals, 9 for every struct and M1's shapes;
+# their notes name the reason, and validate.py proves each one).
 #must_use
 fn _par_accepted_quiet(adr): i64 {
-    if (adr == 8) { return 1; }
+    if (adr == 8 || adr == 16) { return 1; }
     return 0;
 }
 

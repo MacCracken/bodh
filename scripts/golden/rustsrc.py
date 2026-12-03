@@ -228,6 +228,28 @@ def struct_fields(root, module, name):
     return out
 
 
+def default_values(root, module, name):
+    """{field: value} of `impl Default for <name> { fn default() -> Self { Self { field: <literal>, ... } } }` in
+    rust-old/src/<module>.rs: an int for an integer literal, a float (correctly rounded, as rustc reads it) for a float
+    one."""
+    text = library_text(Path(root) / "rust-old" / "src" / f"{module}.rs")
+    m = re.search(r"\bimpl Default for %s \{\s*fn default\(\) -> Self \{\s*Self \{(.*?)\}\s*\}\s*\}"
+                  % re.escape(name), text, re.S)
+    if not m:
+        raise ValueError(f"{module}::{name}: no `impl Default` of a `Self {{ ... }}` literal")
+    out = {}
+    for ln in m.group(1).split("\n"):
+        ln = ln.strip()
+        if not ln:
+            continue
+        f = re.fullmatch(r"(\w+): ([-0-9._eE]+(?:_?(?:f64|f32|usize|u32))?),?", ln)
+        if not f:
+            raise ValueError(f"{module}::{name}: not a literal field: {ln!r}")
+        lit = f.group(2)
+        out[f.group(1)] = rust_float(lit.replace("f32", "")) if ("." in lit or "e" in lit.lower()) else rust_int(lit)
+    return out
+
+
 def public_constants(root):
     """`pub const` items at a module's top level: the public constants (decision's five TK92 values)."""
     out = set()

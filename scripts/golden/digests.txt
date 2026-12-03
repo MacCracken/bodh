@@ -1,6 +1,7 @@
 # sha256 of every file gen.py writes to tests/golden/ (port plan D12). The corpus is never committed;
 # these digests are. Regenerate the corpus, then: python3 -I -B scripts/golden/gen.py . --write-digests
 fc3c83782bbff2f22232b7385044e00ede810e68a84ebd708a935af82687b88e  bridge.tsv
+96344957fc3304b055e212d624be462efde784c2641d9e34dfe2968b7239034c  cognition.tsv
 3197258e0a206418dc6e4be99bc6fc81a34ec467d74a5fa7fbd77d52b988250a  constants.tsv
 71e59c2c29120059905edb2becc66e34af66d8e9ec0958a119f4fc7c14561347  decision.tsv
 fcb1c5f69e8b409b64cc4f01c92e35c8088e862cab5c9f338998c5f712f8b27e  error.tsv
@@ -8,5 +9,5 @@ fcb1c5f69e8b409b64cc4f01c92e35c8088e862cab5c9f338998c5f712f8b27e  error.tsv
 0ca9d49be3ead246c93f89d7baab3755018df81e48bf1b8820d2a4fcd03286ac  json.tsv
 9ce3b62bf094acb619128eb82c39a67b01560a7c10ad5b150e6c6e9e6673dd3a  learning.tsv
 e12680b8d8e1fae787bdff54bd3143f9b7a932d3fe14830696e2233518e89c92  math.tsv
-1b5b4ef03bd3b96e29c6933dbb1c9b32111ef1eca709adc9ce70aadb81d3fc1e  modules.txt
+2b92cf44ef76b3c93f0738760cedc3226bdb8ec59f86cabe2692110ee02c1c91  modules.txt
 151c9e38fb5154524dc643af5c0141c42d07c376696cf9780737a1f629bec9c8  psychophysics.tsv

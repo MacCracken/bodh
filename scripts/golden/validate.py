@@ -24,7 +24,11 @@ Written apart from gen.py on purpose, with other methods wherever there is a cho
   by SerdeModel.struct (serde derive's map and sequence forms). bridge's usizes are the rows' u64s (`as f64` rounded
   once, `saturating_add` capped at 2^64 − 1), its sqrt irt's, its literals (correlation_effect_size's bound and
   thresholds, eta squared's `1e-15`) and EffectSize's variants read with the token scanner; correlation_to_determination
-  (#[deprecated] in 1.1.0) is not carried.
+  (#[deprecated] in 1.1.0) is not carried. cognition's usizes likewise, its f32 load the f64 it widens to;
+  attention_bottleneck's stable sort is modelled by counting each index's place (the greater saliences, then the equal
+  ones before it), not by sorting; WorkingMemory's and DualProcess' fields and `impl Default` literals are read with
+  the token scanner, their texts proved by struct_json_fails (an f32 by f32's shortest digits), their documents read
+  by SerdeModel.struct.
 
 Every module's rows are also checked for format: header, row count, classes, and the class each fn must have."""
 import math
@@ -37,7 +41,8 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import mpfr_ref  # noqa: E402
 
-MODULES = ["constants", "math", "error", "json", "psychophysics", "learning", "decision", "irt", "bridge"]
+MODULES = ["constants", "math", "error", "json", "psychophysics", "learning", "decision", "irt", "bridge",
+           "cognition"]
 U64 = (1 << 64) - 1
 
 # ── tokens ──
@@ -2246,16 +2251,13 @@ def pub_fns(toks):
     return pub
 
 
-def irt_from_source(root):
-    """From rust-old/src/irt.rs's library code, with lex: the pub fns (`impl` methods as `Type::name`); ItemParameters'
-    fields [(name, type)] in declaration order (serde's derives, no #[serde]); and the literal of the one
-    `if p < <literal> { return Ok(0.0); }` in item_information_3pl, as (its value rounded once, its text)."""
-    toks = library_tokens(root, "irt")
-    pub = pub_fns(toks)
-    at = [k for k in range(len(toks) - 1) if toks[k] == ("id", "struct") and toks[k + 1] == ("id", "ItemParameters")]
-    assert len(at) == 1, "one `struct ItemParameters`"
+def struct_fields(toks, name):
+    """`struct <name> { … }`'s fields [(name, type)] in declaration order, from a module's library tokens: serde's
+    derives present, no #[serde(...)] on the struct or a field, each type one identifier."""
+    at = [k for k in range(len(toks) - 1) if toks[k] == ("id", "struct") and toks[k + 1] == ("id", name)]
+    assert len(at) == 1, f"one `struct {name}`"
     k = at[0]
-    check_serde_item(toks, k, "struct ItemParameters")
+    check_serde_item(toks, k, f"struct {name}")
     assert toks[k + 2] == ("p", "{"), toks[k + 2]
     j, fields = k + 3, []
     while toks[j] != ("p", "}"):
@@ -2268,6 +2270,16 @@ def irt_from_source(root):
         assert toks[j + 3] in (("p", ","), ("p", "}")), f"a field type that is not one identifier: {toks[j:j + 4]}"
         fields.append((toks[j][1], toks[j + 2][1]))
         j += 4 if toks[j + 3] == ("p", ",") else 3
+    return fields
+
+
+def irt_from_source(root):
+    """From rust-old/src/irt.rs's library code, with lex: the pub fns (`impl` methods as `Type::name`); ItemParameters'
+    fields [(name, type)] in declaration order (serde's derives, no #[serde]); and the literal of the one
+    `if p < <literal> { return Ok(0.0); }` in item_information_3pl, as (its value rounded once, its text)."""
+    toks = library_tokens(root, "irt")
+    pub = pub_fns(toks)
+    fields = struct_fields(toks, "ItemParameters")
     fn = [i for i in range(len(toks) - 1) if toks[i] == ("id", "fn") and toks[i + 1] == ("id", "item_information_3pl")]
     assert len(fn) == 1, "one `fn item_information_3pl`"
     body = next(i for i in range(fn[0], len(toks)) if toks[i] == ("p", "{"))
@@ -2297,13 +2309,15 @@ def irt_args(fn, ins):
     return [ins[0], [(rest[2 * j], rest[2 * j + 1]) for j in range(n)]]
 
 
-def irt_to_json_fails(k, ins, outs):
-    """serde_json's `{"<field>":<value>,…}` for ItemParameters: the frame and the names in declaration order from
-    rust-old/src, each value's text proved by check_float_text."""
+def struct_json_fails(k, fields, ins, outs):
+    """serde_json's `{"<field>":<value>,…}` for a struct of f64, f32 and usize fields: the frame and the names in
+    declaration order from rust-old/src; an f64 or f32 value's text proved by check_float_text in its own format (an
+    f32's input must be a binary32 value); a usize's text its u64's decimal (the token's i64 bits read back)."""
     from urllib.parse import unquote_to_bytes
-    fields = IRT["fields"]
-    if len(ins) != len(fields) or not all(isinstance(x, float) for x in ins):
-        return [f"line {k}: to_json takes the {len(fields)} fields as f64s, the row gives {ins}"]
+    kinds = {"f64": float, "f32": float, "usize": int}
+    if len(ins) != len(fields) or not all(type(x) is kinds[ty] for (_n, ty), x in zip(fields, ins)) \
+            or any(ty == "usize" and not -(1 << 63) <= x < 1 << 63 for (_n, ty), x in zip(fields, ins)):
+        return [f"line {k}: to_json takes the fields {fields}, the row gives {ins}"]
     if len(outs) != 1 or not isinstance(outs[0], str) or not outs[0].startswith("s:"):
         return [f"line {k}: to_json's output is one s: text, the row gives {outs}"]
     try:
@@ -2311,7 +2325,7 @@ def irt_to_json_fails(k, ins, outs):
     except UnicodeDecodeError:
         return [f"line {k}: to_json's text is not UTF-8"]
     pos = 0
-    for idx, ((name, _ty), x) in enumerate(zip(fields, ins)):
+    for idx, ((name, ty), x) in enumerate(zip(fields, ins)):
         head = ("{" if idx == 0 else ",") + '"' + name + '":'      # identifiers: serde_json escapes nothing in them
         if not text.startswith(head, pos):
             return [f"line {k}: {text!r}: expected {head!r} at {pos}"]
@@ -2319,11 +2333,22 @@ def irt_to_json_fails(k, ins, outs):
         end = pos
         while end < len(text) and text[end] not in ",}":
             end += 1
-        why = check_float_text(text[pos:end], x, "f64")
+        part = text[pos:end]
+        if ty == "usize":
+            why = None if part == str(x & U64) else f"serde_json writes the u64 {x & U64}"
+        elif ty == "f32" and not f32_value_ok(x):
+            why = "the input is no binary32 value"
+        else:
+            why = check_float_text(part, x, ty)
         if why:
-            return [f"line {k}: {name} {x!r} written {text[pos:end]!r}: {why}"]
+            return [f"line {k}: {name} {x!r} written {part!r}: {why}"]
         pos = end
     return [] if text[pos:] == "}" else [f"line {k}: {text!r}: the object does not close after the last field"]
+
+
+def irt_to_json_fails(k, ins, outs):
+    """serde_json's `{"<field>":<value>,…}` for ItemParameters (struct_json_fails with its f64 fields)."""
+    return struct_json_fails(k, IRT["fields"], ins, outs)
 
 
 def check_irt(root, rows, notes):
@@ -2846,6 +2871,409 @@ def check_bridge(root, rows, notes):
     return fails, read
 
 
+# cognition.rs, one fn each, in the same manner: comparisons by f_cmp on the bit patterns, `-x` by neg, every `+ − × ÷`
+# exact and rounded once, exp MPFR's. A usize is the row's i64 token read back as its u64 bits: `n as f64` is
+# usize_as_f64, `saturating_add` the integer sum capped at 2^64 − 1. WorkingMemory's f32 load travels as the f64 it
+# widens to, which is `f64::from(f32)` exactly; `math::clamp01` is `x.max(0.0).min(1.0)` by rust_maxmin_safe (NaN to
+# 0), `.clamp(0.0, 1.0)` rust_clamp_b (NaN passes, −0.0 stays). attention_bottleneck's stable descending `sort_by` is
+# modelled by counting, not sorting: an index's place is the number of saliences strictly greater, plus the number of
+# equal ones (−0.0 equal to +0.0) at lower indices. cognition_from_source reads, with lex: the pub fns, the two structs'
+# fields (serde's derives, no #[serde]) and each `impl Default` literal, rounded once to its field's type; to_json is
+# proved field by field (struct_json_fails: an f32 by f32's shortest digits), from_json read by SerdeModel.struct.
+
+CG = "cognition::"
+COG = {}                # filled by check_cognition: "fields" {struct: [(name, type)]}, "defaults" {struct: [values]}
+
+
+def math_clamp01(x):
+    """math::clamp01: `x.max(0.0).min(1.0)`, so a NaN becomes 0.0."""
+    return rust_maxmin_safe(False, rust_maxmin_safe(True, x, 0.0), 1.0)
+
+
+def u64_token(u):
+    """A u64 as the golden i64 token with the same bits."""
+    return u - (1 << 64) if u >= 1 << 63 else u
+
+
+def lit_typed(text, ty, negated):
+    """A Rust literal's value in its field's type: a usize the integer, an f64 or f32 its exact decimal rounded once to
+    that format (an f32 literal straight to binary32, never through f64); a leading `-` is Rust's unary minus."""
+    t = text.replace("_", "")
+    for suf in ("usize", "f64", "f32"):
+        if t.endswith(suf):
+            assert suf == ty, f"a {suf} literal for a {ty} field"
+            t = t[: -len(suf)]
+    if ty == "usize":
+        assert t.isdigit() and not negated, f"not a usize literal: {text}"
+        return int(t)
+    q = Fraction(t)
+    x = 0.0 if q == 0 else round_rational(q, F32 if ty == "f32" else F64)
+    return neg(x) if negated else x
+
+
+def default_from_source(toks, name, fields):
+    """The field values of `impl Default for <name> { fn default() -> Self { Self { <field>: <literal>, … } } }`, in
+    the struct's declaration order, each literal by lit_typed; every field named once, nothing else in the impl."""
+    head = [("id", "impl"), ("id", "Default"), ("id", "for"), ("id", name), ("p", "{")]
+    hits = [i for i in range(len(toks) - 5) if toks[i:i + 5] == head]
+    assert len(hits) == 1, f"one `impl Default for {name}`"
+    i = hits[0] + 4
+    end = closing_brace(toks, i)
+    sig = [("id", "fn"), ("id", "default"), ("p", "("), ("p", ")"), ("p", "-"), ("p", ">"), ("id", "Self"), ("p", "{"),
+           ("id", "Self"), ("p", "{")]
+    assert toks[i + 1:i + 11] == sig, toks[i + 1:i + 11]
+    j, vals = i + 11, {}
+    while toks[j] != ("p", "}"):
+        assert toks[j][0] == "id" and toks[j + 1] == ("p", ":"), toks[j:j + 2]
+        fname, j = toks[j][1], j + 2
+        negated = toks[j] == ("p", "-")
+        j += negated
+        assert toks[j][0] == "num", f"{name}::default's {fname} is not a literal: {toks[j]}"
+        assert fname not in vals, f"{fname} twice in {name}::default"
+        vals[fname] = (toks[j][1], negated)
+        j += 1
+        if toks[j] == ("p", ","):
+            j += 1
+    assert toks[j:j + 3] == [("p", "}")] * 3 and j + 2 == end, f"more than `Self {{ … }}` in {name}::default"
+    assert sorted(vals) == sorted(f for f, _ in fields), (sorted(vals), fields)
+    return [lit_typed(vals[f][0], ty, vals[f][1]) for f, ty in fields]
+
+
+def cognition_from_source(root):
+    """From rust-old/src/cognition.rs's library code, with lex: the pub fns; the structs (every `struct` and no `enum`)
+    with their fields; and each struct's Default values."""
+    toks = library_tokens(root, "cognition")
+    pub = pub_fns(toks)
+    names = [toks[k + 1][1] for k in range(len(toks) - 1) if toks[k] == ("id", "struct")]
+    enums = [toks[k + 1][1] for k in range(len(toks) - 1) if toks[k] == ("id", "enum")]
+    fields = {n: struct_fields(toks, n) for n in names}
+    defaults = {n: default_from_source(toks, n, fields[n]) for n in names}
+    return pub, fields, defaults, enums
+
+
+def cg_total_capacity(a, b, _load, info):
+    """`phonological_loop_capacity.saturating_add(visuospatial_capacity)` on the u64s (the load is not read)."""
+    s = (a & U64) + (b & U64)
+    info["saturated"] = s > U64
+    return s if s <= U64 else U64
+
+
+def cg_available_capacity(a, b, load, info):
+    total = usize_as_f64(cg_total_capacity(a, b, load, info))   # `self.total_capacity() as f64`
+    clamped = math_clamp01(load)                                # `math::clamp01(f64::from(load))`, the widening exact
+    info["load"] = load
+    return ieee_mul(total, ieee_sub(1.0, clamped))              # `total * (1.0 - load)`
+
+
+def cg_speed_ratio(s1, s2, info):
+    if f_cmp(s1, "==", 0.0):                                    # −0.0 == 0.0 holds
+        info["branch"] = "system1 == 0"
+        return STD[("f64", "INFINITY")]
+    info["branch"] = "divide"
+    return ieee_div(s2, s1)
+
+
+def cg_cognitive_load(pairs, capacity, info):
+    v_positive(capacity)                                        # before any pair
+    total = 0.0                                                 # `let mut total = 0.0;`: +0.0
+    for intrinsic, extraneous in pairs:
+        v_non_negative(intrinsic)
+        v_non_negative(extraneous)
+        total = ieee_add(total, ieee_add(intrinsic, extraneous, F64), F64)     # the pair's sum first, then `+=`
+    info["total"] = total
+    return finite_result(ieee_div(total, capacity))
+
+
+def cg_attention_bottleneck(saliences, capacity, info):
+    for s in saliences:                                         # `salience[i] must be finite`, first failure wins
+        if not is_finite_b(bits(s)):
+            raise Refusal(IP)
+    n = len(saliences)
+    keys = [order_key(s) for s in saliences]
+    placed = [None] * n
+    for i in range(n):
+        # Its place in a stable sort by `b.1.partial_cmp(&a.1)` (descending): the saliences strictly greater, then
+        # the equal ones (bit patterns may differ: ±0) at lower indices.
+        at = sum(1 for kj in keys if kj > keys[i]) + sum(1 for kj in keys[:i] if kj == keys[i])
+        assert placed[at] is None, "two indices counted to one place"
+        placed[at] = i
+    keep = min(capacity & U64, n)                               # `truncate(capacity)`
+    info["order"], info["keep"] = placed, keep
+    return [("v", keep)] + placed[:keep]
+
+
+def cg_nback_accuracy(n, capacity, decay, info):
+    n &= U64
+    if n == 0:
+        raise Refusal(IP)
+    v_positive(capacity)
+    v_non_negative(decay)
+    nf = usize_as_f64(n)
+    q = ieee_div(capacity, nf)                                  # `capacity / n as f64`: `as` binds first
+    info["q"] = q
+    factor = rust_maxmin_safe(False, q, 1.0)                    # `.min(1.0)`
+    penalty = exp(ieee_mul(neg(decay), ieee_sub(nf, 1.0)))     # `-decay * (n as f64 - 1.0)`: unary minus first
+    return rust_clamp_b(ieee_mul(factor, penalty), 0.0, 1.0)
+
+
+def cg_complex_span_capacity(storage, demand, efficiency, info):
+    v_positive(storage)
+    v_finite(demand)
+    v_finite(efficiency)
+    d = rust_clamp_b(demand, 0.0, 1.0)
+    e = rust_clamp_b(efficiency, 0.0, 1.0)
+    return ieee_mul(ieee_mul(storage, ieee_sub(1.0, d)), e)    # `storage * (1.0 - demand) * eff`, left to right
+
+
+def cg_updating_cost(base_rt, switch_cost, n_updates, interference, similarity, info):
+    v_positive(base_rt)
+    v_non_negative(switch_cost)
+    v_non_negative(interference)
+    v_finite(similarity)
+    sim = rust_clamp_b(similarity, 0.0, 1.0)
+    # `base_rt + switch_cost * n_updates as f64 + interference * sim`: (base + (switch · n)) + (interference · sim)
+    rt = ieee_add(ieee_add(base_rt, ieee_mul(switch_cost, usize_as_f64(n_updates & U64)), F64),
+                  ieee_mul(interference, sim), F64)
+    return finite_result(rt)
+
+
+COG_FNS = {  # fn: (class, input shape, model, the error variants it can return)
+    CG + "WorkingMemory::total_capacity": ("A", "WorkingMemory", cg_total_capacity, set()),
+    CG + "WorkingMemory::available_capacity": ("B", "WorkingMemory", cg_available_capacity, set()),
+    CG + "DualProcess::speed_ratio": ("B", "DualProcess", cg_speed_ratio, set()),
+    CG + "cognitive_load": ("B", "pairs", cg_cognitive_load, {IP, CE}),
+    CG + "attention_bottleneck": ("A", "list", cg_attention_bottleneck, {IP}),
+    CG + "nback_accuracy": ("C", "iff", cg_nback_accuracy, {IP}),
+    CG + "complex_span_capacity": ("B", "fff", cg_complex_span_capacity, {IP}),
+    CG + "updating_cost": ("B", "ffiff", cg_updating_cost, {IP, CE}),
+}
+COG_STRUCTS = ("WorkingMemory", "DualProcess")
+COG_JSON = {CG + f"{s}::{m}": "A" for s in COG_STRUCTS for m in ("default", "to_json", "from_json")}
+COG_USIZE_ARG = {CG + "attention_bottleneck": -1, CG + "nback_accuracy": 0, CG + "updating_cost": 2}   # row 8's
+
+
+def cg_args(fn, ins):
+    """The row's inputs as the model's arguments, or None when they are not the fn's shape: a struct method takes the
+    struct's fields in declaration order (a usize an i64 token, an f32 a binary32 value); cognitive_load `v:n`, n pairs
+    as 2n f64s, then the capacity; attention_bottleneck `v:n`, n f64s, then the capacity (a usize); else the kinds
+    given."""
+    shape = COG_FNS[fn][1]
+    is_f = lambda x: isinstance(x, float)                                       # noqa: E731
+    is_i = lambda x: type(x) is int and -(1 << 63) <= x < 1 << 63              # noqa: E731
+    if shape in COG_STRUCTS:
+        fields = COG["fields"][shape]
+        ok = len(ins) == len(fields) and all(
+            is_i(x) if ty == "usize" else is_f(x) and (ty == "f64" or f32_value_ok(x)) for (_n, ty), x in zip(fields, ins))
+        return list(ins) if ok else None
+    if shape in ("pairs", "list"):
+        if not ins or not (isinstance(ins[0], tuple) and ins[0][0] == "v") or ins[0][1] < 0:
+            return None
+        n, rest = ins[0][1], ins[1:]
+        if shape == "pairs":
+            if len(rest) != 2 * n + 1 or not all(is_f(x) for x in rest):
+                return None
+            return [[(rest[2 * j], rest[2 * j + 1]) for j in range(n)], rest[-1]]
+        if len(rest) != n + 1 or not all(is_f(x) for x in rest[:n]) or not is_i(rest[n]):
+            return None
+        return [rest[:n], rest[n]]
+    if len(ins) != len(shape) or not all(is_f(x) if c == "f" else is_i(x) for c, x in zip(shape, ins)):
+        return None
+    return list(ins)
+
+
+def cg_same(want, got):
+    """Token lists equal by kind and value: f64 bits (any NaN for any NaN), integers, `v:` lengths, `E:` variants."""
+    return len(want) == len(got) and all(dc_same(a, b) for a, b in zip(want, got))
+
+
+def check_cognition(root, rows, notes):
+    """Every cognition row re-derived, the ADR 0002 row 8 and row 16 notes placed exactly, and the grid's coverage.
+    Returns (fails, the source values read and the edges reached: a description)."""
+    from urllib.parse import unquote_to_bytes
+    fails = []
+    pub, fields, defaults, enums = cognition_from_source(root)
+    COG["fields"], COG["defaults"] = fields, defaults
+    if sorted(fields) != sorted(COG_STRUCTS) or enums:
+        fails.append(f"cognition.rs's structs {sorted(fields)} and enums {enums} differ from the modelled "
+                     f"{list(COG_STRUCTS)} and none")
+        return fails, "-"
+    for s, fl in fields.items():
+        STRUCTS[s] = fl
+        if any(ty not in ("f64", "f32", "usize") for _n, ty in fl):
+            fails.append(f"{s}'s fields {fl}: the model reads and writes f64, f32 and usize fields only")
+    modelled = {fn[len(CG):] for fn in COG_FNS}
+    if set(pub) != modelled:
+        fails.append(f"cognition.rs's pub fns {sorted(pub)} differ from the modelled {sorted(modelled)}")
+    vnames = [n for n, _ in error_variants(root)]
+    for code in (IP, CE):
+        if code[2:] not in vnames:
+            fails.append(f"{code[2:]} is no BodhError variant in rust-old/src/error.rs")
+    seen = {}                         # fn → its outcomes ("ok", an E: token; "accepted" / "refused" for from_json)
+    adr8 = reads = mapped = 0
+    big8 = set()                      # the fns with a row whose usize is at or past 2^63
+    wm = set()                        # WorkingMemory: "saturated", the load edges
+    ab = set()                        # attention_bottleneck's edges
+    nb_q = set()                      # nback_accuracy's capacity / n, bits, in Ok rows
+    edges = set()                     # other edges: (fn, what)
+    nonfinite_json, sequence_json = set(), set()
+    for k, fn, cls, ins, outs in rows:
+        note = notes[k]
+        if fn in COG_FNS:
+            want_cls = COG_FNS[fn][0]
+        elif fn in COG_JSON:
+            want_cls = COG_JSON[fn]
+        else:
+            fails.append(f"line {k}: {fn} is not a cognition fn")
+            continue
+        if cls != want_cls:
+            fails.append(f"line {k}: {fn} is class {cls}, must be {want_cls}")
+        seen.setdefault(fn, set())
+        struct, _, method = fn[len(CG):].rpartition("::")
+        if method == "from_json":
+            if len(ins) != 1 or not isinstance(ins[0], str) or not ins[0].startswith("s:"):
+                fails.append(f"line {k}: from_json takes one s: document, the row gives {ins}")
+                continue
+            doc = unquote_to_bytes(ins[0][2:])
+            want = serde_read(struct, doc)
+            reads += 1
+            if not cg_same(want, outs):
+                fails.append(f"line {k}: {fn}({doc[:60]!r}) recorded {outs}, model 2 reads {want}")
+            if want == ["E:Deserialize"]:
+                seen[fn].add("refused")
+                bayan = None
+            else:
+                seen[fn].add("accepted")
+                if doc.lstrip(JSON_WS)[:1] == b"[":
+                    sequence_json.add(struct)
+                bayan = bayan_refusal(doc)
+            if (bayan is not None) != note.startswith("ADR 0002 row 16"):
+                fails.append(f"line {k}: {fn}({doc[:60]!r}): bayan's refusal {bayan!r}, the note {note[:40]!r}")
+            mapped += bayan is not None
+            continue
+        # ADR 0002 row 8: exactly the rows of the three fallible fns whose usize argument is at or past 2^63.
+        at = COG_USIZE_ARG.get(fn)
+        big = at is not None and len(ins) > (at if at >= 0 else 0) and type(ins[at]) is int and ins[at] & U64 >= 1 << 63
+        if big != note.startswith("ADR 0002 row 8") or note.startswith("ADR 0002 row 16"):
+            fails.append(f"line {k}: {fn}{tuple(ins)}: usize ≥ 2^63 is {big}, the note {note[:40]!r}")
+        adr8 += big
+        if big:
+            big8.add(fn)
+        if method == "default":
+            seen[fn].add("ok")
+            if ins:
+                fails.append(f"line {k}: {fn} takes no input, the row gives {ins}")
+            elif not cg_same(defaults[struct], outs):
+                fails.append(f"line {k}: {fn}() = {outs}, rust-old/src's impl Default gives {defaults[struct]}")
+            continue
+        if method == "to_json":
+            seen[fn].add("ok")
+            fails += struct_json_fails(k, fields[struct], ins, outs)
+            if any(isinstance(x, float) and not is_finite_b(bits(x)) for x in ins):
+                nonfinite_json.add(struct)
+            continue
+        args = cg_args(fn, ins)
+        if args is None:
+            fails.append(f"line {k}: {fn}: the inputs {ins} are not its shape")
+            continue
+        info = {}
+        try:
+            want = COG_FNS[fn][2](*args, info)
+            outcome = "ok"
+        except Refusal as r:
+            want = outcome = str(r)
+        except AssertionError as exc:
+            fails.append(f"line {k}: {fn}{tuple(ins)}: {exc}")
+            continue
+        if fn == CG + "WorkingMemory::total_capacity":
+            want = u64_token(want)
+        want = want if isinstance(want, list) else [want]
+        if not cg_same(want, outs):
+            fails.append(f"line {k}: {fn}{tuple(ins)} = {outs}, the model gives {want}")
+        seen[fn].add(outcome)
+        name = fn[len(CG):]
+        if name.startswith("WorkingMemory::"):
+            if info.get("saturated"):
+                wm.add(f"{method}: a sum past 2^64 - 1")
+            if "load" in info:
+                x = info["load"]
+                wm.add("a NaN load" if x != x else "a load below 0" if f_cmp(x, "<", 0.0)
+                       else "a load above 1" if f_cmp(x, ">", 1.0) else "a load in [0, 1]")
+        elif name == "DualProcess::speed_ratio":
+            edges.add((name, info["branch"] + (" (-0.0)" if bits(args[0]) == SIGN else "")))
+        elif name == "attention_bottleneck" and outcome == "ok":
+            sal, cap = args
+            order, keep = info["order"], info["keep"]
+            if not sal:
+                ab.add("an empty list")
+            if cap == 0 and sal:
+                ab.add("capacity 0 with a non-empty list")
+            if cap & U64 >= len(sal) and sal:
+                ab.add("capacity ≥ n")
+            if 0 < keep < len(sal):
+                ab.add("a cut")
+            for p in range(len(order) - 1):
+                i, j = order[p], order[p + 1]
+                if order_key(sal[i]) == order_key(sal[j]):
+                    where = "kept" if p + 1 < keep else "across the cut" if p + 1 == keep else "dropped"
+                    if bits(sal[i]) == bits(sal[j]):
+                        ab.add(f"an equal tie {where}")
+                    else:
+                        ab.add(f"{'−0.0 before +0.0' if bits(sal[i]) == SIGN else '+0.0 before −0.0'} {where}")
+        elif name == "attention_bottleneck":
+            ab.add("a non-finite salience refused")
+        elif name == "nback_accuracy" and outcome == "ok":
+            nb_q.add(bits(info["q"]))
+        elif name == "complex_span_capacity" and outcome == "ok" and bits(want[0]) == SIGN:
+            edges.add((name, "a −0.0 result"))
+        elif name == "cognitive_load" and outcome == "ok" and not args[0]:
+            edges.add((name, "an empty list"))
+    # Coverage: every fn, each outcome it can have, and the edges named in the brief.
+    for fn in list(COG_FNS) + list(COG_JSON):
+        if fn not in seen:
+            fails.append(f"coverage: no {fn} row")
+    for fn, (_c, _s, _m, errs) in COG_FNS.items():
+        missing = ({"ok"} | errs) - seen.get(fn, set())
+        extra = seen.get(fn, set()) - ({"ok"} | errs)
+        if missing:
+            fails.append(f"coverage: {fn} has no row for {sorted(missing)}")
+        if extra:
+            fails.append(f"coverage: {fn} returns {sorted(extra)}, which rust-old/src's code cannot")
+    for what in ("total_capacity: a sum past 2^64 - 1", "available_capacity: a sum past 2^64 - 1", "a NaN load",
+                 "a load below 0", "a load above 1", "a load in [0, 1]"):
+        if what not in wm:
+            fails.append(f"coverage: no WorkingMemory row with {what}")
+    for what in ("an empty list", "capacity 0 with a non-empty list", "capacity ≥ n", "a cut", "an equal tie kept",
+                 "an equal tie across the cut", "−0.0 before +0.0 kept", "+0.0 before −0.0 kept",
+                 "a non-finite salience refused"):
+        if what not in ab:
+            fails.append(f"coverage: no attention_bottleneck row with {what}")
+    one = bits(1.0)
+    for w, what in ((one - 1, "1 - 2^-53"), (one, "exactly 1"), (one + 1, "1 + 2^-52")):
+        if w not in nb_q:
+            fails.append(f"coverage: no nback_accuracy Ok row with capacity / n {what}")
+    for fn in COG_USIZE_ARG:
+        if fn not in big8:
+            fails.append(f"coverage: no {fn} row with a usize at or past 2^63")
+    for what in (("DualProcess::speed_ratio", "system1 == 0"), ("DualProcess::speed_ratio", "system1 == 0 (-0.0)"),
+                 ("DualProcess::speed_ratio", "divide"), ("complex_span_capacity", "a −0.0 result"),
+                 ("cognitive_load", "an empty list")):
+        if what not in edges:
+            fails.append(f"coverage: no {what[0]} row with {what[1]}")
+    for s in COG_STRUCTS:
+        if s not in nonfinite_json:
+            fails.append(f"coverage: no {s}::to_json row with a non-finite field (written null)")
+        for what in ("accepted", "refused"):
+            if what not in seen.get(CG + f"{s}::from_json", set()):
+                fails.append(f"coverage: {s}::from_json has no {what} row")
+        if s not in sequence_json:
+            fails.append(f"coverage: {s}::from_json accepts no sequence form")
+    shown = "; ".join(f"{s} {', '.join(f'{n}: {t}' for n, t in fields[s])} default "
+                      f"({', '.join(repr(v) for v in defaults[s])})" for s in COG_STRUCTS)
+    read = (f"the pub fns, {shown} read independently; {reads} documents re-read by model 2, {mapped} of them bayan's "
+            f"whole-document refusals; {adr8} usize rows past 2^63 noted as ADR 0002 row 8")
+    return fails, read
+
+
 def main(argv):
     root = Path(argv[1] if len(argv) > 1 else ".").resolve()
     gold = root / "tests" / "golden"
@@ -2905,6 +3333,11 @@ def main(argv):
             notes = {}
             rows = read_corpus(gold / f"{module}.tsv", module, notes)
             fails, read = check_bridge(root, rows, notes)
+            detail = f"{len(rows)} rows re-derived ({read})"
+        elif module == "cognition":
+            notes = {}
+            rows = read_corpus(gold / f"{module}.tsv", module, notes)
+            fails, read = check_cognition(root, rows, notes)
             detail = f"{len(rows)} rows re-derived ({read})"
         elif module == "error":
             fails = check_error(root, rows)

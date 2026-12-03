@@ -4,8 +4,8 @@
 # Regenerate: python3 -I -B scripts/golden/gen.py . --only bridge
 #
 # Each fieldless enum's members in 1.1.0's declaration order, their serde names, and the literal tables of its
-# `match self` methods (scripts/golden/emit/datafile.py). The golden rows pin every value, and validate.py reads
-# the tables again with its own reader.
+# `match self` methods; each struct's `impl Default` values (scripts/golden/emit/datafile.py). The golden rows
+# pin every value, and validate.py reads them again with its own reader.
 
 # Rust: bridge::EffectSize
 # Cohen's (1988) effect-size categories for a correlation.

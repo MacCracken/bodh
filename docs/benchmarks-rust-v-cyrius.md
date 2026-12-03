@@ -24,9 +24,9 @@ Rust.
 | `bayesian/sequential_update` | M4 | 23.46 | — | — |
 | `bridge/t_statistic_to_d_prime` | M2 | 3.31 | 9 | 2.7× |
 | `bridge/z_score_to_valence` | M2 | 12.12 | 120 | 9.9× |
-| `cognition/attention_bottleneck` | M3 | 42.15 | — | — |
-| `cognition/cognitive_load` | M3 | 11.63 | — | — |
-| `cognition/nback_accuracy` | M3 | 7.30 | — | — |
+| `cognition/attention_bottleneck` | M3 | 42.15 | 130 | 3.1× |
+| `cognition/cognitive_load` | M3 | 11.63 | 58 | 5.0× |
+| `cognition/nback_accuracy` | M3 | 7.30 | 75 | 10.3× |
 | `decision/expected_utility` | M2 | 10.97 | 40 | 3.6× |
 | `decision/probability_weighting` | M2 | 48.21 | 473 | 9.8× |
 | `decision/prospect_theory_value` | M2 | 15.53 | 182 | 11.7× |
@@ -99,3 +99,6 @@ Rust.
 - **M2 part 5, bridge** (2026-12-02): 2 of 2 twins: t_statistic_to_d_prime (a sqrt and a division) 9 ns, 2.7×;
   z_score_to_valence (one tanh) 120 ns, 9.9×. **M2 is complete: 18 of 48 twins, 2.7–23.1× Rust**, the ratio set by the
   correctly rounded primitive each calls.
+- **M3 part 1, cognition** (2026-12-02): 3 of 3 twins, 3.1–10.3× Rust. `attention_bottleneck` first measured 259 ns:
+  a bottom-up merge sort in a work-table claim. Sorting a list of up to 32 saliences in the frame by a stable insertion
+  sort brings it to 130 ns (3.1×), with the same golden rows passing.
