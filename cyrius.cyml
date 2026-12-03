@@ -21,11 +21,11 @@ dce = true
 #   tagged / result — the value-form Option and Result
 #   atomic   — compare-and-swap for the work-table pool (kimiya ADR 0007; port plan D7)
 #   freelist — fl_alloc / fl_free: the pool's slots grow on the freelist and free what they outgrow
-# bayan (the JSON value tree under the readers, ADR 0004) joins with the JSON readers in M1: it is prepended to every
-# compile, and rasayan measured it costing each one.
+#   fnptr    — fncall2: src/json.cyr's decode calls a type's reader through a function pointer
+#   bayan    — the JSON value tree under the readers (ADR 0004; M1 part 3b), 1.11.1 at the pin, as pramana's
 [deps]
 stdlib = ["syscalls", "string", "alloc", "str", "fmt", "io", "vec", "args", "math", "tagged", "result", "atomic",
-    "freelist"]
+    "freelist", "fnptr", "bayan"]
 
 # Test / bench / fuzz compiles only. `bench` was missing from the scaffold (cyrius issue 2026-11-08). ganita: the
 # parity harness measures its pow, tanh, atan2 and private _gn_log1p against the class-C rows until the correctly

@@ -1,15 +1,325 @@
-# bodh fuzz harness
+# bodh.fcyr — the fuzz harness for the JSON readers (M1 part 3b): src/json.cyr's readers for each kind bodh 1.1.0's
+# types hold (f64, f32, usize, Vec<f64>, a struct of all four, a unit-variant enum) and bdh_err_from_json, on documents
+# mutated from a valid one by a seeded xorshift (a bit flipped, a byte dropped or inserted from JSON's alphabet, a span
+# doubled, the text cut, another seed spliced in, deep nesting). pramana 2.0.1's tests/pramana.fcyr, cut to bodh's
+# readers.
+#
+# For each it checks:
+# - a refusal is BDH_ERR_DESERIALIZE, never a crash or another code (no document here is big enough to make memory
+#   run out);
+# - an accepted document round-trips: its value, written as serde_json writes it, reads back to the same bits;
+# - nothing stays taken: the pool's slots are free after every call, and a second pass over the same documents grows
+#   no heap;
+# - the run is deterministic: the second pass gives the same accepted count and the same digest.
+#   cyrius fuzz tests/bodh.fcyr
 
-# The fuzz target; the JSON readers join it from M1.
+include "tests/lib.cyr"
+
+var FZ_KINDS = 7;
+var FZ_OUT = 768;
+var fz_x = 88172645463325252;
+var fz_fail = 0;
+
+# ── the readers under test, as `_bdh_json_decode` callbacks ──
+
+# The root as an f64.
+#must_use
+fn fz_cb_f64(doc, out): i64 { return _bdh_json_f64(_bdh_json_root(doc), out); }
+
+# The root as an f32 (its 4 bytes).
+#must_use
+fn fz_cb_f32(doc, out): i64 { return _bdh_json_f32(doc, _bdh_json_root(doc), out); }
+
+# The root as a usize.
+#must_use
+fn fz_cb_u64(doc, out): i64 { return _bdh_json_u64(_bdh_json_root(doc), out); }
+
+# The root as a Vec<f64>: its length at out, its elements from out + 8 (at most 64).
+#must_use
+fn fz_cb_vec(doc, out): i64 {
+    var root = _bdh_json_root(doc);
+    var e = _bdh_json_vec_f64(root, out + 8, 64);
+    if (e == BDH_ERR_NONE) { store64(out, _bdh_json_arr_len(root)); }
+    return e;
+}
+
+# {a: f64, b: f32, n: usize, v: Vec<f64>}: a at out, b's 4 bytes at out + 8, n at out + 16, v's length at out + 24 and
+# its elements from out + 32 (at most 64).
+#must_use
+fn fz_cb_probe(doc, out): i64 {
+    var names[32];
+    store64(&names, "a");
+    store64(&names + 8, "b");
+    store64(&names + 16, "n");
+    store64(&names + 24, "v");
+    var sl[32];
+    var e = _bdh_json_struct(_bdh_json_root(doc), &names, 4, &sl);
+    if (e != BDH_ERR_NONE) { return e; }
+    e = _bdh_json_f64(load64(&sl), out);
+    if (e == BDH_ERR_NONE) { e = _bdh_json_f32(doc, load64(&sl + 8), out + 8); }
+    if (e == BDH_ERR_NONE) { e = _bdh_json_u64(load64(&sl + 16), out + 16); }
+    if (e == BDH_ERR_NONE) { e = _bdh_json_vec_f64(load64(&sl + 24), out + 32, 64); }
+    if (e == BDH_ERR_NONE) { store64(out + 24, _bdh_json_arr_len(load64(&sl + 24))); }
+    return e;
+}
+
+# The variant names of the unit-variant enum.
+#must_use
+fn fz_level_name(k): i64 {
+    if (k == 0) { return "Low"; }
+    if (k == 1) { return "Mid"; }
+    return "High";
+}
+
+# {Low, Mid, High}: the variant's index at out.
+#must_use
+fn fz_cb_level(doc, out): i64 {
+    var names[24];
+    store64(&names, fz_level_name(0));
+    store64(&names + 8, fz_level_name(1));
+    store64(&names + 16, fz_level_name(2));
+    return _bdh_json_unit_variant(_bdh_json_root(doc), &names, 3, out);
+}
+
+# Reads buf[0, n) as kind k into out (cleared first, FZ_OUT bytes): the error code.
+#must_use
+fn fz_dec(k, buf, n, out): i64 {
+    memset(out, 0, FZ_OUT);
+    if (k == 0) { return _bdh_json_decode(buf, n, &fz_cb_f64, out); }
+    if (k == 1) { return _bdh_json_decode(buf, n, &fz_cb_f32, out); }
+    if (k == 2) { return _bdh_json_decode(buf, n, &fz_cb_u64, out); }
+    if (k == 3) { return _bdh_json_decode(buf, n, &fz_cb_vec, out); }
+    if (k == 4) { return _bdh_json_decode(buf, n, &fz_cb_probe, out); }
+    if (k == 5) { return _bdh_json_decode(buf, n, &fz_cb_level, out); }
+    var t, c = bdh_err_from_json(buf, n);
+    if (is_ok(t) == 0) { return c; }
+    store64(out, c);
+    return BDH_ERR_NONE;
+}
+
+# Appends the f32 whose 4 bytes are at p.
+#must_use
+fn fz_w_f32(sb, p): i64 {
+    var w: f64 = f32_to(load32(p));
+    var y: f32 = w;
+    return _bdh_json_w_f32(sb, y);
+}
+
+# Writes the kind-k value at out into sb as serde_json writes it: the error code.
+#must_use
+fn fz_enc(k, out, sb): i64 {
+    if (k == 0) {
+        var x: f64 = load64(out);
+        return _bdh_json_w_f64(sb, x);
+    }
+    if (k == 1) { return fz_w_f32(sb, out); }
+    if (k == 2) { return _bdh_json_w_u64(sb, load64(out)); }
+    if (k == 3) { return _bdh_json_w_vec_f64(sb, out + 8, load64(out)); }
+    if (k == 4) {
+        var a: f64 = load64(out);
+        var e = _bdh_json_w_key(sb, "a", 1);
+        if (e == BDH_ERR_NONE) { e = _bdh_json_w_f64(sb, a); }
+        if (e == BDH_ERR_NONE) { e = _bdh_json_w_key(sb, "b", 0); }
+        if (e == BDH_ERR_NONE) { e = fz_w_f32(sb, out + 8); }
+        if (e == BDH_ERR_NONE) { e = _bdh_json_w_key(sb, "n", 0); }
+        if (e == BDH_ERR_NONE) { e = _bdh_json_w_u64(sb, load64(out + 16)); }
+        if (e == BDH_ERR_NONE) { e = _bdh_json_w_key(sb, "v", 0); }
+        if (e == BDH_ERR_NONE) { e = _bdh_json_w_vec_f64(sb, out + 32, load64(out + 24)); }
+        if (e == BDH_ERR_NONE) { e = _bdh_json_w_lit(sb, "}"); }
+        return e;
+    }
+    if (k == 5) { return _bdh_json_w_unit_variant(sb, fz_level_name(load64(out))); }
+    return bdh_err_to_json(load64(out), sb);
+}
+
+# The seed document of kind k.
+#must_use
+fn fz_seed(k): i64 {
+    if (k == 0) { return "-12.5e-3"; }
+    if (k == 1) { return "16777217.000000000000000000001"; }
+    if (k == 2) { return "18446744073709551615"; }
+    if (k == 3) { return "[1.5,-0.0,2e300,5e-324,  7]"; }
+    if (k == 4) { return "{\"a\":0.5,\"b\":0.1,\"n\":7,\"v\":[1,2.5],\"zz\":{\"k\":[true,null,\"\\u00e9\"]}}"; }
+    if (k == 5) { return "{\"High\":null}"; }
+    return "{\"ComputationError\":\"overflow \\u00e9 \\ud83d\\ude00\"}";
+}
+
+# The next xorshift64 word of fz_x, the fuzz's seeded generator.
+#must_use
+fn fz_rand(): i64 {
+    var x = fz_x;
+    x = x ^ (x << 13);
+    x = x ^ (x >> 7);
+    x = x ^ (x << 17);
+    fz_x = x;
+    return (x >> 1) & 0x3FFFFFFFFFFFFFFF;
+}
+
+# A mutation of seed (n bytes) into buf (cap bytes), another seed spliced in at times: its length.
+#must_use
+fn fz_mutate(seed, n, other, on, buf, cap): i64 {
+    var alpha = "{}[],:\" 0123456789-+.eE\\/ntrufalse\x00\x01\x7f\xff\xc3\xa9";
+    var na = 37;
+    var m = n;
+    if (m > cap - 64) { m = cap - 64; }
+    memcpy(buf, seed, m);
+    var ops = 1 + fz_rand() % 4;
+    for (var k = 0; k < ops; k = k + 1) {
+        var op = fz_rand() % 8;
+        var at = 0;
+        if (m > 0) { at = fz_rand() % m; }
+        if (op == 0 && m > 0) {
+            store8(buf + at, load8(buf + at) ^ (1 << (fz_rand() % 8)));
+        } elif (op == 1 && m > 0) {
+            memcpy(buf + at, buf + at + 1, m - at - 1);
+            m = m - 1;
+        } elif (op == 2 && m < cap - 64) {
+            var j = m;
+            while (j > at) {
+                store8(buf + j, load8(buf + j - 1));
+                j = j - 1;
+            }
+            store8(buf + at, load8(alpha + fz_rand() % na));
+            m = m + 1;
+        } elif (op == 3 && m > 0) {
+            var span = 1 + fz_rand() % 8;
+            if (at + span > m) { span = m - at; }
+            if (m + span < cap - 64) {
+                var q = m - 1;
+                while (q >= at) {
+                    store8(buf + q + span, load8(buf + q));
+                    q = q - 1;
+                }
+                m = m + span;
+            }
+        } elif (op == 4) {
+            m = at;
+        } elif (op == 5 && on > 0) {
+            var cut = fz_rand() % on;
+            var take = on - cut;
+            if (at + take > cap - 64) { take = cap - 64 - at; }
+            memcpy(buf + at, other + cut, take);
+            m = at + take;
+        } elif (op == 6 && m < cap - 600) {
+            var depth = 100 + fz_rand() % 60;
+            var j2 = m - 1;
+            while (j2 >= at) {
+                store8(buf + j2 + depth, load8(buf + j2));
+                j2 = j2 - 1;
+            }
+            for (var d = 0; d < depth; d = d + 1) { store8(buf + at + d, 91); }
+            m = m + depth;
+        } elif (m > 0) {
+            store8(buf + at, load8(alpha + fz_rand() % na));
+        }
+    }
+    return m;
+}
+
+# One pass: `rounds` mutations of each kind's seed (the first the seed itself). Returns a digest of every code; the
+# accepted count into *accp.
+#must_use
+fn fz_pass(rounds, buf, cap, v1, v2, sb, accp): i64 {
+    var digest = 1469598103934665603;
+    var acc = 0;
+    for (var k = 0; k < FZ_KINDS; k = k + 1) {
+        var seed = fz_seed(k);
+        var sn = strlen(seed);
+        var other = fz_seed((k + 3) % FZ_KINDS);
+        var on = strlen(other);
+        for (var r = 0; r < rounds; r = r + 1) {
+            var m = sn;
+            if (r == 0) {
+                memcpy(buf, seed, sn);
+            } else {
+                m = fz_mutate(seed, sn, other, on, buf, cap);
+            }
+            var e = fz_dec(k, buf, m, v1);
+            digest = (digest ^ (e + 1)) * 1099511628211;
+            if (e != BDH_ERR_NONE && e != BDH_ERR_DESERIALIZE) {
+                fz_fail = fz_fail + 1;
+                if (fz_fail <= 5) {
+                    print("fuzz: kind ", 11);
+                    fmt_int(k);
+                    print(" gave code ", 11);
+                    fmt_int(e);
+                    println("");
+                }
+            }
+            if (e == BDH_ERR_NONE) {
+                acc = acc + 1;
+                store64(sb + 8, 0);
+                var w = fz_enc(k, v1, sb);
+                var e2 = BDH_ERR_NONE;
+                if (w == BDH_ERR_NONE) { e2 = fz_dec(k, load64(sb), load64(sb + 8), v2); }
+                if (w != BDH_ERR_NONE || e2 != BDH_ERR_NONE || memeq(v1, v2, FZ_OUT) == 0) {
+                    fz_fail = fz_fail + 1;
+                    if (fz_fail <= 5) {
+                        print("fuzz: kind ", 11);
+                        fmt_int(k);
+                        print(" does not round-trip: ", 22);
+                        print(load64(sb), load64(sb + 8));
+                        println("");
+                    }
+                }
+            }
+            if (_bdh_scratch_claimed() != 0) {
+                fz_fail = fz_fail + 1;
+                if (fz_fail <= 5) { println("fuzz: a pool slot stayed claimed"); }
+            }
+        }
+    }
+    store64(accp, acc);
+    return digest;
+}
+
+# Fuzzes one input, the engine's (cyrius fuzz's contract): each reader on it as it is.
 fn fuzz_main(data, len) {
-    if (len == 0) { return 0; }
+    if (len <= 0) { return 0; }
+    var out = alloc(FZ_OUT);
+    for (var k = 0; k < FZ_KINDS; k = k + 1) {
+        var e = fz_dec(k, data, len, out);
+        if (e != BDH_ERR_NONE && e != BDH_ERR_DESERIALIZE) { fz_fail = fz_fail + 1; }
+    }
     return 0;
 }
 
-# Runs the fuzz target once on a fixed input.
+# Two seeded passes over each reader's mutations; the checks above. Exits 1 on any failure.
 fn main() {
     alloc_init();
-    fuzz_main("test", 4);
+    var cap = 4096;
+    var buf = alloc(cap);
+    var v1 = alloc(FZ_OUT);
+    var v2 = alloc(FZ_OUT);
+    var sb = str_builder_new();
+    var rounds = 3000;
+    var a1[8];
+    var a2[8];
+    fz_x = 88172645463325252;
+    var d1 = fz_pass(rounds, buf, cap, v1, v2, sb, &a1);
+    var before = alloc_used();
+    fz_x = 88172645463325252;
+    var d2 = fz_pass(rounds, buf, cap, v1, v2, sb, &a2);
+    var grown = alloc_used() - before;
+    fuzz_main("{\"a\":1}", 7);
+    if (d1 != d2 || load64(&a1) != load64(&a2)) {
+        fz_fail = fz_fail + 1;
+        println("fuzz: the second pass differs from the first");
+    }
+    if (grown != 0) {
+        fz_fail = fz_fail + 1;
+        print("fuzz: the second pass grew the heap by ", 39);
+        fmt_int(grown);
+        println(" bytes");
+    }
+    print("fuzz: ", 6);
+    fmt_int(rounds * FZ_KINDS);
+    print(" documents a pass, ", 19);
+    fmt_int(load64(&a1));
+    print(" accepted and round-tripped; ", 29);
+    fmt_int(fz_fail);
+    println(" failures");
+    if (fz_fail != 0) { return 1; }
     println("fuzz: ok");
     return 0;
 }

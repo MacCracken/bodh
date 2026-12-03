@@ -24,7 +24,8 @@
 > manifest, the Python/MPFR oracle with its 21,363-row corpus, the generated constants, the parity harness and the
 > math check, [`port-parity.md`](port-parity.md) §0–2), and **part 3** (steps 8–10: `scripts/gates.sh` on three
 > targets, the correctly rounded primitives vendored and verified, the probes, the upstream drafts). **M0 is
-> complete**; next is M1.
+> complete.** **M1 is complete** (parts 1, 2, 3a and 3b: the error codes and validators, the Rust f64 surface, the
+> work-table pool, and serde_json's JSON written and read, [`state.md`](state.md)); next is M2.
 
 | Thing | Value | Source |
 |---|---|---|
@@ -158,8 +159,10 @@ covered the same surface. Every verdict is "port".
    `f64_from(n)` for a runtime count.
 5. **`return res;` on an error path** returns the payload alone, which reads as success. Bind both halves
    (`var t, v = f();`) and return `Err(v)`.
-6. **`var buf[N]` in a library function is static**, shared by every call and every caller, so it is never scratch.
-   Scratch comes from the work-table pool (D7).
+6. **A `var buf[N]` in a function lives in its frame** (per call and per thread since Cyrius 6.3.15) and is not
+   zeroed. Past the frame budget (about 120 KB) it becomes static storage shared by every call and thread, with a
+   compiler warning. Scratch whose size depends on the input comes from the work-table pool (D7). *Corrected at M1
+   part 3b: this item said every such array was static, which was true only before 6.3.15.*
 7. **One global namespace.** The last duplicate wins, with only a warning, and that reaches the stdlib's own callers.
    Function names ending `_str`, `_int` or `_cstr` are reserved: calls get rewritten to them.
 8. **Precedence is not C's**: `& | ^` share a tier with `+ -`, and `>>` is a logical shift (`>>>` arithmetic).
@@ -508,7 +511,7 @@ The correctly rounded functions come from three sibling files with different pre
 | `&[(f64, f64)]` (`sequential_update`, `cognitive_load`, `expected_utility`, `test_information_2pl`, `spreading_activation`, `partial_matching`) | `(ptr, n)` of n 16-byte records |
 | `&[Vec<f32>]` (`cronbachs_alpha`, `split_half_reliability`), `&[f32]` | flat row-major f32 `(ptr, k, n)`; `(ptr, n)` of f32 (D8) |
 | `ChunkHistory { presentation_ages: Vec<f64> }` | `BdhChunkHistory { ages, n }`, a borrowed view |
-| internal `Vec` scratch (psychometrics totals and halves, the bottleneck's pairs) | work tables from `src/pool.cyr` (kimiya ADR 0007); `OUT_OF_MEMORY` if one can't be had. Never a `var buf[N]`, which is static and shared across calls |
+| internal `Vec` scratch (psychometrics totals and halves, the bottleneck's pairs) | work tables from `src/pool.cyr` (kimiya ADR 0007); `OUT_OF_MEMORY` if one can't be had. Never a `var buf[N]`, whose size is fixed |
 | `#[non_exhaustive]` enums, derived `Ord` | integer enums with `BDH_` members, append-only; `Ord` is the integer order, the declaration order |
 | struct methods (`intensity`, `probability`, `satisfaction`, `net_value`, …) | `impl Bdh<Type>` methods, mangled `Bdh<Type>_<method>` (§8.4) |
 | enum methods (`value`, `effectiveness`, `encoding_strength`, `typical_age_range`, …) | free functions `bdh_<enum>_<method>(v)` |
@@ -575,13 +578,18 @@ is open. Each stand-in carries an `UPSTREAM(Ln)` comment; `scripts/upstream_ledg
 | L1 | correctly rounded tier (exp, ln, pow, atan2, log1p, log2, tanh): join the open issue as a consumer | ganita (2026-11-09) | `src/crmath.cyr`, `src/crmath_data.cyr` (vendored) |
 | L2 | the Rust f64 surface: NaN-correct `min`/`max`, public `is_nan`, `is_finite`, `is_normal`, `u64` → f64, an unsigned saturating add, typed constants | cyrius stdlib (2026-11-11) | `_bdh_*` helpers, `_BDH_F64_*` |
 | L3 | f32 shortest-digit printing for serde-compatible JSON (P6 found `fmtf.cyr` has an f64 form only) | bayan (2026-11-11, the serde printer) | bodh's f32 form (M1) |
-| L3b | a direct decimal-to-f32 parse (`f32_from(f64_parse)` rounds twice) | cyrius stdlib (2026-11-12) | bodh's f32 reader (M1) |
+| L3b | a direct decimal-to-f32 parse (`f32_from(f64_parse)` rounds twice), and a number node that keeps its source span | cyrius stdlib (2026-11-12); bayan (2026-11-12) | the f32 reader's midpoint step (`src/json.cyr`, pravash's L15; M1 part 3b) |
 | L4 | a stable sort on raw arrays | cyrius stdlib (2026-11-11) | P3's merge sort (M3) |
 | L5 | a word-moving `memcpy` (it moves a byte per iteration) | cyrius stdlib (2026-11-02) | `_bdh_copy_words` (`src/pool.cyr`, from pramana) |
 | L6 | non-aborting `str_builder` writers (`putc`, `add_cstr`, `add_int` end the process when a grow fails) | cyrius stdlib (2026-11-13) | `_bdh_json_w_reserve` before each printer (`src/json.cyr`) |
+| L7 | bayan's tree: an integer at or above 2⁶³ refuses the document, `-0` reads as +0, a raw control byte in a string is accepted | bayan (2026-11-09) | the pre-pass `_bdh_json_lift` (`src/json.cyr`, pramana's L11; M1 part 3b) |
+| L8 | `vec_push_a` ends the process past `VEC_CAP_MAX` | cyrius stdlib (2026-11-11) | the document-size guard in `_bdh_json_open` (pramana's L13; M1 part 3b) |
+| L9 | `_f64_parse_n` cuts an exponent of 7 or more significant digits to its first 6 | cyrius stdlib (2026-11-17) | the pre-pass's exponent rewrite `_bdh_json_big_exp` (pramana's L16; M1 part 3b) |
 
 ✅ M0 step 10: all five are addenda to open issues, drafted in [`issues/`](issues/README.md) for the maintainer to
-file.
+file. M1 part 3b adds L7–L9 and L3b's bayan half, each an addendum to an open issue (pramana's and pravash's), and one
+cost without a stand-in: bayan in `[deps]` carries its unicode tables into every binary (bayan's 2026-10-31 issue;
+the scaffold binary grows from 31,048 to 403,240 bytes, port-parity.md §4d).
 
 Expected open issues to work around, all verified open at 6.7.18: the small-struct `Result` payload, `cyrius port`
 clobbering docs, `f64_min`/`f64_max` NaN, `#must_use` warning on `?`, an attribute before a `var`, field stores of
@@ -621,7 +629,7 @@ struct calls, and `f64_parse` dropping exponent digits.
 | Milestone | Status | Golden rows | Rust tests carried | Benches | Notes |
 |---|---|---|---|---|---|
 | M0 Freeze, scaffold, oracle, probes | ✅ done 2026-12-02 (parts 1–3: steps 0–10; `scripts/gates.sh` green in 127 s) | constants 60, math 21,303: all 21,363 ok on ELF, `--bounds`, PE and aarch64, class C at 0 ulp on `src/crmath.cyr`; `cr_verify.py` 7,748,227 arguments per target, 0 mismatches | — | Rust column recorded: 48 rows on 1.1.0's sources (`rust-old/bench-history.csv`, `8a18564`) | D1–D13 accepted (ADR 0001); ADRs 0002–0004 written; the run was under load, so the record takes the faster of two runs of the same sources (`state.md`) |
-| M1 Foundation | 🟡 parts 1 (errors, validators, the f64 surface), 2 (the work-table pool) and 3a (JSON writers) done 2026-12-02; part 3b (JSON readers) next | error 1,638 (A); corpus 23,001 ok on three targets | 11 of 12 (error.rs's serde test with part 3) | Cyrius-only: the primitives 46–138 ns | `scripts/rust_test_ledger.py`, `scripts/surface_parity.py` in the gates |
+| M1 Foundation | ✅ done 2026-12-02: parts 1 (errors, validators, the f64 surface), 2 (the work-table pool), 3a (JSON writers) and 3b (JSON readers) | error 1,638 and json 17,256 (A; 9,831 documents read); corpus 40,248 ok and 9 accepted (ADR 0002 row 16) on three targets | 12 of 12 | Cyrius-only: the primitives 46–138 ns; JSON writes 0.09–4.4 µs, reads 0.52–4.0 µs | `scripts/rust_test_ledger.py`, `scripts/surface_parity.py` in the gates; the readers fuzzed (`tests/bodh.fcyr`) |
 | M2 Closed forms | ⬜ planned | — | 109 | — | |
 | M3 Cognition and memory | ⬜ planned | — | 86 | — | |
 | M4 Inference and measurement | ⬜ planned | — | 67 | — | |

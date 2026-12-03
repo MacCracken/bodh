@@ -55,6 +55,24 @@ functional spec, frozen in `rust-old/`; the oracle is Python with MPFR, and no R
   - **Writers:** `src/json.cyr`'s writers and `bdh_err_to_json`.
   - **Golden rows:** `json.tsv`, 7,425 rows, each proved by the second model. The corpus is 30,426 rows, all ok on
     three targets.
+- M1 part 3b: reading serde_json's documents ([ADR 0004](docs/adr/0004-serde-compatible-json.md), amended).
+  - **Readers:** `src/json.cyr` reads each kind 1.1.0's types hold by serde's derive rules, as serde_json 1.0.154
+    with `float_roundtrip` does (every float correctly rounded, an f32 field once to f32). They run on bayan's tree in
+    a work-table arena, after pramana's pre-pass for bayan's gaps. `bdh_err_from_json` reads a 1.x BodhError
+    document to its code.
+  - **The f32 reader** adds pravash's midpoint step (ledger L3b): where the f64 nearest a decimal is exactly an f32
+    midpoint, the decimal's digits decide.
+  - **Divergence:** bayan refuses three things in a member serde_json skips: a duplicate key, nesting past 128
+    levels, a lone surrogate escape ([ADR 0002](docs/adr/0002-port-api-divergences.md) row 16).
+  - **Golden rows:** `json.tsv` gains 9,831 documents, from two independent Python models of serde_json. The corpus
+    is 40,248 rows ok and 9 accepted (ADR 0002 row 16) on three targets. 1.1.0's `test_error_serde_roundtrip` is
+    carried, so all 12 of error.rs's and math.rs's Rust tests are.
+  - **Fuzzing:** `tests/bodh.fcyr` fuzzes the readers: 21,000 documents a pass, every accepted one round-tripping.
+  - **Dependencies:** `bayan` and `fnptr` join `[deps]`. bayan carries its unicode tables into every binary (its open
+    issue): the scaffold binary grows from 31 KB to 403 KB.
+  - **Ledger:** L7–L9 added; five upstream addenda drafted in `docs/development/issues/`.
+  - **Docs:** `CLAUDE.md` and the plan no longer say an array local is static. It has lived in its frame since Cyrius
+    6.3.15.
 
 ## [1.1.0] - 2026-12-01
 

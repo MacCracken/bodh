@@ -149,8 +149,10 @@ bug:
   `panic`, `unwrap`, `result_unwrap` or `vec_push`. Errors return a value-form `Result` with a `BDH_ERR_*` code.
 - **Results through out-pointers** (ADR 0002). A struct or tuple result fills the caller's `out` and the function
   returns a code. `Vec` results go into a caller buffer `(out, cap)`. Nothing returns an allocation.
-- **No per-call heap.** Scratch comes from the work-table pool; the global heap never frees. Never use `var buf[N]`
-  as scratch in a library function: it is static, shared by every call.
+- **No per-call heap.** Scratch whose size depends on the input comes from the work-table pool; the global heap never
+  frees. A fixed `var buf[N]` in a function lives in its frame, per call and per thread (since Cyrius 6.3.15), and is
+  not zeroed: write it before reading it. Past the frame budget (about 120 KB) it becomes static storage that every
+  call and thread shares, and the compiler warns, so a warning-free build rules that out.
 - **Pointers are checked first.** A null buffer or a negative count is `BDH_ERR_INVALID_PARAMETER` before any work.
 - **f64 hygiene.**
   - Bind every builtin or call result to a `: f64` local before using it in an operator or comparison.

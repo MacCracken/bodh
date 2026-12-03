@@ -19,3 +19,18 @@ repositories, which the maintainer decides. Each file's first line names the iss
 | L4 | [a stable sort](2026-11-11-no-stable-sort.addendum.md) | `cyrius:docs/development/issues/2026-11-11-no-stable-sort.md` | probe P3's merge sort (M3: `attention_bottleneck`) |
 
 Re-checked before drafting: each owning issue is open at cyrius 6.7.18 and has no bodh section yet.
+
+## Drafted for other repositories (M1 part 3b, 2026-12-02)
+
+The JSON readers' stand-ins, each an addendum to an open issue that pramana, pravash or rasayan filed first. **Not yet
+filed**, as above.
+
+| Ledger | Draft | Owning issue | bodh's stand-in |
+|---|---|---|---|
+| L3b (bayan's half) | [a number node's span](2026-11-12-json-tree-number-keeps-no-source-text.addendum.md) | `bayan:docs/development/issues/2026-11-12-json-tree-number-keeps-no-source-text.md` | the f32 reader's midpoint step (`_bdh_json_num_text`, `src/json.cyr`) |
+| L7 | [integers past 2⁶³, `-0`, raw control bytes](2026-11-09-json-integer-above-i64-max-refuses-the-document.addendum.md) | `bayan:docs/development/issues/2026-11-09-json-integer-above-i64-max-refuses-the-document.md` | the pre-pass `_bdh_json_lift` |
+| L8 | [the vec capacity abort](2026-11-11-vec-keeps-outgrown-buffer-and-aborts.addendum.md) | `cyrius:docs/development/issues/2026-11-11-vec-keeps-outgrown-buffer-and-aborts.md` | the document-size guard in `_bdh_json_open` |
+| L9 | [long exponents](2026-11-17-f64-parse-drops-exponent-digits-past-six.addendum.md) | `cyrius:docs/development/issues/2026-11-17-f64-parse-drops-exponent-digits-past-six.md` | the pre-pass's `_bdh_json_big_exp` |
+| — | [bayan's unicode tables in every binary](2026-10-31-bundle-carries-unicode-tables-into-every-binary.addendum.md) | `bayan:docs/development/issues/2026-10-31-bundle-carries-unicode-tables-into-every-binary.md` | none: a measured cost (port-parity.md §4d) |
+
+Re-checked before drafting: each owning issue is open at cyrius 6.7.18 (bayan 1.11.1) and has no bodh section yet.

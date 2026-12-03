@@ -33,9 +33,7 @@ MILESTONE = {
     "integration": "M6",
 }
 RETIRED = {}
-DEFERRED = {
-    "error::test_error_serde_roundtrip": "M1 part 3b (it reads the document back; the writer is part 3a's)",
-}
+DEFERRED = {}
 
 TEST = re.compile(r"#\[test\]\s*(?:#\[[^\]]*\]\s*)*fn\s+(\w+)")
 

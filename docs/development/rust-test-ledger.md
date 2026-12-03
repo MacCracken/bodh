@@ -4,7 +4,7 @@
 > (`rust-old/`), and where 2.0 carries it.
 
 1.1.0 has **422** tests: the `#[test]`s of `rust-old/src` and `rust-old/tests`, and the crate docs'
-doc tests. **11** are carried over as test groups named `<module>::<Rust name>`, **0** retired, **1** deferred to a named later part, and **410** are due with their modules' milestones. Beyond them, every value 1.1.0 computes is a
+doc tests. **12** are carried over as test groups named `<module>::<Rust name>`, **0** retired, **0** deferred to a named later part, and **410** are due with their modules' milestones. Beyond them, every value 1.1.0 computes is a
 golden row replayed against the port (`tests/parity.tcyr`), so the carried tests are a second, independent
 check.
 
@@ -17,7 +17,7 @@ check.
 | `decision` | 24 | 0 | 0 | 0 | 24 (M2) |
 | `development` | 11 | 0 | 0 | 0 | 11 (M5) |
 | `emotion` | 30 | 0 | 0 | 0 | 30 (M5) |
-| `error` | 8 | 7 | 0 | 1 | 0 |
+| `error` | 8 | 8 | 0 | 0 | 0 |
 | `irt` | 23 | 0 | 0 | 0 | 23 (M2) |
 | `learning` | 18 | 0 | 0 | 0 | 18 (M2) |
 | `math` | 4 | 4 | 0 | 0 | 0 |
@@ -30,7 +30,3 @@ check.
 | `stress` | 24 | 0 | 0 | 0 | 24 (M5) |
 | `integration` | 31 | 0 | 0 | 0 | 31 (M6) |
 | `lib` | 1 | 0 | 0 | 0 | 1 (M6) |
-
-## Retired and deferred
-
-- `error::test_error_serde_roundtrip`: deferred, M1 part 3b (it reads the document back; the writer is part 3a's)

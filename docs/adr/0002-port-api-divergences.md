@@ -33,6 +33,7 @@ plan's §4.3 is the working copy; this ADR is the record.
 | 13 | Cargo features `std`, `full`, `logging`, `hisab`, `pramana`; the `no_std` + `libm` build | one `[lib]` bundle with dead-code elimination (plan D13) | — |
 | 14 | derived `Debug` | not carried; enum names from `bdh_<enum>_name(v)` (plan D11) | A on the names |
 | 15 | Rust's module namespaces (`memory::encoding_strength` and `ProcessingLevel::encoding_strength`; `from_age` and `typical_age_range` on both stage enums) | one global namespace with the `bdh` prefix. Free functions are `bdh_<fn>`. Struct methods are `impl Bdh<Type>` methods, mangled `Bdh<Type>_<method>`. Enum methods are free functions `bdh_<enum>_<method>`. Members are `BDH_<ENUM>_<VARIANT>` (plan D9, §8.4; confirmed by M0 probe P1) | the surface-parity map |
+| 16 | serde_json reads a document whose skipped members hold a duplicate key, nesting past 128 levels, or a lone surrogate escape (serde_json checks a member it ignores for syntax only) | refused whole, `BDH_ERR_DESERIALIZE`: the readers run on bayan's tree, and bayan refuses all three anywhere in a document (pramana's ADR 007 row 16). A member the type reads is refused by both; the f64 and f32 reads are serde_json's with `float_roundtrip`, correctly rounded (ADR 0004) | A: the golden row keeps serde_json's value, its note naming this row; the harness accepts the port's refusal there and nowhere else |
 
 ## Consequences
 

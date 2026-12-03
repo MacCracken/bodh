@@ -1,8 +1,48 @@
-# json.bcyr — the cost of serde_json's text (M1 part 3a): an f64 through src/fmtf.cyr's printer, an f32 through
-# src/fmtf32.cyr's, a usize, and a two-field struct. Cyrius only: 1.1.0 benched no serde path. One cleared builder
-# serves every write, so the loops measure the printers, not the heap.
+# json.bcyr — the cost of serde_json's text and of reading it (M1 parts 3a and 3b). Writing: an f64 through
+# src/fmtf.cyr's printer, an f32 through src/fmtf32.cyr's, a usize, and a two-field struct; one cleared builder serves
+# every write, so the loops measure the printers, not the heap. Reading: a whole document each time (the pre-pass,
+# bayan's tree in a pool arena, the reader, the close): an f64, an f32 by the plain path and by the midpoint step,
+# BodhError's document, and a four-field struct. Cyrius only: 1.1.0 benched no serde path.
 
 include "tests/lib.cyr"
+
+# The root as an f64.
+#must_use
+fn bj_cb_f64(doc, out): i64 { return _bdh_json_f64(_bdh_json_root(doc), out); }
+
+# The root as an f32.
+#must_use
+fn bj_cb_f32(doc, out): i64 { return _bdh_json_f32(doc, _bdh_json_root(doc), out); }
+
+# {a: f64, b: f32, n: usize, v: Vec<f64>} into out (a, b's 4 bytes, n, then v's at most 8 elements).
+#must_use
+fn bj_cb_struct(doc, out): i64 {
+    var names[32];
+    store64(&names, "a");
+    store64(&names + 8, "b");
+    store64(&names + 16, "n");
+    store64(&names + 24, "v");
+    var sl[32];
+    var e = _bdh_json_struct(_bdh_json_root(doc), &names, 4, &sl);
+    if (e != BDH_ERR_NONE) { return e; }
+    e = _bdh_json_f64(load64(&sl), out);
+    if (e == BDH_ERR_NONE) { e = _bdh_json_f32(doc, load64(&sl + 8), out + 8); }
+    if (e == BDH_ERR_NONE) { e = _bdh_json_u64(load64(&sl + 16), out + 16); }
+    if (e == BDH_ERR_NONE) { e = _bdh_json_vec_f64(load64(&sl + 24), out + 24, 8); }
+    return e;
+}
+
+# Reads the C string doc with fp, n times, as one bench row.
+fn bj_read(label, doc, fp, out, n): i64 {
+    var len = strlen(doc);
+    var sink = 0;
+    var b = bench_new(label);
+    bench_batch_start(b);
+    for (var i = 0; i < n; i = i + 1) { sink = sink + _bdh_json_decode(doc, len, fp, out) + load64(out); }
+    bench_batch_stop(b, n);
+    bench_report(b);
+    return sink;
+}
 
 # Runs the rows below, each 10^5 writes.
 fn main(): i64 {
@@ -55,6 +95,23 @@ fn main(): i64 {
     }
     bench_batch_stop(b4, n);
     bench_report(b4);
+    var out = alloc(128);
+    sink = sink + bj_read("read an f64 (\"0.30000000000000004\")", "0.30000000000000004", &bj_cb_f64, out, n);
+    sink = sink + bj_read("read an f32 (\"0.7\")", "0.7", &bj_cb_f32, out, n);
+    sink = sink + bj_read("read an f32 at a midpoint (16777217.0…01: the decimal compare)",
+      "16777217.0000000000000000000001", &bj_cb_f32, out, n);
+    var doc = "{\"a\":0.5,\"b\":0.25,\"n\":7,\"v\":[1.5,10.0,0.25]}";
+    sink = sink + bj_read("read a four-field struct ({a, b, n, v})", doc, &bj_cb_struct, out, n);
+    var ed = "{\"ComputationError\":\"overflow\"}";
+    var edn = strlen(ed);
+    var be = bench_new("bdh_err_from_json ({\"ComputationError\":\"overflow\"})");
+    bench_batch_start(be);
+    for (var q = 0; q < n; q = q + 1) {
+        var et, ev = bdh_err_from_json(ed, edn);
+        sink = sink + et + ev;
+    }
+    bench_batch_stop(be, n);
+    bench_report(be);
     if (sink == 7) { println("sink"); }
     return 0;
 }

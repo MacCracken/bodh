@@ -4,11 +4,15 @@
 # Do not edit -- rebuild with: cyrius distlib
 
 # Requires (compile-verified; the leaves of dist/bodh.deps):
+include "lib/vec.cyr"
 include "lib/atomic.cyr"
 include "lib/freelist.cyr"
 include "lib/string.cyr"
 include "lib/str.cyr"
 include "lib/alloc.cyr"
+include "lib/bayan.cyr"
+include "lib/fnptr.cyr"
+include "lib/result.cyr"
 
 # --- constants.cyr ---
 
@@ -4695,11 +4699,46 @@ fn _bdh_fmt_f32_json(sb, x: f32) {
 # **The error codec** (ADR 0002 row 9): `bdh_err_to_json` writes a code as 1.1.0's BodhError with an empty message,
 # `{"InvalidParameter":""}`, which a Rust 1.x consumer reads as InvalidParameter("").
 #
-# **Reading** arrives in M1 part 3b: bayan's value tree under serde's derive rules, f32 numbers read straight to
-# binary32 (ledger L3b), and `bdh_err_from_json`.
+# **Reading** (M1 part 3b; pramana 2.0.1's src/json.cyr §1–3, renamed). A type's reader takes a document the way
+# 1.1.0's serde derive does, through serde_json 1.0.154 with `float_roundtrip` (ADR 0004):
+# 1. **The pre-pass** (`_bdh_json_lift`) rewrites the text so that bayan's tree reads every number as serde_json does,
+#    and refuses a raw control byte in a string, as serde_json does anywhere (ledgers L7 and L9).
+# 2. **The tree.** bayan parses the rewritten text into an arena: a bump allocator over a work-table pool claim. The
+#    claim starts at 24 times the text and doubles while bayan runs out. The document keeps the rewritten text too,
+#    for the f32 reader. Nothing of a document outlives `_bdh_json_close`, and `_bdh_json_decode` closes on every path.
+# 3. **The readers** take values from the tree with serde's rules for each Rust type bodh 1.1.0's types hold:
+#    - an f64: any JSON number, correctly rounded, refusing one past f64's range (serde_json's "number out of range");
+#    - an f32: any JSON number rounded to f32 once, refusing one past f32's range (ledger L3b);
+#    - a usize: a JSON integer from 0 to 2^64 − 1; a float refuses, even `1.0` or `-0`;
+#    - a String (BodhError's message): a JSON string whose bytes are UTF-8;
+#    - a Vec<f64>: a JSON array of f64s;
+#    - `null` is none of them (1.1.0 has no Option field);
+#    - a struct: serde derive's rules (`_bdh_json_struct`);
+#    - an enum: externally tagged, a unit variant (`_bdh_json_unit_variant`) or a newtype variant
+#      (`_bdh_json_newtype_variant`), the only two forms 1.1.0's enums take.
+# Every serde_json refusal is BDH_ERR_DESERIALIZE. Memory that can't be had is BDH_ERR_OUT_OF_MEMORY, and a caller's
+# own bad argument (a null buffer, one too small) is BDH_ERR_INVALID_PARAMETER. Where bayan refuses a whole document
+# that serde_json reads (a duplicate key, nesting past 128 levels, a lone surrogate escape, in a member serde_json
+# skips), the reader refuses it too (ADR 0002 row 16).
+#
+# **The error codec** reads back too: `bdh_err_from_json` reads a 1.x BodhError document to its code, the message
+# read (it must be a string of UTF-8) and dropped (ADR 0002 row 9).
 # UPSTREAM(L6): cyrius:docs/development/issues/2026-11-13-str-builder-grow-never-frees-the-outgrown-buffer.md
 #   (pramana's L14) the reservation before the printers' str_builder_putc / _add_cstr / _add_int goes once they have
 #   non-aborting forms; parity: the json rows
+# UPSTREAM(L7): bayan:docs/development/issues/2026-11-09-json-integer-above-i64-max-refuses-the-document.md
+#   (pramana's L11; with -0 and raw control bytes) the pre-pass goes once bayan's tree has a u64 node, a signed zero
+#   and strict strings; parity: the json::read rows
+# UPSTREAM(L8): cyrius:docs/development/issues/2026-11-11-vec-keeps-outgrown-buffer-and-aborts.md
+#   (pramana's L13) the document-size guard in _bdh_json_open goes once vec_push_a returns -1 past VEC_CAP_MAX;
+#   parity: the json::read rows
+# UPSTREAM(L9): cyrius:docs/development/issues/2026-11-17-f64-parse-drops-exponent-digits-past-six.md
+#   (pramana's L16) the pre-pass's exponent rewrite (`_bdh_json_big_exp`) goes once the parser takes any exponent;
+#   parity: the json::read rows
+# UPSTREAM(L3b): cyrius:docs/development/issues/2026-11-12-no-f32-decimal-parse.md and
+#   bayan:docs/development/issues/2026-11-12-json-tree-number-keeps-no-source-text.md (pravash's L15) the f32
+#   reader's midpoint step goes once the stdlib parses a decimal to f32 and a number node keeps its span; parity: the
+#   json::read::f32 rows
 
 # ── the writers ─────────────────────────────────────────────────────────────────────────────────
 
@@ -4811,6 +4850,948 @@ fn _bdh_json_w_newtype_open(sb, name: cstring): i64 {
     return _bdh_json_w_key(sb, name, 1);
 }
 
+# ── reading: the pre-pass ───────────────────────────────────────────────────────────────────────
+
+# 1 when the n digits at p (no leading zero) are at most the decimal `bound`'s.
+#must_use
+fn _bdh_json_digits_le(p, n, bound: cstring): i64 {
+    var bn = strlen(bound);
+    if (n < bn) { return 1; }
+    if (n > bn) { return 0; }
+    var i = 0;
+    while (i < n) {
+        var a = load8(p + i);
+        var b = load8(bound + i);
+        if (a < b) { return 1; }
+        if (a > b) { return 0; }
+        i = i + 1;
+    }
+    return 1;
+}
+
+# STAND-IN (ledger L7) for three gaps in bayan's tree: it refuses an integer at or above 2^63, reads `-0` as +0, and
+# accepts a raw control byte in a string. Rewrites src[0, n) into dst[0, cap):
+# - a negative integer, `-0` included, becomes a float (`-1.0`, `-0.0`): serde_json reads `-0` as −0.0, refuses any
+#   negative for a u64, and reads the same value for an f64;
+# - an integer in 2^63 … 2^64 − 1 becomes the negative integer with its bits, −(2^64 − v), which nothing else now
+#   yields, so a u64 reader takes it back exactly and an f64 reader rounds it as unsigned;
+# - a larger integer becomes a float, which an f64 reader takes correctly rounded and a u64 reader refuses;
+# - a raw byte below 0x20 in a string refuses the document. UTF-8 is not checked here: serde_json checks a string it
+#   reads and skips one it ignores, so the readers check theirs.
+# Anything else is copied as it is, for bayan to judge. Returns the new length, −1 for a refusal, or −2 when cap is
+# below 2n + 32. That bound always suffices, so it is checked once: a number grows by at most 2 bytes, and every
+# number but the last is followed by a byte that is no number's, so the text grows to at most 2n + 1.
+#must_use
+fn _bdh_json_lift(src, n, dst, cap): i64 {
+    if (n < 0 || cap < 2 * n + 32) { return 0 - 2; }
+    var i = 0;
+    var o = 0;
+    while (i < n) {
+        var c = load8(src + i);
+        if (c == 34) {
+            store8(dst + o, c);
+            o = o + 1;
+            i = i + 1;
+            while (i < n) {
+                var s = load8(src + i);
+                if (s < 32) { return 0 - 1; }
+                store8(dst + o, s);
+                o = o + 1;
+                i = i + 1;
+                if (s == 34) { break; }
+                if (s == 92 && i < n) {
+                    var e = load8(src + i);
+                    if (e < 32) { return 0 - 1; }
+                    store8(dst + o, e);
+                    o = o + 1;
+                    i = i + 1;
+                }
+            }
+        } elif (c == 45 || (c >= 48 && c <= 57)) {
+            var st = i;
+            var neg = 0;
+            if (c == 45) {
+                neg = 1;
+                i = i + 1;
+            }
+            var ds = i;
+            while (i < n) {
+                var d = load8(src + i);
+                if (d < 48 || d > 57) { break; }
+                i = i + 1;
+            }
+            var de = i;
+            var other = 0;
+            while (i < n) {
+                var x = load8(src + i);
+                if ((x < 48 || x > 57) && x != 46 && x != 101 && x != 69 && x != 43 && x != 45) { break; }
+                other = 1;
+                i = i + 1;
+            }
+            var len = i - st;
+            var nd = de - ds;
+            var plain = 1;                       # a well-formed integer: digits only, no leading zero
+            if (other == 1 || nd == 0) { plain = 0; }
+            if (nd > 1 && load8(src + ds) == 48) { plain = 0; }
+            memcpy(dst + o, src + st, len);
+            if (plain == 1 && neg == 1) {
+                store8(dst + o + len, 46);
+                store8(dst + o + len + 1, 48);
+                o = o + len + 2;
+            } elif (plain == 1 && nd >= 19 && _bdh_json_digits_le(src + ds, nd, "9223372036854775807") == 0) {
+                if (_bdh_json_digits_le(src + ds, nd, "18446744073709551615") == 1) {
+                    o = o + _bdh_json_neg_complement(src + ds, nd, dst + o);
+                } else {
+                    store8(dst + o + len, 46);
+                    store8(dst + o + len + 1, 48);
+                    o = o + len + 2;
+                }
+            } else {
+                var w = 0 - 1;
+                if (plain == 0) { w = _bdh_json_big_exp(src + st, len, dst + o); }   # ledger L9
+                if (w >= 0) { o = o + w; } else { o = o + len; }
+            }
+        } else {
+            store8(dst + o, c);
+            o = o + 1;
+            i = i + 1;
+        }
+    }
+    return o;
+}
+
+# STAND-IN (ledger L9): the stdlib's `_f64_parse_n` (under bayan's float reader) stops adding exponent digits once
+# the exponent reaches 100000, so an exponent of 7 or more significant digits is cut to its first 6: "0." + 999,700
+# zeros + "1e1000000", exactly 1e299, read as 0.0 (pramana 2.0.1's audit). serde_json reads it exactly. Until the
+# parser takes any exponent, the pre-pass rewrites such a token to the same value with a small exponent.
+# For the number token t[0, n) (JSON's grammar: −?int(.frac)?[eE][+−]?exp) whose exponent has 7 or more significant
+# digits: writes the same value at out, its significant digits d₀.d₁… and the exponent of d₀, and returns the bytes
+# written (never more than n). Past 10^400 it writes ±1e400 (bayan's ±∞: a reader refuses it, as serde_json's "number
+# out of range"), below 10^-400 a signed zero (serde_json's 0.0 or −0.0); an all-zero mantissa is a signed zero too.
+# −1 for any other token, which is copied as it is.
+#must_use
+fn _bdh_json_big_exp(t, n, out): i64 {
+    var i = 0;
+    var neg = 0;
+    if (i < n && load8(t + i) == 45) {
+        neg = 1;
+        i = i + 1;
+    }
+    var ip = i;
+    while (i < n && load8(t + i) >= 48 && load8(t + i) <= 57) { i = i + 1; }
+    var ni = i - ip;
+    if (ni == 0 || (ni > 1 && load8(t + ip) == 48)) { return 0 - 1; }
+    var fp = i;
+    var nf = 0;
+    if (i < n && load8(t + i) == 46) {
+        i = i + 1;
+        fp = i;
+        while (i < n && load8(t + i) >= 48 && load8(t + i) <= 57) { i = i + 1; }
+        nf = i - fp;
+        if (nf == 0) { return 0 - 1; }
+    }
+    if (i >= n || (load8(t + i) != 101 && load8(t + i) != 69)) { return 0 - 1; }
+    i = i + 1;
+    var eneg = 0;
+    if (i < n && (load8(t + i) == 43 || load8(t + i) == 45)) {
+        if (load8(t + i) == 45) { eneg = 1; }
+        i = i + 1;
+    }
+    var xp = i;
+    while (i < n && load8(t + i) >= 48 && load8(t + i) <= 57) { i = i + 1; }
+    if (i != n || i == xp) { return 0 - 1; }
+    while (xp < n - 1 && load8(t + xp) == 48) { xp = xp + 1; }    # the exponent's leading zeros
+    var nx = n - xp;
+    if (nx < 7) { return 0 - 1; }                                 # 6 digits or fewer: the parser reads them exactly
+    # The mantissa's digits run int then frac; digit j is worth 10^(ni − 1 − j). f is the first nonzero, z the last.
+    var nd = ni + nf;
+    var f = 0 - 1;
+    var z = 0 - 1;
+    for (var j = 0; j < nd; j = j + 1) {
+        var dj = 0;
+        if (j < ni) { dj = load8(t + ip + j); } else { dj = load8(t + fp + j - ni); }
+        if (dj != 48) {
+            if (f < 0) { f = j; }
+            z = j;
+        }
+    }
+    var o = 0;
+    if (neg == 1) {
+        store8(out, 45);
+        o = 1;
+    }
+    var e = 0;                                                    # the exponent, saturated far past ±400 + n
+    var big = 0;
+    if (nx > 18) { big = 1; }
+    if (big == 0) {
+        for (var k = xp; k < n; k = k + 1) { e = e * 10 + load8(t + k) - 48; }
+        if (eneg == 1) { e = 0 - e; }
+    }
+    var eff = 0;
+    if (f >= 0 && big == 0) { eff = e + (ni - 1 - f); }
+    if (f < 0 || (big == 1 && eneg == 1) || (big == 0 && eff < 0 - 400)) {
+        store8(out + o, 48);                                      # a signed zero: 0.0 or -0.0
+        store8(out + o + 1, 46);
+        store8(out + o + 2, 48);
+        return o + 3;
+    }
+    if (big == 1 || eff > 400) {
+        store8(out + o, 49);                                      # ±1e400: bayan's ±∞
+        store8(out + o + 1, 101);
+        store8(out + o + 2, 52);
+        store8(out + o + 3, 48);
+        store8(out + o + 4, 48);
+        return o + 5;
+    }
+    for (var q = f; q <= z; q = q + 1) {
+        var dq = 0;
+        if (q < ni) { dq = load8(t + ip + q); } else { dq = load8(t + fp + q - ni); }
+        store8(out + o, dq);
+        o = o + 1;
+        if (q == f && z > f) {
+            store8(out + o, 46);
+            o = o + 1;
+        }
+    }
+    store8(out + o, 101);
+    o = o + 1;
+    if (eff < 0) {
+        store8(out + o, 45);
+        o = o + 1;
+        eff = 0 - eff;
+    }
+    if (eff >= 100) {
+        store8(out + o, 48 + eff / 100);
+        o = o + 1;
+    }
+    if (eff >= 10) {
+        store8(out + o, 48 + (eff / 10) % 10);
+        o = o + 1;
+    }
+    store8(out + o, 48 + eff % 10);
+    return o + 1;
+}
+
+# Writes `-` and the decimal of 2^64 − v at out, for the 19 or 20 digits of v in [2^63, 2^64): the negative integer
+# with v's bits, by decimal subtraction (no division). Returns the bytes written.
+#must_use
+fn _bdh_json_neg_complement(p, nd, out): i64 {
+    var t[24];
+    var two64 = "18446744073709551616";
+    var borrow = 0;
+    var k = 19;
+    while (k >= 0) {
+        var a = load8(two64 + k) - 48;
+        var b = 0;
+        var at = k - (20 - nd);
+        if (at >= 0) { b = load8(p + at) - 48; }
+        var d = a - b - borrow;
+        borrow = 0;
+        if (d < 0) {
+            d = d + 10;
+            borrow = 1;
+        }
+        store8(&t + k, 48 + d);
+        k = k - 1;
+    }
+    var z = 0;
+    while (z < 19 && load8(&t + z) == 48) { z = z + 1; }
+    store8(out, 45);
+    memcpy(out + 1, &t + z, 20 - z);
+    return 21 - z;
+}
+
+# ── reading: the document ───────────────────────────────────────────────────────────────────────
+
+# A document's state, in the caller's storage: the root node (8 bytes), the arena and its pool slot (16), the arena's
+# Allocator (40) and its bump state (32), then the rewritten text, its length and its pool slot (24), which the f32
+# reader takes a number's decimal from (ledger L3b).
+const _BDH_JSON_DOC_SIZE = 120;
+
+# The arena starts at this many bytes per byte of rewritten text, plus _BDH_JSON_ARENA_PAD, and doubles up to
+# _BDH_JSON_ARENA_LIMIT per byte (plus 64 KiB). A tree is at most 88 times its text (pramana measured it: an empty
+# container costs 176 bytes for its 2), so the doubling stops by 128 times.
+const _BDH_JSON_ARENA_FACTOR = 24;
+const _BDH_JSON_ARENA_PAD = 4096;
+const _BDH_JSON_ARENA_LIMIT = 128;
+
+# Parses text[0, n) into the document `doc` (_BDH_JSON_DOC_SIZE bytes, the caller's): BDH_ERR_NONE with the tree at
+# `_bdh_json_root(doc)`, or an error code. Close it with `_bdh_json_close(doc)` either way. The document holds two
+# work-table claims until then: the tree's arena and the rewritten text.
+#must_use
+fn _bdh_json_open(doc, text, n): i64 {
+    if (doc == 0) { return BDH_ERR_INVALID_PARAMETER; }
+    store64(doc, 0);
+    store64(doc + 8, 0);
+    store64(doc + 16, 0 - 1);
+    store64(doc + 96, 0);
+    store64(doc + 104, 0);
+    store64(doc + 112, 0 - 1);
+    if (n < 0 || (text == 0 && n > 0)) { return BDH_ERR_INVALID_PARAMETER; }
+    # STAND-IN (ledger L8): vec_push_a ends the process when a vec of capacity c would double past VEC_CAP_MAX, and an
+    # array holds at most (n + 1) / 2 elements. A vec starts at 16 and doubles, so it can hold the largest 16·2^k ≤
+    # VEC_CAP_MAX elements (the default, 2^28: 512 MiB of document); a longer document is refused before bayan sees it.
+    var cmax = 16;
+    while (cmax <= VEC_CAP_MAX / 2) { cmax = cmax * 2; }
+    var nmax = _bdh_sz_mul(2, cmax);
+    if (nmax > 0 && n > nmax - 1) { return BDH_ERR_OUT_OF_MEMORY; }
+    var lcap = 2 * n + 32;
+    var lb, ls = _bdh_scratch_take(lcap);
+    if (lb == 0) { return BDH_ERR_OUT_OF_MEMORY; }
+    var m = _bdh_json_lift(text, n, lb, lcap);
+    if (m < 0) {
+        _bdh_scratch_give(lb, ls);
+        if (m == 0 - 1) { return BDH_ERR_DESERIALIZE; }
+        return BDH_ERR_OUT_OF_MEMORY;
+    }
+    store64(doc + 96, lb);
+    store64(doc + 104, m);
+    store64(doc + 112, ls);
+    var cap = _BDH_JSON_ARENA_FACTOR * m + _BDH_JSON_ARENA_PAD;
+    var limit = _BDH_JSON_ARENA_LIMIT * m + 65536;
+    var ps[_JP_STATE_SIZE];
+    while (1 == 1) {
+        var ab, asl = _bdh_scratch_take(cap);
+        if (ab == 0) { return BDH_ERR_OUT_OF_MEMORY; }
+        _bdh_bump_allocator(doc + 24, doc + 64, ab, cap);
+        var v = bayan_json_v_parse_ctx_a(doc + 24, &ps, lb, m);
+        if (v != 0) {
+            store64(doc, v);
+            store64(doc + 8, ab);
+            store64(doc + 16, asl);
+            return BDH_ERR_NONE;
+        }
+        var refused = _bdh_bump_refused(doc + 64);
+        _bdh_scratch_give(ab, asl);
+        if (refused == 0) { return BDH_ERR_DESERIALIZE; }
+        if (cap >= limit) { return BDH_ERR_OUT_OF_MEMORY; }
+        cap = 2 * cap;
+    }
+    return BDH_ERR_OUT_OF_MEMORY;
+}
+
+# The root node of an open document, or 0.
+#must_use
+fn _bdh_json_root(doc): i64 {
+    if (doc == 0) { return 0; }
+    return load64(doc);
+}
+
+# Releases what an open document holds. Safe after a failed open, and twice.
+fn _bdh_json_close(doc): i64 {
+    if (doc == 0) { return 0; }
+    var slot = load64(doc + 16);
+    if (slot != 0 - 1) { _bdh_scratch_give(load64(doc + 8), slot); }
+    var tslot = load64(doc + 112);
+    if (tslot != 0 - 1) { _bdh_scratch_give(load64(doc + 96), tslot); }
+    store64(doc, 0);
+    store64(doc + 8, 0);
+    store64(doc + 16, 0 - 1);
+    store64(doc + 96, 0);
+    store64(doc + 104, 0);
+    store64(doc + 112, 0 - 1);
+    return 0;
+}
+
+# Decodes text[0, n): opens it, calls `fp(doc, ctx)` (a type's reader, returning an error code; it takes the tree from
+# `_bdh_json_root(doc)`), and closes it on every path. Returns the open's error or the reader's.
+#must_use
+fn _bdh_json_decode(text, n, fp, ctx): i64 {
+    if (fp == 0) { return BDH_ERR_INVALID_PARAMETER; }
+    var doc[_BDH_JSON_DOC_SIZE];
+    var e = _bdh_json_open(&doc, text, n);
+    if (e != BDH_ERR_NONE) {
+        _bdh_json_close(&doc);
+        return e;
+    }
+    var r = fncall2(fp, &doc, ctx);
+    _bdh_json_close(&doc);
+    return r;
+}
+
+# ── reading: the values ─────────────────────────────────────────────────────────────────────────
+
+# An f64 field: any JSON number into out (its bits). An integer converts as Rust's `u64 as f64` does: the pre-pass
+# leaves only u64 bit patterns, so a negative word is its value plus 2^64.
+#must_use
+fn _bdh_json_f64(v, out): i64 {
+    if (out == 0) { return BDH_ERR_INVALID_PARAMETER; }
+    if (v == 0) { return BDH_ERR_DESERIALIZE; }
+    var t = bayan_json_v_tag(v);
+    if (t == JTAG_FLOAT) {
+        var b = bayan_json_v_float(v);
+        if (((b >> 52) & 0x7FF) == 0x7FF) { return BDH_ERR_DESERIALIZE; }   # serde_json's "number out of range"
+        store64(out, b);
+        return BDH_ERR_NONE;
+    }
+    if (t == JTAG_INT) {
+        var x: f64 = _bdh_u64_to_f64(bayan_json_v_int(v));
+        store64(out, x);
+        return BDH_ERR_NONE;
+    }
+    return BDH_ERR_DESERIALIZE;
+}
+
+# A usize field: a JSON integer from 0 to 2^64 − 1, into out (the word). A float refuses, even `1.0` or `-0`.
+#must_use
+fn _bdh_json_u64(v, out): i64 {
+    if (out == 0) { return BDH_ERR_INVALID_PARAMETER; }
+    if (v == 0 || bayan_json_v_tag(v) != JTAG_INT) { return BDH_ERR_DESERIALIZE; }
+    store64(out, bayan_json_v_int(v));
+    return BDH_ERR_NONE;
+}
+
+# 1 when the next k bytes after p[i] are continuation bytes, the first in [lo, hi].
+#must_use
+fn _bdh_json_utf8_cont(p, i, n, k, lo, hi): i64 {
+    if (i + k >= n) { return 0; }
+    var c1 = load8(p + i + 1);
+    if (c1 < lo || c1 > hi) { return 0; }
+    var j = 2;
+    while (j <= k) {
+        var c = load8(p + i + j);
+        if (c < 0x80 || c > 0xBF) { return 0; }
+        j = j + 1;
+    }
+    return 1;
+}
+
+# 1 when p[0, n) is UTF-8: no overlong form, no surrogate, nothing past U+10FFFF (Rust's `str::from_utf8`).
+#must_use
+fn _bdh_json_utf8(p, n): i64 {
+    var i = 0;
+    while (i < n) {
+        var c = load8(p + i);
+        var k = 0 - 1;
+        var lo = 0x80;
+        var hi = 0xBF;
+        if (c < 0x80) {
+            k = 0;
+        } elif (c >= 0xC2 && c <= 0xDF) {
+            k = 1;
+        } elif (c == 0xE0) {
+            k = 2;
+            lo = 0xA0;
+        } elif ((c >= 0xE1 && c <= 0xEC) || c == 0xEE || c == 0xEF) {
+            k = 2;
+        } elif (c == 0xED) {
+            k = 2;
+            hi = 0x9F;
+        } elif (c == 0xF0) {
+            k = 3;
+            lo = 0x90;
+        } elif (c >= 0xF1 && c <= 0xF3) {
+            k = 3;
+        } elif (c == 0xF4) {
+            k = 3;
+            hi = 0x8F;
+        }
+        if (k < 0) { return 0; }
+        if (k > 0 && _bdh_json_utf8_cont(p, i, n, k, lo, hi) == 0) { return 0; }
+        i = i + k + 1;
+    }
+    return 1;
+}
+
+# A String field (BodhError's message): out gets the decoded bytes' pointer and their length (16 bytes). serde_json
+# checks a string it reads for UTF-8 (and skips one it ignores unchecked), so a string of other bytes refuses. The
+# bytes belong to the document's arena: copy them before `_bdh_json_close`.
+#must_use
+fn _bdh_json_str(v, out): i64 {
+    if (out == 0) { return BDH_ERR_INVALID_PARAMETER; }
+    if (v == 0 || bayan_json_v_tag(v) != JTAG_STR) { return BDH_ERR_DESERIALIZE; }
+    var s = bayan_json_v_str(v);
+    var p = str_data(s);
+    var n = str_len(s);
+    if (_bdh_json_utf8(p, n) == 0) { return BDH_ERR_DESERIALIZE; }
+    store64(out, p);
+    store64(out + 8, n);
+    return BDH_ERR_NONE;
+}
+
+# An array's length, or −1 when v is no array.
+#must_use
+fn _bdh_json_arr_len(v): i64 {
+    if (v == 0 || bayan_json_v_tag(v) != JTAG_ARR) { return 0 - 1; }
+    return bayan_json_v_arr_len(v);
+}
+
+# A Vec<f64> field (ChunkHistory's ages) into out[0, len), where cap ≥ len = `_bdh_json_arr_len(v)`: a JSON array of
+# numbers, each read as `_bdh_json_f64` reads one. BDH_ERR_INVALID_PARAMETER when the caller's buffer is too small.
+#must_use
+fn _bdh_json_vec_f64(v, out, cap): i64 {
+    var n = _bdh_json_arr_len(v);
+    if (n < 0) { return BDH_ERR_DESERIALIZE; }
+    if (n > cap || (out == 0 && n > 0)) { return BDH_ERR_INVALID_PARAMETER; }
+    var i = 0;
+    while (i < n) {
+        var e = _bdh_json_f64(bayan_json_v_arr_get(v, i), out + i * 8);
+        if (e != BDH_ERR_NONE) { return e; }
+        i = i + 1;
+    }
+    return BDH_ERR_NONE;
+}
+
+# The index of the decoded key `key` (a Str) among the C strings names[0, n), or −1. Bytes compare exactly, as serde's
+# derived identifiers do.
+#must_use
+fn _bdh_json_name_index(key, names, n): i64 {
+    if (key == 0) { return 0 - 1; }
+    var p = str_data(key);
+    var len = str_len(key);
+    var j = 0;
+    while (j < n) {
+        var name = load64(names + j * 8);
+        if (strlen(name) == len && memeq(p, name, len) == 1) { return j; }
+        j = j + 1;
+    }
+    return 0 - 1;
+}
+
+# A struct, by serde derive's rules: slots[0, nf) get the nodes of the fields named names[0, nf) (C strings, in
+# declaration order).
+# - **The map form,** a JSON object: each member whose key is a field's name fills that field's slot; an unknown
+#   member is skipped, unread; a field named twice refuses, and so does one never named. Every key must be UTF-8:
+#   serde_json parses a struct's keys as strings, the unknown ones too.
+# - **The sequence form,** a JSON array of exactly nf values, in field order.
+# Anything else refuses. The fields' values are the caller's to read, every one before it judges any (serde reports a
+# malformed field before the type's own checks run).
+#must_use
+fn _bdh_json_struct(v, names, nf, slots): i64 {
+    if (names == 0 || slots == 0 || nf <= 0) { return BDH_ERR_INVALID_PARAMETER; }
+    var i = 0;
+    while (i < nf) {
+        store64(slots + i * 8, 0);
+        i = i + 1;
+    }
+    if (v == 0) { return BDH_ERR_DESERIALIZE; }
+    var t = bayan_json_v_tag(v);
+    if (t == JTAG_ARR) {
+        if (bayan_json_v_arr_len(v) != nf) { return BDH_ERR_DESERIALIZE; }
+        i = 0;
+        while (i < nf) {
+            store64(slots + i * 8, bayan_json_v_arr_get(v, i));
+            i = i + 1;
+        }
+        return BDH_ERR_NONE;
+    }
+    if (t != JTAG_OBJ) { return BDH_ERR_DESERIALIZE; }
+    var m = bayan_json_v_obj_len(v);
+    var k = 0;
+    while (k < m) {
+        var key = bayan_json_v_obj_key(v, k);
+        if (key == 0 || _bdh_json_utf8(str_data(key), str_len(key)) == 0) { return BDH_ERR_DESERIALIZE; }
+        var j = _bdh_json_name_index(key, names, nf);
+        if (j >= 0) {
+            if (load64(slots + j * 8) != 0) { return BDH_ERR_DESERIALIZE; }   # bayan refuses it first, today
+            store64(slots + j * 8, bayan_json_v_obj_val(v, k));
+        }
+        k = k + 1;
+    }
+    i = 0;
+    while (i < nf) {
+        if (load64(slots + i * 8) == 0) { return BDH_ERR_DESERIALIZE; }
+        i = i + 1;
+    }
+    return BDH_ERR_NONE;
+}
+
+# An enum's unit variant, externally tagged: the string "Name", or the one-member object {"Name": null}. out gets the
+# variant's index among names[0, n). A variant index, another case, or a second member refuses.
+#must_use
+fn _bdh_json_unit_variant(v, names, n, out): i64 {
+    if (names == 0 || out == 0) { return BDH_ERR_INVALID_PARAMETER; }
+    if (v == 0) { return BDH_ERR_DESERIALIZE; }
+    var t = bayan_json_v_tag(v);
+    var key = 0;
+    if (t == JTAG_STR) {
+        key = bayan_json_v_str(v);
+    } elif (t == JTAG_OBJ) {
+        if (bayan_json_v_obj_len(v) != 1) { return BDH_ERR_DESERIALIZE; }
+        if (bayan_json_v_tag(bayan_json_v_obj_val(v, 0)) != JTAG_NULL) { return BDH_ERR_DESERIALIZE; }
+        key = bayan_json_v_obj_key(v, 0);
+    } else {
+        return BDH_ERR_DESERIALIZE;
+    }
+    var j = _bdh_json_name_index(key, names, n);
+    if (j < 0) { return BDH_ERR_DESERIALIZE; }
+    store64(out, j);
+    return BDH_ERR_NONE;
+}
+
+# An enum's newtype variant, externally tagged: the one-member object {"Name": value}. out gets the variant's index
+# among names[0, n), then the value's node, for the caller to read (16 bytes). The bare string "Name" refuses: serde
+# reads it as a unit variant.
+#must_use
+fn _bdh_json_newtype_variant(v, names, n, out): i64 {
+    if (names == 0 || out == 0) { return BDH_ERR_INVALID_PARAMETER; }
+    if (v == 0 || bayan_json_v_tag(v) != JTAG_OBJ || bayan_json_v_obj_len(v) != 1) { return BDH_ERR_DESERIALIZE; }
+    var j = _bdh_json_name_index(bayan_json_v_obj_key(v, 0), names, n);
+    if (j < 0) { return BDH_ERR_DESERIALIZE; }
+    store64(out, j);
+    store64(out + 8, bayan_json_v_obj_val(v, 0));
+    return BDH_ERR_NONE;
+}
+
+# ── reading: an f32 (ledger L3b) ────────────────────────────────────────────────────────────────
+# serde_json 1.0.154 with `float_roundtrip` (ADR 0004) rounds a decimal read into an f32 field to f32 once (its
+# `f64_from_parts` with `single_precision`), and refuses one that rounds to ±∞ ("number out of range"); a JSON integer
+# reads through `u64 as f32`, one rounding too. bayan's tree holds only the f64 nearest the decimal, and the f32
+# nearest that f64 is the f32 nearest the decimal except when the f64 is exactly the midpoint of two adjacent f32s:
+# every such midpoint is itself an f64, so a decimal and its nearest f64 can't lie on opposite sides of one. There the
+# decimal's own side of the midpoint decides, which the reader takes from the document's rewritten text (the same value
+# as the original's, number for number), finding the number by its position: the tree keeps members and elements in
+# document order. pravash 2.0.0's stand-in (its ledger L15), with the text kept in the document, not in globals.
+
+# The decimal digits the comparison keeps (Go strconv's capacity: an f64 has at most 767 significant digits), and the
+# bignum size in 32-bit limbs, a word each (5,440 bits: the largest product, m·10^1200·2^971, needs 5,011).
+const _BDH_JSON_DEC_CAP = 800;
+const _BDH_JSON_BIG_LIMBS = 170;
+
+# The f32 nearest x, ties to even, as its 32-bit pattern (+∞'s when x rounds past f32::MAX).
+#must_use
+fn _bdh_f32_pat(x: f64): i64 {
+    return f32_from(x);
+}
+
+# The value of the nonnegative f32 pattern fb as f64 bits, +∞'s pattern standing for 2^128 (the successor of
+# f32::MAX that the overflow threshold is the midpoint to).
+#must_use
+fn _bdh_f32_wide(fb): i64 {
+    if (fb == 2139095040) { return 5183643171103440896; }
+    var w: f64 = f32_to(fb);
+    return load64(&w);
+}
+
+# 1 when the finite, nonnegative a is exactly the midpoint of two adjacent f32 values, else 0. The two are f32s, so
+# their sum and its half are exact.
+#must_use
+fn _bdh_f32_is_tie(a: f64): i64 {
+    var fb = _bdh_f32_pat(a);
+    var w: f64 = 0.0;
+    store64(&w, _bdh_f32_wide(fb));
+    if (w == a) { return 0; }
+    var gb = fb + 1;
+    if (w > a) { gb = fb - 1; }
+    if (gb > 2139095040) { return 0; }
+    var g: f64 = 0.0;
+    store64(&g, _bdh_f32_wide(gb));
+    var s: f64 = w + g;
+    var m: f64 = s * 0.5;
+    if (m == a) { return 1; }
+    return 0;
+}
+
+# The f32 nearest a value v, given x, the f64 nearest v (finite), and c, the sign of |v| − |x| (0 unless |x| is an
+# f32 midpoint, `_bdh_f32_is_tie`): its 32-bit pattern, or −1 when v rounds to ±∞.
+#must_use
+fn _bdh_f32_round(x: f64, c): i64 {
+    var xb = load64(&x);
+    var a: f64 = 0.0;
+    store64(&a, xb & 0x7FFFFFFFFFFFFFFF);
+    var fb = _bdh_f32_pat(a);
+    if (c != 0) {
+        var w: f64 = 0.0;
+        store64(&w, _bdh_f32_wide(fb));
+        if (c > 0 && w < a) { fb = fb + 1; }
+        if (c < 0 && w > a) { fb = fb - 1; }
+    }
+    if (fb >= 2139095040) { return 0 - 1; }
+    if (xb < 0) { fb = fb | 2147483648; }
+    return fb;
+}
+
+# a·k + c on the n little-endian 32-bit limbs at a (a word each), 0 ≤ k, c < 2^31: the new limb count, or −1 when it
+# would pass _BDH_JSON_BIG_LIMBS.
+#must_use
+fn _bdh_json_big_madd(a, n, k, c): i64 {
+    var carry = c;
+    for (var i = 0; i < n; i = i + 1) {
+        var t = load64(a + i * 8) * k + carry;
+        store64(a + i * 8, t & 4294967295);
+        carry = t >> 32;
+    }
+    if (carry == 0) { return n; }
+    if (n >= _BDH_JSON_BIG_LIMBS) { return 0 - 1; }
+    store64(a + n * 8, carry);
+    return n + 1;
+}
+
+# The n-limb a times base^e (base 10 or 2, e ≥ 0), in place: the new count, or −1.
+#must_use
+fn _bdh_json_big_mul_pow(a, n, base, e): i64 {
+    var step = 1000000000;
+    var sk = 9;
+    if (base == 2) {
+        step = 1073741824;
+        sk = 30;
+    }
+    while (e >= sk) {
+        n = _bdh_json_big_madd(a, n, step, 0);
+        if (n < 0) { return n; }
+        e = e - sk;
+    }
+    var k = 1;
+    for (var i = 0; i < e; i = i + 1) { k = k * base; }
+    return _bdh_json_big_madd(a, n, k, 0);
+}
+
+# The sign of a − b for the bignums of na and nb limbs.
+#must_use
+fn _bdh_json_big_cmp(a, na, b, nb): i64 {
+    while (na > 0 && load64(a + (na - 1) * 8) == 0) { na = na - 1; }
+    while (nb > 0 && load64(b + (nb - 1) * 8) == 0) { nb = nb - 1; }
+    if (na > nb) { return 1; }
+    if (na < nb) { return 0 - 1; }
+    for (var i = na - 1; i >= 0; i = i - 1) {
+        var x = load64(a + i * 8);
+        var y = load64(b + i * 8);
+        if (x > y) { return 1; }
+        if (x < y) { return 0 - 1; }
+    }
+    return 0;
+}
+
+# The sign of |v| − |x|, exactly, for the JSON number text s[0, n) (value v; bayan has checked its grammar) and a
+# finite, nonzero f64 x: −1, 0 or 1. Digits past _BDH_JSON_DEC_CAP count only as "a nonzero digit follows", which
+# decides every comparison the kept digits leave equal.
+#must_use
+fn _bdh_json_dec_cmp(s, n, x: f64): i64 {
+    var dg[800];
+    var nd = 0;
+    var e = 0;
+    var sticky = 0;
+    var seen = 0;
+    var i = 0;
+    if (n > 0 && load8(s) == 45) { i = 1; }
+    while (i < n && load8(s + i) >= 48 && load8(s + i) <= 57) {
+        var c = load8(s + i) - 48;
+        if (seen == 1 || c != 0) {
+            seen = 1;
+            if (nd < _BDH_JSON_DEC_CAP) {
+                store8(&dg + nd, c);
+                nd = nd + 1;
+            } else {
+                if (c != 0) { sticky = 1; }
+                e = e + 1;
+            }
+        }
+        i = i + 1;
+    }
+    if (i < n && load8(s + i) == 46) {
+        i = i + 1;
+        while (i < n && load8(s + i) >= 48 && load8(s + i) <= 57) {
+            var cf = load8(s + i) - 48;
+            if (seen == 0 && cf == 0) {
+                e = e - 1;
+            } elif (nd < _BDH_JSON_DEC_CAP) {
+                seen = 1;
+                store8(&dg + nd, cf);
+                nd = nd + 1;
+                e = e - 1;
+            } elif (cf != 0) {
+                sticky = 1;
+            }
+            i = i + 1;
+        }
+    }
+    if (i < n && (load8(s + i) == 101 || load8(s + i) == 69)) {
+        i = i + 1;
+        var xneg = 0;
+        if (i < n && load8(s + i) == 45) { xneg = 1; }
+        if (i < n && (load8(s + i) == 45 || load8(s + i) == 43)) { i = i + 1; }
+        var xe = 0;
+        while (i < n && load8(s + i) >= 48 && load8(s + i) <= 57) {
+            if (xe < 100000) { xe = xe * 10 + (load8(s + i) - 48); }
+            i = i + 1;
+        }
+        if (xneg == 1) { xe = 0 - xe; }
+        e = e + xe;
+    }
+    while (nd > 0 && load8(&dg + nd - 1) == 0) {
+        nd = nd - 1;
+        e = e + 1;
+    }
+    if (nd == 0) { return 0 - 1; }
+    # |x| lies in [2^-1074, 2^1024), so a decimal past these orders is decided by its order alone (and the bignums
+    # stay inside _BDH_JSON_BIG_LIMBS).
+    if (e + nd > 400) { return 1; }
+    if (e + nd < (0 - 400)) { return 0 - 1; }
+    # |x| = m·2^q.
+    var bx = load64(&x) & 0x7FFFFFFFFFFFFFFF;
+    var ef = bx >> 52;
+    var m = bx & 4503599627370495;
+    var q = 0 - 1074;
+    if (ef != 0) {
+        m = m | 4503599627370496;
+        q = ef - 1075;
+    }
+    while ((m & 1) == 0) {
+        m = m >> 1;
+        q = q + 1;
+    }
+    var big_a[1360];
+    var big_b[1360];
+    var na = 0;
+    var j = 0;
+    while (j < nd) {
+        var take = nd - j;
+        if (take > 9) { take = 9; }
+        var cv = 0;
+        var k = 1;
+        for (var t = 0; t < take; t = t + 1) {
+            cv = cv * 10 + load8(&dg + j + t);
+            k = k * 10;
+        }
+        na = _bdh_json_big_madd(&big_a, na, k, cv);
+        j = j + take;
+    }
+    store64(&big_b, m & 4294967295);
+    store64(&big_b + 8, m >> 32);
+    var nb = 2;
+    if (e > 0) { na = _bdh_json_big_mul_pow(&big_a, na, 10, e); }
+    if (e < 0) { nb = _bdh_json_big_mul_pow(&big_b, nb, 10, 0 - e); }
+    if (q > 0) { nb = _bdh_json_big_mul_pow(&big_b, nb, 2, q); }
+    if (q < 0 && na >= 0) { na = _bdh_json_big_mul_pow(&big_a, na, 2, 0 - q); }
+    # Unreachable inside the order bounds above; a tie is then kept as the f64's.
+    if (na < 0 || nb < 0) { return 0; }
+    var r = _bdh_json_big_cmp(&big_a, na, &big_b, nb);
+    if (r == 0 && sticky == 1) { return 1; }
+    return r;
+}
+
+# The pre-order position of `node` among the number nodes of the tree v, counted on from *st: 1 when found (the
+# position then in *st), else 0 with *st advanced past v's numbers. Recursion is bounded by bayan's nesting cap (128).
+#must_use
+fn _bdh_json_num_pos(v, node, st): i64 {
+    if (v == node) { return 1; }
+    var tag = bayan_json_v_tag(v);
+    if (tag == JTAG_INT || tag == JTAG_FLOAT) {
+        store64(st, load64(st) + 1);
+        return 0;
+    }
+    if (tag == JTAG_ARR) {
+        var na = bayan_json_v_arr_len(v);
+        for (var i = 0; i < na; i = i + 1) {
+            if (_bdh_json_num_pos(bayan_json_v_arr_get(v, i), node, st) == 1) { return 1; }
+        }
+    }
+    if (tag == JTAG_OBJ) {
+        var no = bayan_json_v_obj_len(v);
+        for (var k = 0; k < no; k = k + 1) {
+            if (_bdh_json_num_pos(bayan_json_v_obj_val(v, k), node, st) == 1) { return 1; }
+        }
+    }
+    return 0;
+}
+
+# 1 when b can continue a JSON number (a digit, `.`, `e`, `E`, `+` or `-`).
+#must_use
+fn _bdh_json_num_byte(b): i64 {
+    if (b >= 48 && b <= 57) { return 1; }
+    if (b == 46 || b == 101 || b == 69 || b == 43 || b == 45) { return 1; }
+    return 0;
+}
+
+# The rewritten text of the number node v of the open document doc: (pointer, length), or (0, 0) when v is not a
+# number node of its tree. The k-th number of the tree in pre-order is the k-th number token of the text: the scan
+# skips strings (with their escapes), so only numbers start with `-` or a digit.
+fn _bdh_json_num_text(doc, v): (i64, i64) {
+    if (v == 0 || doc == 0) { return (0, 0); }
+    var tag = bayan_json_v_tag(v);
+    if (tag != JTAG_INT && tag != JTAG_FLOAT) { return (0, 0); }
+    var st[8];
+    store64(&st, 0);
+    var root = load64(doc);
+    if (root == 0 || _bdh_json_num_pos(root, v, &st) == 0) { return (0, 0); }
+    var want = load64(&st);
+    var s = load64(doc + 96);
+    var n = load64(doc + 104);
+    var k = 0;
+    var i = 0;
+    while (i < n) {
+        var c = load8(s + i);
+        if (c == 34) {
+            i = i + 1;
+            var open = 1;
+            while (i < n && open == 1) {
+                var d = load8(s + i);
+                if (d == 92) {
+                    i = i + 2;
+                } else {
+                    if (d == 34) { open = 0; }
+                    i = i + 1;
+                }
+            }
+        } elif (c == 45 || (c >= 48 && c <= 57)) {
+            var start = i;
+            i = i + 1;
+            while (i < n && _bdh_json_num_byte(load8(s + i)) == 1) { i = i + 1; }
+            if (k == want) { return (s + start, i - start); }
+            k = k + 1;
+        } else {
+            i = i + 1;
+        }
+    }
+    return (0, 0);
+}
+
+# The u64 word n (read unsigned) as Rust's `u64 as f32` rounds it, once: its 32-bit pattern (never ±∞: 2^64 is far
+# below f32::MAX). The f64 nearest n decides but at an f32 midpoint, where n's own side does: a midpoint at or above
+# 2^53 is an integer below 2^64, so it converts back exactly and the two compare as unsigned words.
+#must_use
+fn _bdh_f32_of_u64(n): i64 {
+    var x: f64 = _bdh_u64_to_f64(n);
+    var c = 0;
+    if (_bdh_f32_is_tie(x) == 1) {
+        var mw = 0;
+        if (x < 9223372036854775808.0) {
+            mw = f64_to(x);
+        } else {
+            var h: f64 = x - 9223372036854775808.0;
+            mw = f64_to(h) | (0 - 9223372036854775807 - 1);
+        }
+        var nu = n ^ (0 - 9223372036854775807 - 1);     # flipping the top bit orders words as unsigned
+        var mu = mw ^ (0 - 9223372036854775807 - 1);
+        if (nu > mu) { c = 1; }
+        if (nu < mu) { c = 0 - 1; }
+    }
+    return _bdh_f32_round(x, c);
+}
+
+# An f32 field of the open document doc: the JSON number v as serde_json reads one into an f32 (above), into out as
+# the f32's 4 bytes (an f32 struct field). A number that rounds past f32's range refuses, and so does anything that is
+# no number, `null` included.
+#must_use
+fn _bdh_json_f32(doc, v, out): i64 {
+    if (out == 0 || doc == 0) { return BDH_ERR_INVALID_PARAMETER; }
+    if (v == 0) { return BDH_ERR_DESERIALIZE; }
+    var t = bayan_json_v_tag(v);
+    var fb = 0 - 1;
+    if (t == JTAG_INT) {
+        fb = _bdh_f32_of_u64(bayan_json_v_int(v));
+    } elif (t == JTAG_FLOAT) {
+        var b = bayan_json_v_float(v);
+        if (((b >> 52) & 0x7FF) == 0x7FF) { return BDH_ERR_DESERIALIZE; }   # past f64's range
+        var x: f64 = 0.0;
+        store64(&x, b);
+        var a: f64 = 0.0;
+        store64(&a, b & 0x7FFFFFFFFFFFFFFF);
+        var c = 0;
+        if (_bdh_f32_is_tie(a) == 1) {
+            var p, n = _bdh_json_num_text(doc, v);
+            if (p == 0) { return BDH_ERR_DESERIALIZE; }   # unreachable: every number node has its token
+            c = _bdh_json_dec_cmp(p, n, x);
+        }
+        fb = _bdh_f32_round(x, c);
+    } else {
+        return BDH_ERR_DESERIALIZE;
+    }
+    if (fb < 0) { return BDH_ERR_DESERIALIZE; }            # serde_json's "number out of range"
+    store32(out, fb);
+    return BDH_ERR_NONE;
+}
+
 # ── the error codec ─────────────────────────────────────────────────────────────────────────────
 
 # Writes the code as 1.1.0's BodhError document with an empty message: `{"InvalidParameter":""}`, which a Rust 1.x
@@ -4825,4 +5806,36 @@ fn bdh_err_to_json(code, sb): i64 {
     var e = _bdh_json_w_newtype_open(sb, bdh_err_name(code));
     if (e == BDH_ERR_NONE) { e = _bdh_json_w_lit(sb, "\"\"}"); }
     return e;
+}
+
+# A 1.x BodhError document's code, read through `_bdh_json_decode` into out: the externally tagged newtype variant
+# {"Name": "message"}, the message a string of UTF-8, then dropped.
+#must_use
+fn _bdh_err_from_doc(doc, out): i64 {
+    var names[32];
+    var k = 0;
+    while (k < 4) {
+        store64(&names + k * 8, bdh_err_name(BDH_ERR_INVALID_PARAMETER + k));
+        k = k + 1;
+    }
+    var w[16];
+    var e = _bdh_json_newtype_variant(_bdh_json_root(doc), &names, 4, &w);
+    if (e != BDH_ERR_NONE) { return e; }
+    var msg[16];
+    e = _bdh_json_str(load64(&w + 8), &msg);
+    if (e != BDH_ERR_NONE) { return e; }
+    store64(out, BDH_ERR_INVALID_PARAMETER + load64(&w));   # 1.1.0's variants in order are the codes 1 … 4
+    return BDH_ERR_NONE;
+}
+
+# Reads a 1.x BodhError document, buf[0, len), to its code: Ok(BDH_ERR_INVALID_PARAMETER … BDH_ERR_COMPUTATION_ERROR),
+# the message read and dropped (ADR 0002 row 9). Err(BDH_ERR_DESERIALIZE) for any document serde_json refuses (and
+# those ADR 0002 row 16 names), Err(BDH_ERR_OUT_OF_MEMORY) when the tree can't be had, Err(BDH_ERR_INVALID_PARAMETER)
+# for a null buffer with len > 0 or a negative len.
+#must_use
+fn bdh_err_from_json(buf, len): Result {
+    var code[8];
+    var e = _bdh_json_decode(buf, len, &_bdh_err_from_doc, &code);
+    if (e != BDH_ERR_NONE) { return Err(e); }
+    return Ok(load64(&code));
 }

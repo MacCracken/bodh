@@ -1,8 +1,10 @@
-# json.tcyr — src/json.cyr's writers and the printers under them (M1 part 3a; ADR 0004).
+# json.tcyr — src/json.cyr's writers, readers and the printers under them (M1 parts 3a and 3b; ADR 0004).
 #
-# The golden json rows pin every value's text byte for byte; these check the writers' contracts: the forms serde_json
-# writes for each kind, the struct and variant helpers, the error codec's refusals, and a builder reused across writes.
-# The readers and 1.1.0's `test_error_serde_roundtrip` arrive with M1 part 3b.
+# The golden json rows pin every value's text byte for byte and every document's verdict; these check the codecs'
+# contracts: the forms serde_json writes for each kind, the struct and variant helpers, the error codec's refusals, a
+# builder reused across writes, the readers on each kind's edges (the f32 midpoints on both sides, u64 as f32, serde's
+# struct and enum rules), and a document's memory: no pool slot or heap byte left behind. 1.1.0's
+# `test_error_serde_roundtrip` is in tests/error.tcyr.
 
 include "tests/lib.cyr"
 
@@ -40,7 +42,114 @@ fn t_f32(x: f32, want): i64 {
     return t_is(sb, want);
 }
 
-# Runs the writers' tests.
+# ── reader callbacks: each reads the root as one kind into out (`_bdh_json_decode`'s fp) ──
+
+# The root as an f64.
+#must_use
+fn t_cb_f64(doc, out): i64 { return _bdh_json_f64(_bdh_json_root(doc), out); }
+
+# The root as an f32 (4 bytes at out).
+#must_use
+fn t_cb_f32(doc, out): i64 { return _bdh_json_f32(doc, _bdh_json_root(doc), out); }
+
+# The root as a usize.
+#must_use
+fn t_cb_u64(doc, out): i64 { return _bdh_json_u64(_bdh_json_root(doc), out); }
+
+# The root as a Vec<f64> of at most 4 elements, its length then at out + 32.
+#must_use
+fn t_cb_vec(doc, out): i64 {
+    var e = _bdh_json_vec_f64(_bdh_json_root(doc), out, 4);
+    if (e == BDH_ERR_NONE) { store64(out + 32, _bdh_json_arr_len(_bdh_json_root(doc))); }
+    return e;
+}
+
+# A test struct {a: f64, b: f32, n: usize} (the three scalar kinds of 1.1.0's structs): a at out, b's 4 bytes at
+# out + 8, n at out + 16. Every field is read before any is judged.
+#must_use
+fn t_cb_struct(doc, out): i64 {
+    var names[24];
+    store64(&names, "a");
+    store64(&names + 8, "b");
+    store64(&names + 16, "n");
+    var sl[24];
+    var e = _bdh_json_struct(_bdh_json_root(doc), &names, 3, &sl);
+    if (e != BDH_ERR_NONE) { return e; }
+    e = _bdh_json_f64(load64(&sl), out);
+    if (e == BDH_ERR_NONE) { e = _bdh_json_f32(doc, load64(&sl + 8), out + 8); }
+    if (e == BDH_ERR_NONE) { e = _bdh_json_u64(load64(&sl + 16), out + 16); }
+    return e;
+}
+
+# A test unit-variant enum {Low, Mid, High}: the index at out.
+#must_use
+fn t_cb_level(doc, out): i64 {
+    var names[24];
+    store64(&names, "Low");
+    store64(&names + 8, "Mid");
+    store64(&names + 16, "High");
+    return _bdh_json_unit_variant(_bdh_json_root(doc), &names, 3, out);
+}
+
+var t_out = 0;
+
+# Decodes the C string doc with fp into the shared 48-byte out (cleared first); the error code.
+#must_use
+fn t_rd(doc, fp): i64 {
+    if (t_out == 0) { t_out = alloc(48); }
+    var i = 0;
+    while (i < 6) {
+        store64(t_out + i * 8, 0);
+        i = i + 1;
+    }
+    return _bdh_json_decode(doc, strlen(doc), fp, t_out);
+}
+
+# 1 if doc reads as an f64 with the bits of want.
+#must_use
+fn t_rd_f64(doc, want: f64): i64 {
+    if (t_rd(doc, &t_cb_f64) != BDH_ERR_NONE) { return 0; }
+    return load64(t_out) == load64(&want);
+}
+
+# 1 if doc reads as the f32 want.
+#must_use
+fn t_rd_f32(doc, want: f32): i64 {
+    if (t_rd(doc, &t_cb_f32) != BDH_ERR_NONE) { return 0; }
+    var w: f64 = f32_to(want);
+    var g: f64 = f32_to(load32(t_out));
+    return load64(&g) == load64(&w);
+}
+
+# 1 if doc reads as the f32 whose pattern is want.
+#must_use
+fn t_rd_f32_bits(doc, want): i64 {
+    if (t_rd(doc, &t_cb_f32) != BDH_ERR_NONE) { return 0; }
+    return load32(t_out) == want;
+}
+
+# 1 if doc reads as the usize want.
+#must_use
+fn t_rd_u64(doc, want): i64 {
+    if (t_rd(doc, &t_cb_u64) != BDH_ERR_NONE) { return 0; }
+    return load64(t_out) == want;
+}
+
+# 1 if doc is refused (BDH_ERR_DESERIALIZE) as fp's kind.
+#must_use
+fn t_no(doc, fp): i64 {
+    return t_rd(doc, fp) == BDH_ERR_DESERIALIZE;
+}
+
+# The code bdh_err_from_json reads from the C string doc, or −the error.
+#must_use
+fn t_err(doc): i64 {
+    var t, v = bdh_err_from_json(doc, strlen(doc));
+    if (is_ok(t) == 1) { return v; }
+    return 0 - v;
+}
+
+# Runs the writers' and readers' tests.
 fn main(): i64 {
     alloc_init();
 
@@ -127,6 +236,167 @@ fn main(): i64 {
         if (r != BDH_ERR_NONE) { break; }
     }
     assert_eq(alloc_used() - before, 0, "10^4 writes into one cleared builder: 0 bytes of heap");
+    test_group("reading an f64 (2.0)");
+    var z0: f64 = 0.0;
+    var big: f64 = 18446744073709551615.0;
+    assert(t_rd_f64("0.1", 0.1) == 1, "0.1");
+    assert(t_rd_f64(" \t\n1.5\r\n", 1.5) == 1, "whitespace around the number");
+    assert(t_rd_f64("-0", nzero) == 1, "-0 is -0.0, as serde_json reads it");
+    assert(t_rd_f64("-0.0", nzero) == 1, "-0.0");
+    assert(t_rd_f64("18446744073709551615", big) == 1, "u64::MAX as f64: 2^64, rounded");
+    assert(t_rd_f64("9223372036854775808", 9223372036854775808.0) == 1, "2^63, past i64");
+    assert(t_rd_f64("-9223372036854775809", -9223372036854775808.0) == 1, "below i64::MIN, as a float");
+    assert(t_rd_f64("100000000000000000000000", 99999999999999991611392.0) == 1, "past u64: correctly rounded");
+    assert(t_rd_f64("1e-400", z0) == 1, "an underflow is 0.0");
+    var lsub: f64 = 0.0;
+    store64(&lsub, 1);
+    assert(t_rd_f64("2.4703282292062328e-324", lsub) == 1, "just above half the least subnormal: up to it");
+    assert(t_rd_f64("2.4703282292062327e-324", z0) == 1, "just below: down to 0.0");
+    assert(t_rd_f64("0.30000000000000004", 0.30000000000000004) == 1, "17 digits, correctly rounded");
+    assert(t_rd_f64("1E2", 100.0) == 1, "1E2");
+    assert(t_rd_f64("1e+0000002", 100.0) == 1, "a padded exponent");
+    assert(t_no("1e400", &t_cb_f64) == 1, "1e400 is out of range");
+    assert(t_no("-1e309", &t_cb_f64) == 1, "-1e309 is out of range");
+    assert(t_no("null", &t_cb_f64) == 1, "null is no f64");
+    assert(t_no("\"1\"", &t_cb_f64) == 1, "a string is no f64");
+    assert(t_no("01", &t_cb_f64) == 1, "a leading zero");
+    assert(t_no("1.", &t_cb_f64) == 1, "no digit after the point");
+    assert(t_no(".5", &t_cb_f64) == 1, "no digit before the point");
+    assert(t_no("+1", &t_cb_f64) == 1, "a plus sign");
+    assert(t_no("NaN", &t_cb_f64) == 1, "NaN is no JSON");
+    assert(t_no("1 2", &t_cb_f64) == 1, "trailing characters");
+    assert(t_no("", &t_cb_f64) == 1, "an empty document");
+
+    test_group("reading a usize (2.0)");
+    assert(t_rd_u64("0", 0) == 1, "0");
+    assert(t_rd_u64("18446744073709551615", 0 - 1) == 1, "u64::MAX");
+    assert(t_rd_u64("9223372036854775808", 0 - 9223372036854775807 - 1) == 1, "2^63");
+    assert(t_no("18446744073709551616", &t_cb_u64) == 1, "2^64 is out of range");
+    assert(t_no("-1", &t_cb_u64) == 1, "a negative");
+    assert(t_no("-0", &t_cb_u64) == 1, "-0 is a float to serde_json");
+    assert(t_no("1.0", &t_cb_u64) == 1, "1.0 is a float");
+    assert(t_no("1e2", &t_cb_u64) == 1, "1e2 is a float");
+
+    test_group("reading an f32: one rounding, the midpoints by the decimal (2.0; ledger L3b)");
+    var f01: f32 = 0.1;
+    var fmax: f32 = 340282346638528859811704183484516925440.0;
+    assert(t_rd_f32("0.1", f01) == 1, "0.1 is 0.1f32");
+    assert(t_rd_f32_bits("16777217", 1266679808) == 1, "2^24 + 1, a midpoint: to even, 2^24");
+    assert(t_rd_f32_bits("16777219", 1266679810) == 1, "2^24 + 3, a midpoint: to even, 2^24 + 4");
+    assert(t_rd_f32_bits("16777217.0000000000000000000001", 1266679809) == 1, "just above the midpoint: up");
+    assert(t_rd_f32_bits("16777216.9999999999999999999999", 1266679808) == 1, "just below the midpoint: down");
+    assert(t_rd_f32_bits("-16777217.0000000000000000000001", 3414163457) == 1, "negative, above: away from 0");
+    assert(t_rd_f32_bits("1.00000005960464477539062500000000000000000001", 1065353217) == 1,
+      "1 + 2^-24 and a little: the f64 is the midpoint, the decimal above it");
+    assert(t_rd_f32_bits("1.00000005960464477539062499999999999999999999", 1065353216) == 1,
+      "1 + 2^-24 less a little: down");
+    assert(t_rd_f32("3.4028235677973365e38", fmax) == 1, "just below the overflow midpoint: f32::MAX");
+    assert(t_no("3.4028235677973367e38", &t_cb_f32) == 1, "just above the overflow midpoint: ∞, refused");
+    assert(t_no("340282356779733661637539395458142568448", &t_cb_f32) == 1,
+      "the overflow midpoint itself (an integer past u64): to even, ∞, refused");
+    assert(t_no("1e39", &t_cb_f32) == 1, "1e39 is past f32's range");
+    assert(t_rd_f32_bits("1e-50", 0) == 1, "an f32 underflow is 0.0");
+    assert(t_rd_f32_bits("-0", 2147483648) == 1, "-0 is -0.0f32");
+    assert(t_rd_f32_bits("1152921573326323713", 1568669697) == 1,
+      "u64 2^60 + 2^36 + 1: the f64 is the midpoint, the integer above it: up");
+    assert(t_rd_f32_bits("1152921573326323711", 1568669696) == 1, "2^60 + 2^36 − 1: down");
+    assert(t_rd_f32_bits("1152921573326323712", 1568669696) == 1, "2^60 + 2^36 itself: to even");
+    assert(t_rd_f32_bits("9223372586610589697", 1593835521) == 1, "2^63 + 2^39 + 1, past i64: up");
+    assert(t_rd_f32_bits("18446744073709551615", 1602224128) == 1, "u64::MAX is 2^64");
+    assert(t_no("null", &t_cb_f32) == 1, "null is no f32");
+
+    test_group("reading a Vec<f64> (2.0)");
+    assert_eq(t_rd("[1.5, -0, 2]", &t_cb_vec), BDH_ERR_NONE, "[1.5, -0, 2] reads");
+    var v0: f64 = load64(t_out);
+    var v2: f64 = load64(t_out + 16);
+    assert(v0 == 1.5 && load64(t_out + 8) == load64(&nzero) && v2 == 2.0 && load64(t_out + 32) == 3, "its values");
+    assert_eq(t_rd("[]", &t_cb_vec), BDH_ERR_NONE, "[] reads");
+    assert_eq(t_rd("[1,2,3,4,5]", &t_cb_vec), BDH_ERR_INVALID_PARAMETER, "five into a buffer of four");
+    assert(t_no("[1,null]", &t_cb_vec) == 1, "a null element");
+    assert(t_no("[1,]", &t_cb_vec) == 1, "a trailing comma");
+    assert(t_no("{\"0\":1}", &t_cb_vec) == 1, "an object is no array");
+
+    test_group("serde derive's struct rules (2.0)");
+    assert_eq(t_rd("{\"a\":0.5,\"b\":0.1,\"n\":7}", &t_cb_struct), BDH_ERR_NONE, "the map form");
+    var sa: f64 = load64(t_out);
+    var sb32: f64 = f32_to(load32(t_out + 8));
+    var w01: f64 = f32_to(f01);
+    assert(sa == 0.5 && sb32 == w01 && load64(t_out + 16) == 7, "its fields");
+    assert_eq(t_rd("{\"n\":7,\"zzz\":[{\"x\":[1,{}]}],\"b\":2,\"a\":1}", &t_cb_struct), BDH_ERR_NONE,
+      "any order; an unknown member skipped");
+    assert_eq(t_rd("[0.5,0.1,7]", &t_cb_struct), BDH_ERR_NONE, "the sequence form");
+    assert(t_no("[0.5,0.1]", &t_cb_struct) == 1, "a short sequence");
+    assert(t_no("[0.5,0.1,7,8]", &t_cb_struct) == 1, "a long sequence");
+    assert(t_no("{\"a\":0.5,\"b\":0.1}", &t_cb_struct) == 1, "a missing field");
+    assert(t_no("{\"a\":0.5,\"b\":0.1,\"n\":7,\"a\":1}", &t_cb_struct) == 1, "a field twice");
+    assert(t_no("{\"a\":0.5,\"b\":0.1,\"n\":-7}", &t_cb_struct) == 1, "a malformed field");
+    assert(t_no("{\"a\":0.5,\"b\":1e39,\"n\":7}", &t_cb_struct) == 1, "an f32 field past its range");
+    assert(t_no("{\"a\":0.5,\"b\":0.1,\"n\":7,\"\\udc00\":1}", &t_cb_struct) == 1,
+      "a lone surrogate in an unknown key: serde_json parses every key");
+    assert(t_no("{\"a\":0.5,\"b\":0.1,\"n\":7,\"z\":\"\\udc00\"}", &t_cb_struct) == 1,
+      "one in a skipped value: serde_json reads it, bayan refuses the document (ADR 0002 row 16)");
+    assert(t_no("null", &t_cb_struct) == 1, "null is no struct");
+
+    test_group("serde's unit variants (2.0)");
+    assert_eq(t_rd("\"Mid\"", &t_cb_level), BDH_ERR_NONE, "\"Mid\"");
+    assert_eq(load64(t_out), 1, "is variant 1");
+    assert_eq(t_rd("{\"High\":null}", &t_cb_level), BDH_ERR_NONE, "{\"High\":null}");
+    assert_eq(load64(t_out), 2, "is variant 2");
+    assert(t_no("\"mid\"", &t_cb_level) == 1, "another case");
+    assert(t_no("1", &t_cb_level) == 1, "a variant index");
+    assert(t_no("{\"High\":1}", &t_cb_level) == 1, "a unit variant with a value");
+    assert(t_no("{\"High\":null,\"Low\":null}", &t_cb_level) == 1, "two members");
+
+    test_group("BodhError read back (2.0; ADR 0002 row 9)");
+    assert_eq(t_err("{\"InvalidParameter\":\"\"}"), BDH_ERR_INVALID_PARAMETER, "InvalidParameter");
+    assert_eq(t_err("{\"ComputationError\":\"overflow\"}"), BDH_ERR_COMPUTATION_ERROR, "1.x's message is dropped");
+    assert_eq(t_err(" {\"MeasurementError\" : \"caf\\u00e9 \\ud83d\\ude00\"} "), BDH_ERR_MEASUREMENT_ERROR,
+      "escapes, a surrogate pair, whitespace");
+    assert_eq(t_err("\"ModelFailed\""), 0 - BDH_ERR_DESERIALIZE, "a newtype variant needs its value");
+    assert_eq(t_err("{\"ModelFailed\":null}"), 0 - BDH_ERR_DESERIALIZE, "the message is a string");
+    assert_eq(t_err("{\"ModelFailed\":\"a\",\"ModelFailed\":\"b\"}"), 0 - BDH_ERR_DESERIALIZE, "two members");
+    assert_eq(t_err("{\"OutOfMemory\":\"\"}"), 0 - BDH_ERR_DESERIALIZE, "a Cyrius-only code is no 1.x variant");
+    assert_eq(t_err("{\"modelFailed\":\"\"}"), 0 - BDH_ERR_DESERIALIZE, "another case");
+    var bad[16];
+    store8(&bad, 123);
+    memcpy(&bad + 1, "\"ModelFailed\":\"", 15);
+    var badt[24];
+    memcpy(&badt, &bad, 16);
+    store8(&badt + 16, 255);
+    store8(&badt + 17, 34);
+    store8(&badt + 18, 125);
+    var bt, bv = bdh_err_from_json(&badt, 19);
+    assert(is_ok(bt) == 0 && bv == BDH_ERR_DESERIALIZE, "a message that is not UTF-8");
+    store8(&badt + 16, 9);
+    var ct, cv = bdh_err_from_json(&badt, 19);
+    assert(is_ok(ct) == 0 && cv == BDH_ERR_DESERIALIZE, "a raw tab in the message");
+    var nt, nv = bdh_err_from_json(0, 3);
+    assert(is_ok(nt) == 0 && nv == BDH_ERR_INVALID_PARAMETER, "a null buffer");
+    var gt, gv = bdh_err_from_json("{}", 0 - 1);
+    assert(is_ok(gt) == 0 && gv == BDH_ERR_INVALID_PARAMETER, "a negative length");
+    var code = BDH_ERR_INVALID_PARAMETER;
+    var rt = 1;
+    while (code <= BDH_ERR_COMPUTATION_ERROR) {
+        var sbe = t_fresh();
+        if (bdh_err_to_json(code, sbe) != BDH_ERR_NONE) { rt = 0; }
+        var ot, ov = bdh_err_from_json(load64(sbe), load64(sbe + 8));
+        if (is_ok(ot) == 0 || ov != code) { rt = 0; }
+        code = code + 1;
+    }
+    assert_eq(rt, 1, "every code round-trips");
+
+    test_group("a document's memory (2.0)");
+    var nest = "{\"z\":[1,2,{\"b\":[0.5,\"x\"]}],\"a\":1.25,\"b\":16777217.0000000000000000000001,\"n\":3}";
+    var warm = t_rd(nest, &t_cb_struct);
+    assert(warm == BDH_ERR_NONE && load32(t_out + 8) == 1266679809, "a nested document; its f32 by the midpoint step");
+    var before_r = alloc_used();
+    for (var j = 0; j < 10000; j = j + 1) {
+        var r2 = t_rd(nest, &t_cb_struct);
+        if (r2 != BDH_ERR_NONE) { break; }
+    }
+    assert_eq(alloc_used() - before_r, 0, "10^4 reads: 0 bytes of heap");
+    assert_eq(_bdh_scratch_claimed(), 0, "and no work-table slot left claimed");
+
     return assert_summary();
 }
 

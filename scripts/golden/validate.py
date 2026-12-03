@@ -61,7 +61,8 @@ def parse_list(field):
     return [] if field == "-" else [parse_token(t) for t in field.split(" ")]
 
 
-def read_corpus(path, module):
+def read_corpus(path, module, notes=None):
+    """The rows (line, fn, class, inputs, outputs); `notes`, a dict, gets each line's note."""
     lines = path.read_text(encoding="utf-8").split("\n")
     if lines[-1] != "":
         raise ValueError("no final newline")
@@ -79,9 +80,11 @@ def read_corpus(path, module):
         parts = line.split("\t")
         if len(parts) != 5:
             raise ValueError(f"line {k}: {len(parts)} fields")
-        fn, cls, ins, outs, _note = parts
+        fn, cls, ins, outs, note = parts
         if cls not in ("A", "B", "C", "R"):
             raise ValueError(f"line {k}: class {cls!r}")
+        if notes is not None:
+            notes[k] = note
         rows.append((k, fn, cls, parse_list(ins), parse_list(outs)))
     return rows
 
@@ -598,14 +601,516 @@ def check_float_text(text, x, kind):
     return None if body == want else f"the layout: {body!r}, zmij writes {want!r}"
 
 
-def check_json(root, rows):
+# ── json reading: model 2 of serde_json's verdicts ──
+# pramana 2.0.1's type-guided stream (its validate.py SerdeModel), with bodh's types: one pass that reads what the type
+# asks for and skips the rest as serde_json's ignore_value does. Its numbers: an f64 by Python's correctly rounded
+# float(), an f32 by this file's exact rounding of the decimal's rational value. gen.py's model 1
+# (emit/serde_read.py) reads a tree in two passes and rounds its own way, so the two share no code.
+
+
+class SerdeRefusal(Exception):
+    pass
+
+
+JSON_WS = b" \t\n\r"
+
+
+class SerdeModel:
+    """serde_json's from_slice for one document (`float_roundtrip`)."""
+
+    def __init__(self, doc: bytes):
+        self.b, self.i = doc, 0
+
+    def peek(self):
+        return self.b[self.i] if self.i < len(self.b) else None
+
+    def ws(self):
+        while self.i < len(self.b) and self.b[self.i] in JSON_WS:
+            self.i += 1
+
+    def expect(self, lit: bytes):
+        if self.b[self.i:self.i + len(lit)] != lit:
+            raise SerdeRefusal("expected " + lit.decode())
+        self.i += len(lit)
+
+    def end(self):
+        self.ws()
+        if self.i != len(self.b):
+            raise SerdeRefusal("trailing characters")
+
+    def number(self):
+        """('u', int), ('i', int) or ('f', text) as serde_json's ParserNumber (a float kept as its text)."""
+        text, neg, is_float = self.number_text()
+        if not is_float:
+            mag = int(text.lstrip("-"))
+            if not neg and mag <= U64:
+                return ("u", mag)
+            if neg and mag == 0:
+                return ("f", "-0.0")                 # parse_integer: -0 is the float -0.0
+            if neg and mag <= 1 << 63:
+                return ("i", -mag)
+        return ("f", text)
+
+    def number_text(self):
+        """The strict number grammar alone (ignore_integer's too): (text, negative, has a fraction or exponent)."""
+        st = self.i
+        neg = self.peek() == 0x2D
+        if neg:
+            self.i += 1
+        c = self.peek()
+        if c == 0x30:
+            self.i += 1
+            if self.peek() is not None and 0x30 <= self.peek() <= 0x39:
+                raise SerdeRefusal("leading zero")
+        elif c is not None and 0x31 <= c <= 0x39:
+            while self.peek() is not None and 0x30 <= self.peek() <= 0x39:
+                self.i += 1
+        else:
+            raise SerdeRefusal("invalid number")
+        is_float = False
+        if self.peek() == 0x2E:
+            is_float = True
+            self.i += 1
+            if not (self.peek() is not None and 0x30 <= self.peek() <= 0x39):
+                raise SerdeRefusal("no digit after the point")
+            while self.peek() is not None and 0x30 <= self.peek() <= 0x39:
+                self.i += 1
+        if self.peek() in (0x65, 0x45):
+            is_float = True
+            self.i += 1
+            if self.peek() in (0x2B, 0x2D):
+                self.i += 1
+            if not (self.peek() is not None and 0x30 <= self.peek() <= 0x39):
+                raise SerdeRefusal("no exponent digit")
+            while self.peek() is not None and 0x30 <= self.peek() <= 0x39:
+                self.i += 1
+        return self.b[st:self.i].decode("ascii"), neg, is_float
+
+    def string(self) -> bytes:
+        """parse_str with validation: escapes decoded, surrogates paired, control bytes refused, UTF-8 checked."""
+        if self.peek() != 0x22:
+            raise SerdeRefusal("expected a string")
+        self.i += 1
+        out = bytearray()
+        while True:
+            c = self.peek()
+            if c is None:
+                raise SerdeRefusal("EOF in a string")
+            self.i += 1
+            if c == 0x22:
+                break
+            if c < 0x20:
+                raise SerdeRefusal("control character in a string")
+            if c != 0x5C:
+                out.append(c)
+                continue
+            e = self.peek()
+            if e is None:
+                raise SerdeRefusal("EOF in an escape")
+            self.i += 1
+            simple = {0x22: 0x22, 0x5C: 0x5C, 0x2F: 0x2F, 0x62: 8, 0x66: 12, 0x6E: 10, 0x72: 13, 0x74: 9}
+            if e in simple:
+                out.append(simple[e])
+                continue
+            if e != 0x75:
+                raise SerdeRefusal("invalid escape")
+            cp = self.hex4()
+            if 0xDC00 <= cp <= 0xDFFF:
+                raise SerdeRefusal("lone trailing surrogate")
+            if 0xD800 <= cp <= 0xDBFF:
+                if self.b[self.i:self.i + 2] != b"\\u":
+                    raise SerdeRefusal("lone leading surrogate")
+                self.i += 2
+                lo = self.hex4()
+                if not 0xDC00 <= lo <= 0xDFFF:
+                    raise SerdeRefusal("lone leading surrogate")
+                cp = 0x10000 + ((cp - 0xD800) << 10) + (lo - 0xDC00)
+            out += chr(cp).encode("utf-8")
+        try:
+            out.decode("utf-8")
+        except UnicodeDecodeError:
+            raise SerdeRefusal("invalid UTF-8")
+        return bytes(out)
+
+    def ignore_str(self):
+        """ignore_str, after the opening quote: control bytes and malformed escapes refuse; nothing else is checked."""
+        while True:
+            c = self.peek()
+            if c is None:
+                raise SerdeRefusal("EOF in a string")
+            self.i += 1
+            if c == 0x22:
+                return
+            if c < 0x20:
+                raise SerdeRefusal("control character in a string")
+            if c == 0x5C:
+                e = self.peek()
+                if e is None:
+                    raise SerdeRefusal("EOF in an escape")
+                self.i += 1
+                if e == 0x75:
+                    self.hex4()
+                elif e not in b'"\\/bfnrt':
+                    raise SerdeRefusal("invalid escape")
+
+    def ignore_value(self):
+        """ignore_value: any JSON value, checked for syntax only, nested without a depth limit."""
+        self.ws()
+        c = self.peek()
+        if c == 0x6E:
+            self.expect(b"null")
+        elif c == 0x74:
+            self.expect(b"true")
+        elif c == 0x66:
+            self.expect(b"false")
+        elif c is not None and (c == 0x2D or 0x30 <= c <= 0x39):
+            self.number_text()
+        elif c == 0x22:
+            self.i += 1
+            self.ignore_str()
+        elif c in (0x5B, 0x7B):
+            close = 0x5D if c == 0x5B else 0x7D
+            self.i += 1
+            self.ws()
+            if self.peek() == close:
+                self.i += 1
+                return
+            while True:
+                if c == 0x7B:
+                    self.ws()
+                    if self.peek() != 0x22:
+                        raise SerdeRefusal("key must be a string")
+                    self.i += 1
+                    self.ignore_str()
+                    self.ws()
+                    if self.peek() != 0x3A:
+                        raise SerdeRefusal("expected a colon")
+                    self.i += 1
+                self.ignore_value()
+                self.ws()
+                d = self.peek()
+                if d == close:
+                    self.i += 1
+                    return
+                if d != 0x2C:
+                    raise SerdeRefusal("expected , or a close")
+                self.i += 1
+        else:
+            raise SerdeRefusal("expected a value")
+
+    def struct(self, fields):
+        """serde derive's visit_map and visit_seq through deserialize_struct."""
+        self.ws()
+        c = self.peek()
+        if c == 0x5B:
+            self.i += 1
+            parts = []
+            for k, (_name, ty) in enumerate(fields):
+                self.ws()
+                c = self.peek()
+                if c is None or c == 0x5D:
+                    raise SerdeRefusal("invalid length")
+                if k > 0:
+                    if c != 0x2C:
+                        raise SerdeRefusal("expected , or ]")
+                    self.i += 1
+                    self.ws()
+                    if self.peek() == 0x5D:
+                        raise SerdeRefusal("trailing comma")
+                parts.append(self.value(ty))
+            self.ws()
+            if self.peek() != 0x5D:
+                raise SerdeRefusal("trailing characters in the sequence")
+            self.i += 1
+            return [x for part in parts for x in part]
+        if c != 0x7B:
+            raise SerdeRefusal("invalid type")
+        self.i += 1
+        got, first = {}, True
+        names = {name.encode(): (name, ty) for name, ty in fields}
+        while True:
+            self.ws()
+            c = self.peek()
+            if c is None:
+                raise SerdeRefusal("EOF in an object")
+            if c == 0x7D and first:
+                self.i += 1
+                break
+            if not first:
+                if c == 0x7D:
+                    self.i += 1
+                    break
+                if c != 0x2C:
+                    raise SerdeRefusal("expected , or }")
+                self.i += 1
+                self.ws()
+                c = self.peek()
+            if c != 0x22:
+                raise SerdeRefusal("key must be a string (or a trailing comma)")
+            first = False
+            key = self.string()                      # a struct's keys are parsed, the unknown ones too
+            self.ws()
+            if self.peek() != 0x3A:
+                raise SerdeRefusal("expected a colon")
+            self.i += 1
+            if key in names:
+                if key in got:
+                    raise SerdeRefusal("duplicate field")
+                got[key] = self.value(names[key][1])
+            else:
+                self.ignore_value()
+        for name, _ty in fields:
+            if name.encode() not in got:
+                raise SerdeRefusal("missing field")
+        return [x for name, _ty in fields for x in got[name.encode()]]
+
+    def enum(self, enum_name, variants, payload, out):
+        """An externally tagged enum: unit variants (payload None) or newtype variants holding `payload`; `out` maps the
+        variant's index to its tokens."""
+        self.ws()
+        c = self.peek()
+        if c == 0x22:
+            name = self.string()
+            if payload is not None or name.decode("utf-8") not in variants:
+                raise SerdeRefusal("unknown variant, or a unit variant for a newtype")
+            return out(variants.index(name.decode("utf-8")))
+        if c != 0x7B:
+            raise SerdeRefusal("expected an enum")
+        self.i += 1
+        self.ws()
+        if self.peek() != 0x22:
+            raise SerdeRefusal("expected the variant")
+        name = self.string()
+        if name.decode("utf-8") not in variants:
+            raise SerdeRefusal("unknown variant")
+        self.ws()
+        if self.peek() != 0x3A:
+            raise SerdeRefusal("expected a colon")
+        self.i += 1
+        if payload is None:
+            self.ws()
+            self.expect(b"null")
+        else:
+            self.value(payload)
+        self.ws()
+        if self.peek() != 0x7D:
+            raise SerdeRefusal("expected }")
+        self.i += 1
+        return out(variants.index(name.decode("utf-8")))
+
+    def hex4(self) -> int:
+        h = self.b[self.i:self.i + 4]
+        if len(h) < 4 or any(chr(x) not in "0123456789abcdefABCDEF" for x in h):
+            raise SerdeRefusal("invalid hex escape")
+        self.i += 4
+        return int(h, 16)
+
+    def value(self, ty: str):
+        """The golden tokens serde's Deserialize for `ty` reads at the cursor."""
+        self.ws()
+        c = self.peek()
+        if ty in ("f64", "f32", "usize"):
+            if c is None or not (c == 0x2D or 0x30 <= c <= 0x39):
+                raise SerdeRefusal("invalid type")
+            kind, v = self.number()
+            if ty == "usize":
+                if kind != "u":
+                    raise SerdeRefusal("invalid type or value")
+                return [v - (1 << 64) if v >= 1 << 63 else v]
+            return [model2_float(kind, v, ty)]
+        if ty == "Vec<f64>":
+            if c != 0x5B:
+                raise SerdeRefusal("invalid type")
+            self.i += 1
+            elems = []
+            self.ws()
+            if self.peek() == 0x5D:
+                self.i += 1
+                return [("v", 0)]
+            while True:
+                elems.append(self.value("f64"))
+                self.ws()
+                c = self.peek()
+                if c == 0x2C:
+                    self.i += 1
+                    self.ws()
+                    if self.peek() == 0x5D:
+                        raise SerdeRefusal("trailing comma")
+                    continue
+                if c == 0x5D:
+                    self.i += 1
+                    break
+                raise SerdeRefusal("expected , or ]")
+            return [("v", len(elems))] + [x for e in elems for x in e]
+        if ty == "String":
+            return ["s:" + self.string().hex()]
+        if ty == "Probe":
+            return self.struct([("a", "f64"), ("b", "f32"), ("n", "usize"), ("v", "Vec<f64>")])
+        if ty == "Level":
+            names = ["Low", "Mid", "High"]
+            return self.enum("Level", names, None, lambda k: ["e:Level." + names[k]])
+        if ty == "BodhError":
+            return self.enum("BodhError", ERROR_NAMES, "String", lambda k: [k + 1])
+        raise ValueError(f"no model for {ty}")
+
+
+ERROR_NAMES = []
+
+
+def model2_float(kind, v, ty):
+    """A ParserNumber read as an f64 (CPython's correctly rounded float() of the integer or of the float's text) or an
+    f32 (the exact value rounded once, by round_rational); a refusal past the format's range."""
+    if kind in ("u", "i"):
+        if ty == "f64":
+            return float(v)
+        q = Fraction(v)
+        if q == 0:
+            return 0.0
+    else:
+        x = float(v)                             # ±∞ past f64's range, a signed zero below its half-subnormal
+        if math.isinf(x):
+            raise SerdeRefusal("number out of range")
+        if ty == "f64" or x == 0.0:
+            return x
+        q = Fraction(v)
+    r = round_rational(q, F32)
+    if math.isinf(r):
+        raise SerdeRefusal("number out of range")
+    return r
+
+
+def serde_read(ty, doc: bytes):
+    """serde_json::from_slice::<ty>(doc) as golden tokens: the value's, or ["E:Deserialize"]."""
+    m = SerdeModel(doc)
+    try:
+        toks = m.value(ty)
+        m.end()
+        return toks
+    except SerdeRefusal:
+        return ["E:Deserialize"]
+
+
+class BayanRefusal(Exception):
+    pass
+
+
+def bayan_refusal(doc: bytes):
+    """Why bayan 1.11.1 refuses a whole document that serde_json reads: a duplicate key in any object (keys compared
+    decoded), nesting past 128 levels, or a lone surrogate escape in any string; None when there is none of these.
+    pramana's model; only meaningful on a document serde_json accepted, which is well formed."""
+    b, n = doc, len(doc)
+    pos = [0]
+
+    def ws():
+        while pos[0] < n and b[pos[0]] in JSON_WS:
+            pos[0] += 1
+
+    def hexval(at):
+        return int(b[at:at + 4], 16)
+
+    def string() -> bytes:
+        pos[0] += 1
+        out = bytearray()
+        while True:
+            c = b[pos[0]]
+            pos[0] += 1
+            if c == 0x22:
+                return bytes(out)
+            if c != 0x5C:
+                out.append(c)
+                continue
+            e = b[pos[0]]
+            pos[0] += 1
+            if e != 0x75:
+                out.append({0x62: 8, 0x66: 12, 0x6E: 10, 0x72: 13, 0x74: 9}.get(e, e))
+                continue
+            cp = hexval(pos[0])
+            pos[0] += 4
+            if 0xDC00 <= cp <= 0xDFFF:
+                raise BayanRefusal("a lone low surrogate")
+            if 0xD800 <= cp <= 0xDBFF:
+                if b[pos[0]:pos[0] + 2] != b"\\u" or not 0xDC00 <= hexval(pos[0] + 2) <= 0xDFFF:
+                    raise BayanRefusal("a lone high surrogate")
+                cp = 0x10000 + ((cp - 0xD800) << 10) + (hexval(pos[0] + 2) - 0xDC00)
+                pos[0] += 6
+            out += chr(cp).encode("utf-8", "surrogatepass")
+
+    def value(depth):
+        ws()
+        c = b[pos[0]]
+        if c in (0x5B, 0x7B):
+            if depth + 1 > 128:
+                raise BayanRefusal("nesting past 128 levels")
+            close = 0x5D if c == 0x5B else 0x7D
+            pos[0] += 1
+            keys = set()
+            ws()
+            if b[pos[0]] == close:
+                pos[0] += 1
+                return
+            while True:
+                if c == 0x7B:
+                    ws()
+                    key = string()
+                    if key in keys:
+                        raise BayanRefusal("a duplicate key")
+                    keys.add(key)
+                    ws()
+                    pos[0] += 1                      # the colon
+                value(depth + 1)
+                ws()
+                d = b[pos[0]]
+                pos[0] += 1
+                if d == close:
+                    return
+        elif c == 0x22:
+            string()
+        else:
+            while pos[0] < n and b[pos[0]] not in b",]} \t\n\r":
+                pos[0] += 1
+
+    try:
+        value(0)
+    except BayanRefusal as r:
+        return str(r)
+    return None
+
+
+def check_json_read(fn, k, ins, outs, note):
+    """The failures of one json::read row: model 2's verdict and value, and the ADR 0002 row 16 note exactly where bayan
+    refuses a document serde_json reads."""
+    from urllib.parse import unquote_to_bytes
+    ty = {"vec_f64": "Vec<f64>"}.get(fn[len("json::read::"):], fn[len("json::read::"):])
+    doc = unquote_to_bytes(ins[0][2:])
+    want = serde_read(ty, doc)
+    ok = len(want) == len(outs) and all(
+        same(a, b) if isinstance(a, float) and isinstance(b, float) else a == b for a, b in zip(want, outs))
+    fails = []
+    if not ok:
+        fails.append(f"line {k}: {fn}({doc[:60]!r}) recorded {outs[:6]}, model 2 reads {want[:6]}")
+    bayan = None if want == ["E:Deserialize"] else bayan_refusal(doc)
+    marked = note.startswith("ADR 0002 row 16")
+    if (bayan is not None) != marked:
+        fails.append(f"line {k}: {fn}({doc[:60]!r}): bayan's refusal {bayan!r}, the note {note[:40]!r}")
+    return fails, bayan is not None
+
+
+def check_json(root, rows, notes):
     from urllib.parse import unquote
     fails = []
     names = [n for n, _ in error_variants(root)]
+    ERROR_NAMES[:] = names
     repr_diff = 0
+    reads = mapped = 0
     for k, fn, cls, ins, outs in rows:
         if cls != "A":
             fails.append(f"line {k}: class {cls}")
+            continue
+        if fn.startswith("json::read::"):
+            more, m16 = check_json_read(fn, k, ins, outs, notes[k])
+            fails += more
+            reads += 1
+            mapped += m16
             continue
         text = unquote(outs[0][2:]) if outs and isinstance(outs[0], str) and outs[0].startswith("s:") else None
         if fn in ("json::f64", "json::f32"):
@@ -647,7 +1152,7 @@ def check_json(root, rows):
             fails.append(f"line {k}: unknown fn {fn}")
     if repr_diff:
         fails.append(f"{repr_diff} f64 texts whose digits differ from Python's repr")
-    return fails
+    return fails, reads, mapped
 
 
 def main(argv):
@@ -674,8 +1179,12 @@ def main(argv):
             n, fails = check_constants(root, rows)
             detail = f"{n} constants read independently from rust-old/src"
         elif module == "json":
-            fails = check_json(root, rows)
-            detail = f"{len(rows)} rows proved (round trip, shortest, closest, zmij's layout)"
+            notes = {}
+            rows = read_corpus(gold / f"{module}.tsv", module, notes)
+            fails, reads, mapped = check_json(root, rows, notes)
+            detail = (f"{len(rows) - reads} texts proved (round trip, shortest, closest, zmij's layout); {reads} "
+                      f"documents re-read by model 2, {mapped} of them bayan's whole-document refusals (ADR 0002 "
+                      f"row 16)")
         elif module == "error":
             fails = check_error(root, rows)
             detail = f"{len(rows)} rows re-derived ({len(error_variants(root))} variants read independently)"

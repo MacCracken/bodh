@@ -1,6 +1,6 @@
 # 0004 — JSON byte-identical to serde_json
 
-**Status**: Accepted; amended 2026-12-02 (M1 part 3a, below)
+**Status**: Accepted; amended 2026-12-02 (M1 parts 3a and 3b, below)
 **Date**: 2026-12-02 (plan decision D10)
 
 **Amendment, 2026-12-02 (M1 part 3a):**
@@ -11,6 +11,24 @@
   the same script, as the f64 core with binary32's constants.
 - Model 2 proves each golden text (round trip, shortest, closest, layout) rather than recomputing it
   (port-parity.md §4c).
+
+**Amendment, 2026-12-02 (M1 part 3b):**
+- **Which serde_json reads.** bodh 1.1.0 depends on serde alone; serde_json is only a dev-dependency, so a consumer's
+  own serde_json reads its documents. The reference is serde_json 1.0.154 with `float_roundtrip`. That feature rounds
+  every float once and correctly, and it rounds an f32 field's decimal straight to f32 (`single_precision`). Without
+  it, serde_json multiplies a u64 significand by a power of ten in f64. That can misread a decimal of 16 or more
+  digits by an ulp, and for an f32 it rounds twice. The correctly rounded value is the accurate one (ADR 0001), and
+  the sibling ports model the same. The Decision's "checked as an f32" means this single rounding to f32.
+- **The readers** are pramana 2.0.1's `src/json.cyr` §1–3, renamed. bayan's tree is built in a work-table arena after
+  a pre-pass, which covers ledgers L7 and L9, and a document-size guard (L8). The f32 reader adds pravash 2.0.0's
+  midpoint step (L3b): the document keeps its rewritten text, and where the f64 nearest a decimal is exactly an f32
+  midpoint, the decimal's digits decide.
+- **bayan's whole-document refusals.** serde_json reads documents whose skipped members hold a duplicate key,
+  nesting past 128 levels or a lone surrogate escape. bayan refuses all three anywhere (ADR 0002 row 16).
+- **Two models.** gen.py's `emit/serde_read.py` builds a tree in two passes, its grammar first and serde's rules
+  second, and rounds by int/int division and an exact f32 neighbour search. `validate.py` reads in pramana's
+  type-guided stream and rounds by `float()` and an exact rational rounding. Each also models bayan's refusals.
+  The two agree on all 9,831 golden documents, and the port matches them on three targets (port-parity.md §4d).
 
 ## Context
 

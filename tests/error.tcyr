@@ -2,7 +2,8 @@
 #
 # Each 1.1.0 test is a group named `error::<its Rust name>` (scripts/rust_test_ledger.py reads them). 1.1.0 checks
 # its messages' text, which 2.0 doesn't carry (plan D6, ADR 0002 row 1): those tests check the variant instead, and the
-# text's fixed part, bdh_err_message. `test_error_serde_roundtrip` arrives with the JSON codecs (M1 part 3).
+# text's fixed part, bdh_err_message. `test_error_serde_roundtrip` goes through the JSON codec (ADR 0002 row 9: the
+# message is dropped, so the round trip keeps the variant, and Display's fixed part with it).
 
 include "tests/lib.cyr"
 include "tests/ulp.cyr"
@@ -45,6 +46,16 @@ fn main(): i64 {
     test_group("error::test_error_display");
     # "invalid parameter: test": Display's text up to the field.
     assert(_t_streq(bdh_err_message(BDH_ERR_INVALID_PARAMETER), "invalid parameter"), "InvalidParameter's Display");
+
+    test_group("error::test_error_serde_roundtrip");
+    # BodhError::ComputationError("overflow") to JSON and back; err.to_string() == back.to_string().
+    var sb = str_builder_new();
+    assert_eq(bdh_err_to_json(BDH_ERR_COMPUTATION_ERROR, sb), BDH_ERR_NONE, "to_string(&err) writes");
+    var rt, rv = bdh_err_from_json(load64(sb), load64(sb + 8));
+    assert(is_ok(rt) == 1 && rv == BDH_ERR_COMPUTATION_ERROR, "from_str reads it back: ComputationError");
+    assert(_t_streq(bdh_err_message(rv), bdh_err_message(BDH_ERR_COMPUTATION_ERROR)), "the same Display text");
+    var ot, ov = bdh_err_from_json("{\"ComputationError\":\"overflow\"}", 31);
+    assert(is_ok(ot) == 1 && ov == BDH_ERR_COMPUTATION_ERROR, "1.1.0's own document, the message dropped");
 
     test_group("error::test_validate_finite");
     assert_eq(_bdh_validate_finite(1.0), BDH_ERR_NONE, "1 is finite");

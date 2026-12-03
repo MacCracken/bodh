@@ -29,7 +29,10 @@
 # - `error` rows (M1 part 1): src/error.cyr's codes in 1.1.0's variant order and its Display texts, and
 #   src/validate.cyr's validators and finite_result, each refusal by its Rust variant name, class A;
 # - `json` rows (M1 part 3a): src/json.cyr's writers (src/fmtf.cyr's f64 printer, src/fmtf32.cyr's f32 printer) and
-#   bdh_err_to_json, byte for byte against serde_json's text, class A.
+#   bdh_err_to_json, byte for byte against serde_json's text, class A;
+# - `json::read::*` rows (M1 part 3b): src/json.cyr's readers and bdh_err_from_json against serde_json's verdict and
+#   value for each document, class A. A document serde_json reads but bayan refuses whole is accepted under ADR 0002
+#   row 16 when its note says so and the port refused it (`_par_accepted`).
 
 include "tests/ulp.cyr"
 include "src/constants.cyr"
@@ -200,12 +203,183 @@ fn _par_json(fp, fl): i64 {
         e = _bdh_json_w_vec_f64(sb, _par_fbuf, n);
     }
     if (_par_eq(fp, fl, "json::err") == 1) { e = bdh_err_to_json(_par_in(0), sb); }
+    if (fl > 12 && memeq(fp, "json::read::", 12) == 1) { return _par_json_read(fp, fl); }
     if (e == 0 - 2) { return 0; }
     if (e != BDH_ERR_NONE) {
         _par_got_err(e);
         return 1;
     }
     _par_got_text(load64(sb), load64(sb + 8));
+    return 1;
+}
+
+# ── json reading ────────────────────────────────────────────────────────────────────
+# `json::read::<type>` rows (M1 part 3b): the document, its `s:` input decoded byte for byte (it may hold any byte,
+# NUL included), read through `_bdh_json_decode` with a reader for the type, or bdh_err_from_json. Probe and Level are
+# harness shapes (scripts/golden/emit/serde_read.py) that read through src/json.cyr's struct and unit-variant helpers.
+var _par_doc_buf = 0;
+var _par_doc_cap = 0;
+var _par_rd_out = 0;
+
+# Input token k, an `s:` token, decoded into the shared document buffer: its length, or −1.
+#must_use
+fn _par_in_doc(k): i64 {
+    var at = k * 8;
+    if (k >= _par_in_n || load64(_par_in_k + at) != 115) { return 0 - 1; }
+    var p = load64(_par_in_v + at);
+    var len = load64(_par_in_l + at);
+    if (len + 1 > _par_doc_cap) {
+        _par_doc_cap = len + 1;
+        _par_doc_buf = alloc(_par_doc_cap);
+        if (_par_doc_buf == 0) { return 0 - 1; }
+    }
+    var n = 0;
+    var j = 0;
+    while (j < len) {
+        var c = load8(p + j);
+        if (c == 37) {
+            if (j + 2 >= len) { return 0 - 1; }
+            var hi = _par_hex_upper(load8(p + j + 1));
+            var lo = _par_hex_upper(load8(p + j + 2));
+            if (hi < 0 || lo < 0) { return 0 - 1; }
+            c = hi * 16 + lo;
+            j = j + 3;
+        } else {
+            j = j + 1;
+        }
+        store8(_par_doc_buf + n, c);
+        n = n + 1;
+    }
+    return n;
+}
+
+# The root as an f64.
+#must_use
+fn _par_cb_f64(doc, out): i64 { return _bdh_json_f64(_bdh_json_root(doc), out); }
+
+# The root as an f32 (its 4 bytes at out).
+#must_use
+fn _par_cb_f32(doc, out): i64 { return _bdh_json_f32(doc, _bdh_json_root(doc), out); }
+
+# The root as a usize.
+#must_use
+fn _par_cb_usize(doc, out): i64 { return _bdh_json_u64(_bdh_json_root(doc), out); }
+
+# The root as a Vec<f64>: its length at out, its elements from out + 8 (at most 240).
+#must_use
+fn _par_cb_vec(doc, out): i64 {
+    var root = _bdh_json_root(doc);
+    var e = _bdh_json_vec_f64(root, out + 8, 240);
+    if (e == BDH_ERR_NONE) { store64(out, _bdh_json_arr_len(root)); }
+    return e;
+}
+
+# Probe {a: f64, b: f32, n: usize, v: Vec<f64>}: a at out, b's 4 bytes at out + 8, n at out + 16, v's length at
+# out + 24 and its elements from out + 32 (at most 220). Every field is read before any is judged.
+#must_use
+fn _par_cb_probe(doc, out): i64 {
+    var names[32];
+    store64(&names, "a");
+    store64(&names + 8, "b");
+    store64(&names + 16, "n");
+    store64(&names + 24, "v");
+    var sl[32];
+    var e = _bdh_json_struct(_bdh_json_root(doc), &names, 4, &sl);
+    if (e != BDH_ERR_NONE) { return e; }
+    e = _bdh_json_f64(load64(&sl), out);
+    if (e == BDH_ERR_NONE) { e = _bdh_json_f32(doc, load64(&sl + 8), out + 8); }
+    if (e == BDH_ERR_NONE) { e = _bdh_json_u64(load64(&sl + 16), out + 16); }
+    if (e == BDH_ERR_NONE) { e = _bdh_json_vec_f64(load64(&sl + 24), out + 32, 220); }
+    if (e == BDH_ERR_NONE) { store64(out + 24, _bdh_json_arr_len(load64(&sl + 24))); }
+    return e;
+}
+
+# Level {Low, Mid, High}: the variant's index at out.
+#must_use
+fn _par_cb_level(doc, out): i64 {
+    var names[24];
+    store64(&names, "Low");
+    store64(&names + 8, "Mid");
+    store64(&names + 16, "High");
+    return _bdh_json_unit_variant(_bdh_json_root(doc), &names, 3, out);
+}
+
+# Appends the n f64 words at p to the got list.
+fn _par_got_fs(p, n) {
+    var j = 0;
+    while (j < n) {
+        _par_got_f(load64(p + j * 8));
+        j = j + 1;
+    }
+}
+
+fn _par_json_read(fp, fl): i64 {
+    var n = _par_in_doc(0);
+    if (n < 0) { return 0 - 1; }
+    if (_par_rd_out == 0) { _par_rd_out = alloc(2048); }
+    var out = _par_rd_out;
+    var buf = _par_doc_buf;
+    var e = 0 - 2;
+    var kind = 0;
+    if (_par_eq(fp, fl, "json::read::f64") == 1) {
+        e = _bdh_json_decode(buf, n, &_par_cb_f64, out);
+        kind = 1;
+    }
+    if (_par_eq(fp, fl, "json::read::f32") == 1) {
+        e = _bdh_json_decode(buf, n, &_par_cb_f32, out);
+        kind = 2;
+    }
+    if (_par_eq(fp, fl, "json::read::usize") == 1) {
+        e = _bdh_json_decode(buf, n, &_par_cb_usize, out);
+        kind = 3;
+    }
+    if (_par_eq(fp, fl, "json::read::vec_f64") == 1) {
+        e = _bdh_json_decode(buf, n, &_par_cb_vec, out);
+        kind = 4;
+    }
+    if (_par_eq(fp, fl, "json::read::Probe") == 1) {
+        e = _bdh_json_decode(buf, n, &_par_cb_probe, out);
+        kind = 5;
+    }
+    if (_par_eq(fp, fl, "json::read::Level") == 1) {
+        e = _bdh_json_decode(buf, n, &_par_cb_level, out);
+        kind = 6;
+    }
+    if (_par_eq(fp, fl, "json::read::BodhError") == 1) {
+        var t, v = bdh_err_from_json(buf, n);
+        e = BDH_ERR_NONE;
+        if (is_ok(t) == 1) { store64(out, v); } else { e = v; }
+        kind = 7;
+    }
+    if (e == 0 - 2) { return 0; }
+    if (e != BDH_ERR_NONE) {
+        _par_got_err(e);
+        return 1;
+    }
+    if (kind == 1) { _par_got_f(load64(out)); }
+    if (kind == 2) {
+        var w: f64 = f32_to(load32(out));
+        _par_got_f(w);
+    }
+    if (kind == 3 || kind == 7) { _par_got_i(load64(out)); }
+    if (kind == 4) {
+        _par_got_seq(load64(out));
+        _par_got_fs(out + 8, load64(out));
+    }
+    if (kind == 5) {
+        _par_got_f(load64(out));
+        var wb: f64 = f32_to(load32(out + 8));
+        _par_got_f(wb);
+        _par_got_i(load64(out + 16));
+        _par_got_seq(load64(out + 24));
+        _par_got_fs(out + 32, load64(out + 24));
+    }
+    if (kind == 6) {
+        var idx = load64(out);
+        if (idx == 0) { _par_got_e("Level.Low"); }
+        if (idx == 1) { _par_got_e("Level.Mid"); }
+        if (idx == 2) { _par_got_e("Level.High"); }
+    }
     return 1;
 }
 
@@ -350,10 +524,15 @@ fn _par_c_bound(fp, fl): i64 {
     return 0 - 1;
 }
 
-# The ADR accepting a divergent row (function and raw input field), or 0. ADR 0002's rows arrive with their modules.
+# The ADR accepting a divergent row (function and raw input field), or 0. ADR 0002 row 16: a document serde_json reads
+# but bayan refuses whole, which the row's note names, when the port refused it (and gave nothing else).
 #must_use
 fn _par_accepted(fp, fl, ip, il): i64 {
-    return 0;
+    var tag = "ADR 0002 row 16";
+    if (_par_note_l < 15 || memeq(_par_note_p, tag, 15) == 0) { return 0; }
+    if (_par_got_n != 1 || load64(_par_got_k) != 69) { return 0; }
+    if (_par_eq(load64(_par_got_v), load64(_par_got_l), "Deserialize") == 0) { return 0; }
+    return 16;
 }
 
 # No ADR's accepted rows are summarised quietly yet.

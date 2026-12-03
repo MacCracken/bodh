@@ -356,3 +356,94 @@ heap growth.
 The f64 printer's bignum is the cost; rasayan measured 3.7 µs on its host.
 
 **`scripts/gates.sh`:** all steps exit 0 (142 s), with `vendor_fmtf.py --check` added.
+
+### 4d. Part 3b: reading serde_json's documents (2026-12-02)
+
+**What serde_json reads.** bodh 1.1.0 depends on serde only (serde_json is a dev-dependency), so the reference is
+serde_json 1.0.154's `from_slice`, read from its source as text (`de.rs`, `read.rs`), with `float_roundtrip`:
+- a float is rounded once and correctly, and an f32 field's decimal straight to f32 (`single_precision`);
+- an integer goes through `u64 as f64` / `i64 as f32`, one rounding too; `-0` is the float −0.0, so a usize refuses it;
+- a string serde_json reads is checked (escapes, surrogate pairs, UTF-8); a skipped one only for syntax;
+- every struct key is decoded and checked, the unknown ones too;
+- serde derive's rules: the map form (unknown members skipped, a field twice or missing refused) or the sequence form
+  of exactly the fields' count; a unit variant as `"Name"` or `{"Name":null}`; a newtype variant as `{"Name":value}`.
+
+Without `float_roundtrip`, serde_json's parse is not correctly rounded on some decimals of 16 or more digits. bodh
+records the correctly rounded value, as the sibling ports do (ADR 0004, amended).
+
+**The readers** (`src/json.cyr`) are pramana 2.0.1's, renamed:
+- the pre-pass for bayan's gaps (ledger L7: integers past 2⁶³, `-0`, raw control bytes; L9: exponents of 7 or more
+  digits), and a document-size guard (L8);
+- bayan's tree in a work-table arena of 24 times the text, doubling;
+- readers for f64, usize, String, Vec<f64>, and serde's struct, unit-variant and newtype-variant rules.
+
+bodh adds the f32 reader, pravash 2.0.0's midpoint step (L3b). The document keeps its rewritten text. Where the f64
+nearest the decimal is exactly an f32 midpoint, the decimal's digits are compared with it as bignums, and an integer
+past 2⁵³ is compared as a word. 562 golden f32 documents take the decimal step and 141 the integer one.
+`bdh_err_from_json` reads a 1.x BodhError to its code, the message checked and dropped.
+
+**Golden rows**, `json.tsv` +9,831, class A:
+- 2,971 one-number documents, each read as an f64, an f32 and a usize:
+  - hand edges: the range and underflow thresholds of both formats, `-0`, 2⁶³, 2⁶⁴, exponents of 7 to 9 digits, 37
+    malformed documents and 6 that hold no number;
+  - the shortest texts both printers write;
+  - 400 random decimals of 1 to 40 digits;
+  - 90 exact f64 midpoints, each also nudged up and down by one unit 24 places past its last digit;
+  - two exact f32 midpoints in every third binade, nudged both ways and moved past the f64 neighbour;
+  - the u64 → f32 midpoints past 2⁵³, ±1;
+- one document of a million bytes (`0.` and 999,999 zeros, then `15e1000000`: 1.5), for L9's in-range path;
+- 64 Vec<f64> documents and 126 BodhError documents. The BodhError set covers every variant with 24 messages:
+  escapes, surrogates, invalid UTF-8 and raw controls;
+- 696 Probe documents, a harness struct `{a: f64, b: f32, n: usize, v: Vec<f64>}`, and 31 Level documents
+  (`{Low, Mid, High}`). The Probe set covers both forms and shuffled orders, each field missing or twice or malformed,
+  27 kinds of skipped member, and 450 one-byte mutations.
+
+Two models give each verdict:
+- **Model 1** (`emit/serde_read.py`) parses a tree by serde_json's skip grammar, then applies serde's rules to it. It
+  rounds by CPython's int/int division and an exact search of f32 neighbours.
+- **Model 2** (`validate.py`) is pramana's type-guided stream. It rounds by `float()` and an exact rational rounding.
+
+Each also models bayan's whole-document refusals. They agree on all 9,831 documents and on the 9 that bayan refuses
+while serde_json reads them: 3 duplicate keys, 3 nestings past 128, 3 lone surrogates, all in skipped members. Those
+rows keep serde_json's value; their note names ADR 0002 row 16, and the harness accepts the port's refusal there only.
+
+**Tamper tests** (each restored):
+
+| Change | Rows that fail |
+|---|---|
+| the f32 midpoint step dropped from the port | 193 |
+| the u64 → f32 midpoint compare broken | 16 |
+| leading whitespace refused | 7 |
+| model 1's f32 ties sent to odd | 238 (`validate.py`) |
+
+**Harness:** `4 modules, 0 failing | rows: 40248 ok, 0 failed, 0 measured, 0 pending, 9 accepted`, one line on ELF,
+`--bounds`, PE and aarch64.
+
+The writer rows are byte-identical to part 3a's: json.tsv without the reader rows renders to the committed digest.
+
+**Tests:**
+- `tests/json.tcyr` has 133 checks: the readers on each kind's edges, the f32 midpoints from both sides, u64 → f32,
+  serde's struct and variant rules, the error codec, and 10⁴ reads with 0 heap bytes and no slot left claimed.
+- `tests/error.tcyr` carries 1.1.0's `test_error_serde_roundtrip`, so all 12 of error.rs's and math.rs's Rust tests
+  are carried.
+- `tests/bodh.fcyr` fuzzes the seven readers on 21,000 mutated documents a pass. 1,999 are accepted, and every one
+  round-trips. No other code appears, no slot is left claimed, and a second pass grows no heap and gives the same
+  digest. It also passes under `--poison --bounds`.
+
+**Bench** (`tests/json.bcyr`, a whole document per read, x86_64):
+
+| An f64 (17 digits) | An f32 | An f32 at a midpoint | A four-field struct | BodhError |
+|---|---|---|---|---|
+| 1.14 µs | 521 ns | 2.71 µs | 4.04 µs | 1.40 µs |
+
+**A build cost.** With `bayan` in `[deps] stdlib`, every compile takes bayan's bundle and its unicode tables in (bayan's
+open issue 2026-10-31). The scaffold binary (`src/main.cyr`, which calls nothing of bayan's) grows from 31,048 to
+403,240 bytes after dead-code elimination, and its build from 0.15 to 0.51 s. `dist/bodh.deps` now names bayan and
+fnptr, so a consumer pays the same. Measured, not gated; an addendum is drafted (`issues/`).
+
+**Corrected in passing.** CLAUDE.md and the plan's language review said every `var buf[N]` in a function is static.
+That has not been true since Cyrius 6.3.15: an array local lives in its frame, per call and per thread, unless it is
+past the ~120 KB frame budget, which the compiler warns about. Both now say so.
+
+**`scripts/gates.sh`:** all steps exit 0 (137 s). The first run had other work beside it, and wine truncated three PE
+test logs: they exited 0 with no summary, which the script reports as a failure. Run alone, every step was clean.

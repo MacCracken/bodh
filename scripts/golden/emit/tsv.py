@@ -117,10 +117,12 @@ class Module:
         self.name = name
         self.rows = []
 
-    def row(self, fn, cls, ins, outs):
+    def row(self, fn, cls, ins, outs, note=None):
+        """A row; `note` (an ADR mapping, which the harness reads at the note's start) goes before the generated text."""
         if cls not in CLASSES:
             raise ValueError(cls)
-        note = "%s(%s) -> %s" % (fn, ", ".join(human(t) for t in ins[:8]), ", ".join(human(t) for t in outs[:8]))
+        text = "%s(%s) -> %s" % (fn, ", ".join(human(t)[:200] for t in ins[:8]), ", ".join(human(t) for t in outs[:8]))
+        note = text if note is None else note + "; " + text
         if len(note) > NOTE_CAP:
             note = note[: NOTE_CAP - 1] + "…"
         self.rows.append("%s\t%s\t%s\t%s\t%s" % (fn, cls, wire_list(ins), wire_list(outs), note))
