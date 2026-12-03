@@ -5,8 +5,9 @@
 
 ## Version
 
-**1.1.0** in `VERSION` until M6, when it becomes 2.0.0, the Cyrius port. The Rust crate stays at **1.1.0** (tag
-`1.1.0`, `522b448`), frozen in `rust-old/` as the functional spec (ADR 0001).
+**2.0.0** in `VERSION` (M6 part 4), the Cyrius port; `cyrius.cyml` reads it and `dist/bodh.cyr` carries it. The tag
+is the maintainer's to push. The Rust crate stays at **1.1.0** (tag `1.1.0`, `522b448`), frozen in `rust-old/` as the
+functional spec (ADR 0001) until the maintainer retires it.
 
 ## Toolchain
 
@@ -88,9 +89,12 @@ regenerated, both models agreeing on every row; the corpus 282,137 ok and 970 ac
 | M6 part 1 — integration and doc tests | ✅ `tests/integration.tcyr`: 1.1.0's 31 integration tests as `integration::<Rust name>` and its crate docs' example as `lib::doc_test_1`, in the port's shapes; the Rust-test ledger complete (421 of 422 carried, 1 retired, plan D3); `docs/development/surface-parity.md`, the map of 1.1.0's 323 public items in 18 modules (`scripts/surface_parity.py --write`), and the gate now runs the surface check with `--check` (`port-parity.md` §9a) |
 | M6 part 2 — the example | ✅ `docs/examples/basic.cyr` (1.1.0's `examples/basic.rs` on `dist/bodh.cyr`); `docs/examples/basic.expected` written by `gen.py` (`emit/example.py`, the first model's calls, no value within 10⁻⁶ of a rounding tie) and re-derived by `validate.py` from basic.rs's text and the golden rows; `scripts/gates.sh` compares the example's output on ELF, PE and aarch64; development.tsv gains the example's age (1,639 rows) (`port-parity.md` §9b) |
 | M6 part 3 — migration guide and documents | ✅ `docs/guides/migration-2.0.md` (getting the library, the names and every type, the shapes of calls and results, JSON, accuracy, what is removed, performance, each difference with its ADR 0002 row); README, getting-started and CONTRIBUTING rewritten for Cyrius, SECURITY's supported versions; every Cyrius snippet compiled; the surface map gains 1.1.0's five `pub const` (328 items) (`port-parity.md` §9c) |
+| M6 part 4 — the release | ✅ CI on three targets (`.github/workflows/ci.yml`): a checks job, a corpus job (`gen.py` with every generated file and the digests as committed, then `validate.py`), a test matrix (the suite and the example on ELF, bounds-checked ELF, aarch64 and PE, warning-free, and execution coverage) and a bench job, the toolchain from `cyrius.cyml`'s pin through `.github/actions/setup-cyrius`; release.yml checks the lock and the bundle; `VERSION` 2.0.0, `dist/bodh.cyr` regenerated; CHANGELOG `[2.0.0]` with its Breaking section (`port-parity.md` §9d) |
 
-Next: M6 part 4, the Cyrius CI on three targets, `VERSION` 2.0.0, `dist/bodh.cyr` regenerated and the release
-changelog.
+**M6 is complete, and with it the port: bodh 2.0.0** (`port-parity.md` §9d). 283,108 golden rows on three targets
+(282,138 bit for bit, 970 accepted under ADR 0002 rows 8 and 16), 421 of 422 Rust tests carried, 328 public items
+mapped, 48 of 48 bench twins. Left for the maintainer: tag `2.0.0`, and
+retire `rust-old/` when the port no longer needs its text. The 2.1 candidates are in the roadmap.
 
 ## Consumers
 

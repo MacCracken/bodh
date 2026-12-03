@@ -18,19 +18,19 @@
 > [rasayan's plan](../../../rasayan/docs/development/rasayan-port-plan.md) (structure, parity classes, gates). Where
 > this plan says "as pramana" or "as rasayan", follow that document.
 >
-> 🟡 **Status:** planned 2026-12-02. The maintainer **accepted D1–D13** (§0.2) the same day ("Accept all"), and
-> [ADR 0001](../adr/0001-cyrius-port-with-python-oracle.md) records them, with ADRs 0002–0004. **M0 part 1 is done**
-> (steps 0–2: the Rust benchmark column, the `cyrius port` scaffold, the repairs), and **part 2** (steps 3–7: the
-> manifest, the Python/MPFR oracle with its 21,363-row corpus, the generated constants, the parity harness and the
-> math check, [`port-parity.md`](port-parity.md) §0–2), and **part 3** (steps 8–10: `scripts/gates.sh` on three
-> targets, the correctly rounded primitives vendored and verified, the probes, the upstream drafts). **M0 is
+> ✅ **Status:** planned 2026-12-02, complete 2026-12-03. The maintainer **accepted D1–D13** (§0.2) the same day
+> ("Accept all"), and [ADR 0001](../adr/0001-cyrius-port-with-python-oracle.md) records them, with ADRs 0002–0004. **M0
+> part 1 is done** (steps 0–2: the Rust benchmark column, the `cyrius port` scaffold, the repairs), and **part 2**
+> (steps 3–7: the manifest, the Python/MPFR oracle with its 21,363-row corpus, the generated constants, the parity
+> harness and the math check, [`port-parity.md`](port-parity.md) §0–2), and **part 3** (steps 8–10: `scripts/gates.sh`
+> on three targets, the correctly rounded primitives vendored and verified, the probes, the upstream drafts). **M0 is
 > complete.** **M1 is complete** (parts 1, 2, 3a and 3b: the error codes and validators, the Rust f64 surface, the
 > work-table pool, and serde_json's JSON written and read, [`state.md`](state.md)). **M2 is complete** (psychophysics,
 > learning, decision, irt and bridge, [`port-parity.md`](port-parity.md) §5). **M3 is complete** (cognition, memory and
 > attention, §6). **M4 is complete** (bayesian, perception and psychometrics, §7). **M5 is complete** (emotion, stress,
-> motivation, social and development, §8). **M6 parts 1–3 are done** (the integration and doc tests, the
-> surface-parity map, §9a; the example and its gate, §9b; the migration guide and the documents, §9c); next is part 4,
-> the CI, the version and the release.
+> motivation, social and development, §8). **M6 is complete** (the integration and doc tests and the surface-parity
+> map, §9a; the example and its gate, §9b; the migration guide and the documents, §9c; the CI, the version and the
+> release changelog, §9d): **the port is bodh 2.0.0**, its tag the maintainer's to push.
 
 | Thing | Value | Source |
 |---|---|---|
@@ -639,4 +639,4 @@ struct calls, and `f64_parse` dropping exponent digits.
 | M3 Cognition and memory | ✅ done 2026-12-02: parts 1–3 (cognition, memory, attention) | cognition 15,022, memory 21,192 and attention 26,075 (C, B, A), model 2 by a separate agent per part; corpus 173,137 ok and 843 accepted (ADR 0002 rows 8 and 16) on three targets | 86 of 86 | 11 twins, 3.1–12.5× Rust | the Defaults generated; usize, f32 and Vec<f64> struct fields; attention_bottleneck's stable sort; ChunkHistory a borrowed view; ADR 0002 rows 20–21; P7's 2.1 candidates in the roadmap (`port-parity.md` §6d) |
 | M4 Inference and measurement | ✅ done 2026-12-03: parts 1–3 (bayesian, perception, psychometrics) | bayesian 31,671 (C, B), perception 9,686 (C, A) and psychometrics 11,025 (B, A), model 2 by a separate agent per part, agreeing on every row; corpus 225,492 ok and 870 accepted (ADR 0002 rows 8 and 16) on three targets | 67 of 67 | 8 twins, 2.7–9.2× Rust | the odds loop and its log-odds fallback, chains of up to 1,800 pairs; AS241 with its splits swept from both sides; the f32 item matrix (D8) and the scale-aware zero-variance test at its threshold; per-respondent sums in 1.1.0's order; ADR 0002 row 22; P7: the log-odds route near 0 a 2.1 candidate (`port-parity.md` §7d) |
 | M5 Affect, motivation, social | ✅ done 2026-12-03: parts 1–5 (emotion, stress, motivation, social, development) | emotion 21,632, stress 17,033, motivation 10,086, social 6,363 and development 1,638 (C, B, A), model 2 by a separate agent per part, agreeing on every row; corpus 282,146 ok and 968 accepted (ADR 0002 rows 8 and 16) on three targets, 282,137 and 970 once the seeded grids carry full significands (`port-parity.md` §8g) | 116 of 116 | 11 twins, 2.9–15.3× Rust (48 of 48 in all) | struct-literal, free-function and tuple-literal match tables generated; Affect's struct-returning methods through `out`; a null struct read as NaN fields; classify_emotion across its exact Voronoi boundaries; bhava's call shapes as noted rows; full-significand seeded values; P7: `1 − e^(−x)` a 2.1 candidate (`port-parity.md` §8f) |
-| M6 Release 2.0.0 | 🟡 parts 1–3 of 4 done 2026-12-03 (the integration and doc tests, the surface-parity map; the example and its gate; the migration guide, README, getting-started, CONTRIBUTING and SECURITY) | no new module; development 1,639 with the example's age; the corpus 282,138 ok and 970 accepted on three targets | 421 of 422 (all 31 integration and the 1 doc test; 1 retired, D3) | 48 twins | `docs/development/surface-parity.md`: 328 items in 18 modules (the five `pub const` from part 3), 0 failures; the gate now runs the surface check with `--check` (`port-parity.md` §9a); `docs/examples/basic.cyr`, its output gated against `basic.expected` on three targets (§9b); `docs/guides/migration-2.0.md`, every snippet compiled (§9c) |
+| M6 Release 2.0.0 | ✅ done 2026-12-03: parts 1–4 (the integration and doc tests, the surface-parity map; the example and its gate; the migration guide, README, getting-started, CONTRIBUTING and SECURITY; the CI on three targets, `VERSION` 2.0.0 and the release changelog) | no new module; development 1,639 with the example's age; the corpus 282,138 ok and 970 accepted on three targets | 421 of 422 (all 31 integration and the 1 doc test; 1 retired, D3) | 48 twins | `docs/development/surface-parity.md`: 328 items in 18 modules (the five `pub const` from part 3), 0 failures; the gate now runs the surface check with `--check` (`port-parity.md` §9a); `docs/examples/basic.cyr`, its output gated against `basic.expected` on three targets (§9b); `docs/guides/migration-2.0.md`, every snippet compiled (§9c); CI: checks, the corpus (gen.py, then validate.py), the suite and the example on four targets, benches (§9d) |

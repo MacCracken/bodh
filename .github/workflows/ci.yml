@@ -7,88 +7,235 @@ on:
     branches: [main]
   workflow_call:   # reusable: release.yml gates on this CI workflow
 
+permissions:
+  contents: read
+
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+defaults:
+  run:
+    shell: bash   # -eo pipefail: a failure anywhere in a pipe fails its step
+
+# bodh 2.0.0 is Cyrius, checked against Rust 1.1.0's function as Python models with MPFR (ADR 0001). No Rust runs
+# here: rust-old/ is read as text, and its own workflows (rust-old/.github/) are part of the frozen spec, never run.
+# Each task runs once. checks, corpus and bench start together; test starts when the corpus is up:
+# - checks: everything that needs neither the corpus nor a test run;
+# - corpus: gen.py writes the golden corpus and validate.py proves every row against the second model, before any
+#   `cyrius test`; the corpus goes to test as an artifact;
+# - test: the whole suite and the example on x86_64 ELF (plain and bounds-checked), aarch64 (qemu) and PE (wine);
+# - bench: the benches, which read no corpus.
+# `cyrius audit` is not run here: its stages are fmt, lint and docs (checks), tests (test) and bench (bench). The local
+# release gate, scripts/gates.sh, runs it, with the probes and cr_verify.py's sweep of the primitives on three targets.
 jobs:
-  build-and-test:
-    name: Build & Test
+  checks:
+    name: Checks
     runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      # Left unquoted, the shell expands the globs.
+      SOURCES: src/*.cyr tests/*.cyr tests/*.tcyr tests/*.bcyr tests/*.fcyr scripts/probes/*.cyr
+      EXAMPLES: docs/examples/*.cyr
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4 (pinned — the release-integrity hardening item)
 
-      - name: Install Cyrius toolchain
-        # The cyrius.cyml [package].cyrius pin is the single source of
-        # truth for the toolchain version — never hardcode it here. Read
-        # the pin and hand it to the canonical upstream installer, which
-        # fetches + lays out $HOME/.cyrius/{bin,lib}. Do NOT hand-roll
-        # curl+tar+cp — scripts/install.sh is the supported entry point
-        # (matches patra / sigil).
-        run: |
-          set -e
-          CYRIUS_VERSION="$(grep '^cyrius = ' cyrius.cyml | head -1 | sed 's/cyrius = "\(.*\)"/\1/')"
-          echo "Installing Cyrius $CYRIUS_VERSION"
-          curl -sSf https://raw.githubusercontent.com/MacCracken/cyrius/main/scripts/install.sh | \
-            CYRIUS_VERSION="$CYRIUS_VERSION" sh
-          echo "$HOME/.cyrius/bin" >> "$GITHUB_PATH"
+      - uses: ./.github/actions/setup-cyrius
 
-      - name: Install MPFR (the oracle's reference)
-        run: sudo apt-get update && sudo apt-get install -y libmpfr6
-
-      - name: Generate the golden corpus
-        # tests/golden/ is generated, never committed (port plan D12): Python transcriptions of rust-old/src with MPFR,
-        # no Rust (ADR 0001). The digests must be the committed ones, and the generated sources current.
-        run: |
-          python3 -I -B scripts/golden/gen.py .
-          python3 -I -B scripts/golden/gen.py . --digests
-          git diff --exit-code -- src/constants.cyr tests/constants_rows.cyr
-
-      - name: Resolve dependencies
-        # --locked: the resolution must match the committed cyrius.lock.
+      - name: Lockfile matches lib/
         run: cyrius deps --locked
 
-      - name: Build
+      - name: Format
+        run: cyrius fmt --check $SOURCES $EXAMPLES
+
+      - name: Lint (fails on any warning)
+        run: cyrius lint --exit-with-count $SOURCES $EXAMPLES
+
+      - name: Docs (every public fn has its comment)
+        run: cyrius doc --check src/*.cyr $EXAMPLES
+
+      - name: Include audit
+        run: cyrius vet src/main.cyr
+
+      - name: Build (warning-free)
         run: |
           mkdir -p build
-          cyrius build src/main.cyr build/${{ github.event.repository.name }}
+          cyrius build src/main.cyr build/${{ github.event.repository.name }} 2>&1 | tee "$RUNNER_TEMP/build.log"
+          if grep -n 'warning:' "$RUNNER_TEMP/build.log"; then
+            echo "::error::cyrius build printed the warnings above; it must be warning-free"
+            exit 1
+          fi
 
-      - name: Test
-        # Bare `cyrius test` auto-discovers tests/*.tcyr, tests/parity.tcyr (the golden corpus replay) among them.
-        run: cyrius test
-
-      - name: Test (bounds-checked)
-        run: cyrius test --bounds
-
-      - name: Bench
-        run: cyrius bench
-
-      - name: Audit (fmt, lint, docs, tests, bench)
-        # Not piped: the step must see audit's own exit status.
-        run: cyrius audit
-
-      - name: Bundle current
-        # dist/ is generated and committed: it must be what `cyrius distlib` writes now.
+      - name: Bundle current (dist/bodh.cyr is what distlib writes from [lib])
         run: cyrius distlib --check
 
-  reference:
-    # The golden corpus against the second, independent model (port plan §3.2): Python and MPFR, no Rust toolchain.
-    # rust-old/ is read as text, never built or run (ADR 0001).
-    name: Reference (Python + MPFR)
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+      - name: tests/lib.cyr lists [lib]'s modules in [lib]'s order
+        run: |
+          diff <(awk '/^\[lib\]/{f=1; next} /^\[/{f=0} f' cyrius.cyml | grep -oE '"src/[^"]+"' | tr -d '"') \
+               <(grep -oE '^include "src/[^"]+"' tests/lib.cyr | grep -oE 'src/[^"]+')
 
-      - name: Install MPFR
-        run: sudo apt-get update && sudo apt-get install -y libmpfr6
+      - name: Fuzz (the JSON readers on mutated documents, poisoned and bounds-checked)
+        run: cyrius fuzz --poison --bounds
+
+      - name: Surface parity (every public item of 1.1.0 has its port; docs/development/surface-parity.md current)
+        run: python3 -I -B scripts/surface_parity.py . --check
+
+      - name: Rust-test ledger (every 1.1.0 test carried or retired; docs/development/rust-test-ledger.md current)
+        run: python3 -I -B scripts/rust_test_ledger.py . --check
+
+      - name: Vendored primitives current (src/crmath*.cyr; unverified without the sibling checkouts)
+        run: python3 -I -B scripts/vendor_crmath.py . --check
+
+      - name: Vendored printers current (src/fmtf*.cyr; unverified without ../impetus)
+        run: python3 -I -B scripts/vendor_fmtf.py . --check
+
+  corpus:
+    # The golden corpus is generated, never committed (port plan D12): Python transcriptions of rust-old/src with
+    # MPFR. Every value is MPFR's correctly rounded one, so any host writes the same bytes, and the digests must be the
+    # committed ones. gen.py also writes the generated sources and docs/examples/basic.expected, which must be the
+    # committed files. validate.py then re-derives every row, and the example's output, from its own reading.
+    name: Golden corpus (gen.py, then validate.py)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4 (pinned — the release-integrity hardening item)
+
+      - name: MPFR
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libmpfr6
 
       - name: The MPFR binding's self-checks
         run: python3 -I -B scripts/golden/mpfr_ref.py
 
-      - name: Generate the corpus; digests as committed
-        run: |
-          python3 -I -B scripts/golden/gen.py .
-          python3 -I -B scripts/golden/gen.py . --digests
+      - name: Generate
+        run: python3 -I -B scripts/golden/gen.py .
 
-      - name: Every golden row against the second model
+      - name: Generated files current (src/constants.cyr, src/*_data.cyr, tests/constants_rows.cyr, basic.expected)
+        # tests/golden/ is ignored, so after gen.py the tree must be exactly the commit.
+        run: |
+          if [ -n "$(git status --porcelain)" ]; then
+            git status --short
+            git diff | head -60
+            echo "::error::gen.py's output differs from the committed files"
+            exit 1
+          fi
+
+      - name: Digests as recorded
+        run: python3 -I -B scripts/golden/gen.py . --digests
+
+      - name: Every golden row, and the example's output, against the second model
         run: python3 -I -B scripts/golden/validate.py .
+
+      - name: Hand the corpus to the test jobs
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: golden-corpus
+          path: tests/golden/
+          if-no-files-found: error
+          retention-days: 3
+
+  test:
+    name: Test (${{ matrix.mode }})
+    needs: [corpus]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        # The whole suite, the parity replay among it, on every target: the same inputs must give the same bits
+        # everywhere (ADR 0003). The example runs on the three targets scripts/gates.sh runs it on.
+        include:
+          - mode: x86_64 ELF
+            flags: ''
+            example: elf
+          - mode: x86_64 ELF, bounds-checked
+            flags: '--bounds'
+            example: ''
+          - mode: aarch64, qemu
+            flags: '--aarch64'
+            example: aarch64
+          - mode: PE, wine
+            flags: '--win'
+            example: win
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4 (pinned — the release-integrity hardening item)
+
+      - uses: ./.github/actions/setup-cyrius
+
+      - name: qemu (cyrius runs an aarch64 test through /usr/bin/qemu-aarch64)
+        if: matrix.flags == '--aarch64'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends qemu-user
+
+      - name: wine (the kernel runs a PE test through wine, by a binfmt entry for the MZ magic)
+        if: matrix.flags == '--win'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends wine
+          mountpoint -q /proc/sys/fs/binfmt_misc || sudo mount -t binfmt_misc binfmt_misc /proc/sys/fs/binfmt_misc
+          [ -e /proc/sys/fs/binfmt_misc/DOSWin ] || echo ':DOSWin:M::MZ::/usr/bin/wine:' | sudo tee /proc/sys/fs/binfmt_misc/register
+          echo "WINEDEBUG=-all" >> "$GITHUB_ENV"
+
+      - name: The corpus job's golden corpus
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: golden-corpus
+          path: tests/golden/
+
+      - name: Test (warning-free, not just passing)
+        # Bare `cyrius test` runs every tests/*.tcyr, tests/parity.tcyr's replay of the corpus among them. A compiler
+        # warning is a bug (CLAUDE.md), so any `warning:` in the output fails the step.
+        run: |
+          cyrius test ${{ matrix.flags }} 2>&1 | tee "$RUNNER_TEMP/test.log"
+          if grep -n 'warning:' "$RUNNER_TEMP/test.log"; then
+            echo "::error::cyrius test ${{ matrix.flags }} printed the warnings above; it must be warning-free"
+            exit 1
+          fi
+
+      - name: The example (docs/examples/basic.cyr prints basic.expected, byte for byte)
+        if: matrix.example != ''
+        run: |
+          case "${{ matrix.example }}" in
+            elf) flag=""; bin="build/examples/basic"; runner="" ;;
+            aarch64) flag="--aarch64"; bin="build/examples/basic.arm"; runner="qemu-aarch64" ;;
+            win) flag="--win"; bin="build/examples/basic.exe"; runner="wine" ;;
+          esac
+          mkdir -p build/examples
+          cyrius build $flag docs/examples/basic.cyr "$bin" 2>&1 | tee "$RUNNER_TEMP/example.log"
+          if grep -n 'warning:' "$RUNNER_TEMP/example.log"; then
+            echo "::error::docs/examples/basic.cyr built with the warnings above"
+            exit 1
+          fi
+          $runner "$bin" > build/examples/basic.out
+          diff docs/examples/basic.expected build/examples/basic.out
+
+      - name: Execution coverage (every public fn entered by a test run; at least 80 %)
+        if: matrix.flags == ''
+        run: cyrius coverage --exec --min 80
+
+  bench:
+    name: Benchmarks
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4 (pinned — the release-integrity hardening item)
+
+      - uses: ./.github/actions/setup-cyrius
+
+      - name: Bench (every bench builds and runs; the numbers are a record, not a gate)
+        # A shared runner's timings are not comparable run to run. The record is docs/benchmarks-rust-v-cyrius.md,
+        # measured on the development machine. This run's numbers go to the job summary.
+        run: |
+          cyrius bench 2>&1 | tee "$RUNNER_TEMP/bench.log"
+          if grep -n 'warning:' "$RUNNER_TEMP/bench.log"; then
+            echo "::error::cyrius bench printed the warnings above; its compiles must be warning-free"
+            exit 1
+          fi
+          {
+            echo "### cyrius bench on ${RUNNER_OS} (a shared runner)"
+            echo '```'
+            grep -E ' avg |passed, .* failed' "$RUNNER_TEMP/bench.log" || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"

@@ -72,8 +72,10 @@ Every value bodh computes is checked against a reference: 1.1.0's function evalu
 order, with exp, ln, log2, log1p, pow, tanh and atan2 correctly rounded by MPFR
 ([ADR 0001](docs/adr/0001-cyrius-port-with-python-oracle.md),
 [ADR 0003](docs/adr/0003-correct-rounding-is-the-accuracy-target.md)). Two Python models, written apart, produce
-the golden corpus, 282,138 rows, and the port matches every row bit for bit on x86_64 ELF, PE and aarch64. The
-oracle is Python's standard library and libmpfr; no Rust runs anywhere.
+the golden corpus, 283,108 rows. On x86_64 ELF, PE and aarch64 the port matches 282,138 of them bit for bit; the
+other 970 are refusals the [API differences](docs/adr/0002-port-api-divergences.md) record (rows 8 and 16), each
+accepted only where its row's note names it. The oracle is Python's standard library and libmpfr; no Rust runs
+anywhere.
 
 ## Build and test
 

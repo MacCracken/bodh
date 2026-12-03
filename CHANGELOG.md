@@ -5,11 +5,43 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
-## [Unreleased] — the Cyrius port (2.0.0)
+## [Unreleased]
 
-bodh is being ported to Cyrius under the [port plan](docs/development/bodh-port-plan.md). Rust 1.1.0 is the
-functional spec, frozen in `rust-old/`; the oracle is Python with MPFR, and no Rust runs in the tooling
-([ADR 0001](docs/adr/0001-cyrius-port-with-python-oracle.md)).
+## [2.0.0] - 2026-12-03 — the Cyrius port
+
+bodh 2.0.0 is the Rust crate 1.1.0 ported to Cyrius under the [port plan](docs/development/bodh-port-plan.md). It has
+every model, default, constant and validation rule of 1.1.0, in 1.1.0's operation order and check order, and every
+transcendental correctly rounded, so it gives the same bits on every target. Rust 1.1.0 was the functional spec,
+frozen in `rust-old/`; the oracle is Python with MPFR, and no Rust runs in the tooling
+([ADR 0001](docs/adr/0001-cyrius-port-with-python-oracle.md)). The port is checked against 1.1.0 by:
+- **Golden rows:** 283,108 from two independent Python models, replayed on x86_64 ELF, PE and aarch64: 282,138 bit
+  for bit, and 970 refusals ADR 0002 rows 8 and 16 record (a count at or past 2⁶³, a JSON document refused whole).
+- **Rust tests:** 421 of 1.1.0's 422, carried; the one retired tested the removed `correlation_to_determination`.
+- **Public surface:** all 328 public items mapped (`docs/development/surface-parity.md`).
+- **Benches:** all 48 twinned, at 2.7–23.1 times Rust's time (`docs/benchmarks-rust-v-cyrius.md`).
+- **The example:** its output is 1.1.0's, byte for byte.
+
+The Rust crate stays at 1.1.0 and gets no further releases.
+
+### Breaking
+
+- **The language.** bodh is a Cyrius library: a `[deps.bodh]` entry and `include "lib/bodh.cyr"`, in place of the
+  Cargo crate. The [migration guide](docs/guides/migration-2.0.md) maps every part of 1.1.0's API onto 2.0.0's.
+- **The API shapes** ([ADR 0002](docs/adr/0002-port-api-divergences.md), rows 1–22):
+  - errors are `BDH_ERR_*` codes in a value-form `Result`, with no message;
+  - struct and tuple results fill the caller's `out`;
+  - `None` is −1;
+  - slices are a pointer and a count, checked first;
+  - the item matrices are flat f32;
+  - names carry the `bdh` prefix.
+- **Accuracy.** Every transcendental is correctly rounded
+  ([ADR 0003](docs/adr/0003-correct-rounding-is-the-accuracy-target.md)), so results can differ from 1.1.0's in the
+  last bit wherever the host's libm misrounded; `spaced_repetition_interval` uses `pow` where 1.1.0 used `powi`.
+- **Removed:** `bridge::correlation_to_determination` (use `bdh_correlation_effect_size`); the Cargo features and the
+  `no_std` build (one bundle); derived `Debug` (`bdh_<enum>_name`).
+- **JSON** is serde_json's text, byte for byte ([ADR 0004](docs/adr/0004-serde-compatible-json.md)). An error is
+  written with an empty message. A document whose skipped members hold a duplicate key, nesting past 128 levels or a
+  lone surrogate escape is refused.
 
 ### Changed
 
@@ -314,6 +346,20 @@ functional spec, frozen in `rust-old/`; the oracle is Python with MPFR, and no R
     call, accuracy, and building and testing. Their snippets compile too.
   - **CONTRIBUTING and SECURITY:** the contribution workflow is Cyrius's (the toolchain, the oracle, the gates), and
     the security policy names its supported versions: 2.0.x, with the Rust 1.x line getting no further releases.
+- M6 part 4: the release. **M6 is complete; the port is 2.0.0.**
+  - **CI** (`.github/workflows/ci.yml`) runs on three targets, and no Rust anywhere:
+    - a checks job: fmt, lint, docs, vet, a warning-free build, the bundle, `tests/lib.cyr` against `[lib]`, the
+      fuzz harnesses, surface parity, the Rust-test ledger and the vendored files;
+    - a corpus job: `gen.py` writes the golden corpus, with every generated file and `basic.expected` required to be
+      the committed ones and the digests the recorded ones; then `validate.py` proves every row before any test;
+    - a test matrix: the whole suite and the example on x86_64 ELF, bounds-checked ELF, aarch64 (qemu) and PE (wine),
+      with any compiler warning failing it, and execution coverage at 80 % or more;
+    - a bench job, whose numbers go to the job summary.
+
+    The toolchain comes from `cyrius.cyml`'s pin, through one shared setup action (`.github/actions/setup-cyrius`).
+    The Rust workflows stay in `rust-old/.github/`, part of the frozen spec, which GitHub never runs.
+  - **Release** (`.github/workflows/release.yml`) also checks the lock and that `dist/bodh.cyr` is current.
+  - **Version:** `VERSION` is 2.0.0 (`cyrius.cyml` reads it), and `dist/bodh.cyr` is regenerated.
 
 ### Fixed
 

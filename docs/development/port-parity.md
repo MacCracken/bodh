@@ -2554,3 +2554,73 @@ no other public item kind the scanner misses: no `pub static`, `pub use` outside
 **Harness:** `20 modules, 0 failing | rows: 282138 ok, 0 failed, 0 measured, 0 pending, 970 accepted`, one line on
 ELF, `--bounds`, PE and aarch64. `scripts/gates.sh`: all steps exit 0 (275 s); the example identical on all three
 targets, surface parity 328 items with 0 failures, the ledger 421 of 422 carried.
+
+### 9d. Part 4: the release, and M6 complete (2026-12-03)
+
+**CI** (`.github/workflows/ci.yml`), after pramana's, with four jobs and no Rust:
+- **checks:**
+  - `cyrius deps --locked`, fmt, lint (`--exit-with-count`), `doc --check` and vet over every source, probe and
+    example;
+  - a warning-free build and `distlib --check`;
+  - `tests/lib.cyr` against `[lib]`;
+  - `cyrius fuzz --poison --bounds`;
+  - surface parity and the ledger with `--check`;
+  - the two vendor checks, which report "unverified" without the siblings.
+- **corpus:** MPFR's self-checks, then `gen.py`. The tree must then be exactly the commit, so every generated source
+  and `basic.expected` must be current. Then the digests as recorded, and `validate.py`. The corpus goes to the test
+  jobs as an artifact, so `gen.py` and `validate.py` both run before any `cyrius test`.
+- **test:** a matrix of x86_64 ELF, bounds-checked ELF, aarch64 (qemu-user) and PE (wine, by a binfmt entry). Each
+  runs the whole suite, failing on any `warning:`, and builds and runs the example against `basic.expected` on ELF,
+  aarch64 and PE. Execution coverage (`--exec --min 80`) runs on ELF.
+- **bench:** every bench builds and runs; its numbers go to the job summary, not a gate.
+
+Every job installs the toolchain from `cyrius.cyml`'s pin through `.github/actions/setup-cyrius`, the one copy of
+the installer step, so no YAML names a version. `release.yml` uses the same action, and now also checks the lock and
+the bundle before it builds. The Rust workflows were moved into `rust-old/.github/` at M0 step 1, where GitHub never
+runs them, so no Rust job remains. They go with `rust-old/`.
+
+**What was checked here.** The three YAML files parse. The checks job's fmt, lint, doc and vet commands, run under
+bash as CI runs them, exit 0. Lint's `--exit-with-count` exits 1 on a trailing space or a line past 120 columns, and
+`doc --check` exits 1 on an undocumented function, even beside documented files, so each fails its step on a defect. The
+`tests/lib.cyr` step and the example step, taken from the YAML and run verbatim, pass, the example identical on ELF,
+aarch64 and PE. The release body's extraction finds the `[2.0.0]` section. GitHub's runners themselves are not run
+from here: the first push runs them.
+
+**The version.** `VERSION` is 2.0.0, which `cyrius.cyml` reads (`${file:VERSION}`). `cyrius distlib --all`
+regenerates `dist/bodh.cyr`, whose only change is its version line, and `cyrius deps --locked` still resolves.
+`CHANGELOG.md`'s port section is now `[2.0.0] - 2026-12-03`, under a fresh `[Unreleased]`. It opens with what checks
+the port and a **Breaking** section (the language, ADR 0002's shapes, accuracy, what is removed, JSON), each pointing
+to the migration guide. The tag is the maintainer's to push.
+
+**A count corrected.** The corpus is 283,108 rows. The port matches 282,138 bit for bit; the other 970 are refusals
+the harness accepts only where a row's note names ADR 0002 row 8 (a count at or past 2⁶³) or row 16 (a JSON document
+bayan refuses whole). Part 3's README and migration guide said "282,138 rows" for the corpus, and now give both
+numbers.
+
+**M6 complete.**
+
+| Deliverable (plan §7) | Where |
+|---|---|
+| the Rust-test ledger complete | 421 of 422 carried, 1 retired (§9a) |
+| the surface-parity diff | `surface-parity.md`, 328 items, 0 failures (§9a, §9c) |
+| `docs/benchmarks-rust-v-cyrius.md` | 48 of 48 twins, 2.7–23.1× Rust (M2–M5) |
+| `docs/examples/basic.cyr` and its gated `.expected` | identical on three targets, both models agreeing (§9b) |
+| `docs/guides/migration-2.0.md` | every ADR 0002 row cited, every snippet compiled (§9c) |
+| README and getting-started | rewritten, snippets compiled (§9c) |
+| the Rust CI job removed; the Cyrius CI on three targets | above |
+| `VERSION` 2.0.0 | above |
+
+**The port, complete.** 20 golden modules, 283,108 rows from two independent models. The port matches 282,138 bit
+for bit on x86_64 ELF, `--bounds`, PE and aarch64, and the other 970 are accepted under ADR 0002 rows 8 and 16.
+- **Rust tests:** 421 of 1.1.0's 422 carried, 1 retired.
+- **Surface:** all 328 public items mapped.
+- **Benches:** all 48 twinned.
+- **Execution coverage:** 187 of 187 public functions.
+- **The example:** 1.1.0's output, byte for byte.
+
+The 2.1 candidates P7 found (ebbinghaus's quotient, `−expm1` for `1 − e^(−x)`, the log-odds route near 0,
+`resource_depletion`'s exponent) are in the roadmap.
+
+**Harness, at 2.0.0:** `20 modules, 0 failing | rows: 282138 ok, 0 failed, 0 measured, 0 pending, 970 accepted`, one
+line on ELF, `--bounds`, PE and aarch64. `scripts/gates.sh`: all steps exit 0 (303 s), `dist/bodh.cyr` current at
+2.0.0, the example identical on three targets, surface parity 328 items, the ledger 421 of 422.

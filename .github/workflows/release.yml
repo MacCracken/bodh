@@ -36,18 +36,13 @@ jobs:
           [ "$CYML_VERSION" = "$TAG" ] || { echo "cyrius.cyml ($CYML_RAW) != tag ($TAG)"; exit 1; }
           echo "Version verified: $TAG (cyml: $CYML_RAW)"
 
-      - name: Install Cyrius toolchain
-        # Canonical installer — see ci.yml for rationale.
-        run: |
-          set -e
-          CYRIUS_VERSION="$(grep '^cyrius = ' cyrius.cyml | head -1 | sed 's/cyrius = "\(.*\)"/\1/')"
-          echo "Installing Cyrius $CYRIUS_VERSION"
-          curl -sSf https://raw.githubusercontent.com/MacCracken/cyrius/main/scripts/install.sh | \
-            CYRIUS_VERSION="$CYRIUS_VERSION" sh
-          echo "$HOME/.cyrius/bin" >> "$GITHUB_PATH"
+      - uses: ./.github/actions/setup-cyrius
 
       - name: Resolve dependencies
-        run: cyrius deps
+        run: cyrius deps --locked
+
+      - name: Bundle current (dist/bodh.cyr, which consumers include, is what distlib writes from [lib])
+        run: cyrius distlib --check
 
       - name: Build
         run: |

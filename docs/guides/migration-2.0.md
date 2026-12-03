@@ -2,8 +2,10 @@
 
 bodh 2.0.0 is the Rust crate 1.1.0 ported to Cyrius. It has every model, default, constant and validation rule of
 1.1.0, computed in 1.1.0's operation order and checked against it:
-- **Golden rows:** 282,138, each 1.1.0's function evaluated in binary64 with correctly rounded primitives, read by two
-  independent Python models and replayed against the port on x86_64 ELF, PE and aarch64.
+- **Golden rows:** 283,108, each 1.1.0's function evaluated in binary64 with correctly rounded primitives, read by two
+  independent Python models and replayed against the port on x86_64 ELF, PE and aarch64. The port matches 282,138
+  bit for bit. The other 970 are where it refuses what 1.1.0 accepts, as ADR 0002 rows 8 and 16 record: a count at
+  or past 2⁶³, and a JSON document refused whole.
 - **Rust tests:** 421 of 1.1.0's 422 are carried ([the ledger](../development/rust-test-ledger.md)); the one
   retired tested the function 2.0 removes.
 - **Public surface:** all 328 of 1.1.0's public items are mapped

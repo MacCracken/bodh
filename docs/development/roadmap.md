@@ -3,7 +3,7 @@
 > State lives in [`state.md`](state.md); this file is the sequencing. The plan of record for the port is
 > [`bodh-port-plan.md`](bodh-port-plan.md) (ADR 0001).
 
-## 2.0.0 — the Cyrius port (in progress)
+## 2.0.0 — the Cyrius port ✅
 
 Rust 1.1.0 is the final Rust release and the functional spec, frozen in `rust-old/`; the oracle is Python with MPFR.
 Milestones (plan §7):
@@ -14,7 +14,7 @@ Milestones (plan §7):
 - **M3** — cognition, memory, attention ✅
 - **M4** — Bayesian inference, perception (AS241), psychometrics ✅
 - **M5** — emotion, stress, motivation, social, development ✅
-- **M6** — release 2.0.0: ledger, surface parity, benchmark record, example, migration guide
+- **M6** — release 2.0.0: ledger, surface parity, benchmark record, example, migration guide, CI on three targets ✅
 
 ## After 2.0.0
 
