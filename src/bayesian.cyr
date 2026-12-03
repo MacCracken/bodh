@@ -1,0 +1,250 @@
+# bayesian.cyr — Bayesian belief updating and its biases (port of Rust 1.1.0's src/bayesian.rs): Bayes' theorem, the
+# likelihood ratio and the odds form, base-rate neglect, Edwards' conservatism, and sequential updating through a chain
+# of evidence.
+#
+# Each function is 1.1.0's, in its operation order and check order, on the correctly rounded exp and ln (src/crmath.cyr;
+# ADR 0003): the log-odds functions' golden rows are class C at 0 ulp, the arithmetic ones class B at 0 ulp. A fallible
+# function returns a value-form Result (ADR 0002 row 1). An evidence list is a pointer and a count of 16-byte
+# (likelihood, likelihood_complement) records, checked first (row 18).
+#
+# 1.1.0's private helpers keep its names under `_bdh_bayesian_`: `logit`, `logistic`, `log_likelihood_ratio` and
+# `sequential_update_log_odds`. Its private `validate_probability` (finite, then in [0, 1]) is `_bdh_validate_unit`,
+# the same check with the same variant.
+
+# 1.1.0's private `logit`: the log-odds `ln(p / (1 − p))`, +∞ at p = 1 and −∞ at p = 0 (and at −0).
+#must_use
+#pure
+fn _bdh_bayesian_logit(p: f64): f64 {
+    var q: f64 = 1.0 - p;
+    var o: f64 = p / q;
+    var r: f64 = _bdh_cr_ln(o);
+    return r;
+}
+
+# 1.1.0's private `logistic`: `1 / (1 + e^(−x))`, 1 at +∞ and 0 at −∞.
+#must_use
+#pure
+fn _bdh_bayesian_logistic(x: f64): f64 {
+    var nx: f64 = -x;
+    var ex: f64 = _bdh_cr_exp(nx);
+    var den: f64 = 1.0 + ex;
+    var r: f64 = 1.0 / den;
+    return r;
+}
+
+# 1.1.0's private `log_likelihood_ratio`: `ln(P(E|H) / P(E|¬H))` while the ratio is a normal f64, else the difference
+# of the logs (exact where the ratio over- or underflowed, ±∞ where one likelihood is 0). ComputationError when both
+# are 0 (impossible evidence). The likelihoods are already checked.
+#must_use
+#pure
+fn _bdh_bayesian_llr(likelihood: f64, likelihood_complement: f64): Result {
+    if (likelihood == 0.0 && likelihood_complement == 0.0) { return Err(BDH_ERR_COMPUTATION_ERROR); }
+    var ratio: f64 = likelihood / likelihood_complement;
+    if (_bdh_is_normal(ratio) == 1) {
+        var lr: f64 = _bdh_cr_ln(ratio);
+        return Ok(lr);
+    }
+    var la: f64 = _bdh_cr_ln(likelihood);
+    var lb: f64 = _bdh_cr_ln(likelihood_complement);
+    var d: f64 = la - lb;
+    return Ok(d);
+}
+
+# Rust's `bayes_posterior`: `P(H|E) = P(E|H) · P(H) / P(E)` with `P(E) = P(E|H) · P(H) + P(E|¬H) · (1 − P(H))`.
+# InvalidParameter if the prior, the likelihood or its complement is outside [0, 1] or not finite (in that order);
+# ComputationError if P(E) is 0 (impossible evidence, or both terms underflowing): there is no epsilon, so rare
+# evidence of 1e-18 is taken.
+#must_use
+#pure
+fn bdh_bayes_posterior(prior: f64, likelihood: f64, likelihood_complement: f64): Result {
+    var e = _bdh_validate_unit(prior);
+    if (e != BDH_ERR_NONE) { return Err(e); }
+    e = _bdh_validate_unit(likelihood);
+    if (e != BDH_ERR_NONE) { return Err(e); }
+    e = _bdh_validate_unit(likelihood_complement);
+    if (e != BDH_ERR_NONE) { return Err(e); }
+    var joint: f64 = likelihood * prior;
+    var rest: f64 = 1.0 - prior;
+    var other: f64 = likelihood_complement * rest;
+    var p_evidence: f64 = joint + other;
+    if (p_evidence <= 0.0) { return Err(BDH_ERR_COMPUTATION_ERROR); }
+    var r: f64 = joint / p_evidence;
+    return Ok(r);
+}
+
+# Rust's `likelihood_ratio` (the Bayes factor): `LR = P(E|H) / P(E|¬H)`, over 1 when the evidence favours H.
+# InvalidParameter if the likelihood is outside [0, 1] or not finite, then if its complement is outside (0, 1] or not
+# finite. 1.1.0 has no finite_result here: a complement of 2^-1074 gives +∞.
+#must_use
+#pure
+fn bdh_likelihood_ratio(likelihood: f64, likelihood_complement: f64): Result {
+    var e = _bdh_validate_unit(likelihood);
+    if (e != BDH_ERR_NONE) { return Err(e); }
+    if (likelihood_complement <= 0.0 || likelihood_complement > 1.0 || _bdh_is_finite(likelihood_complement) == 0) {
+        return Err(BDH_ERR_INVALID_PARAMETER);
+    }
+    var r: f64 = likelihood / likelihood_complement;
+    return Ok(r);
+}
+
+# Rust's `posterior_odds`: the odds form of Bayes' theorem, `prior_odds · LR`. InvalidParameter if either is not
+# finite, then if the prior odds or the ratio is negative (in that order; −0 passes); ComputationError if the product
+# overflows.
+#must_use
+#pure
+fn bdh_posterior_odds(prior_odds: f64, lr: f64): Result {
+    var e = _bdh_validate_finite(prior_odds);
+    if (e != BDH_ERR_NONE) { return Err(e); }
+    e = _bdh_validate_finite(lr);
+    if (e != BDH_ERR_NONE) { return Err(e); }
+    if (prior_odds < 0.0) { return Err(BDH_ERR_INVALID_PARAMETER); }
+    if (lr < 0.0) { return Err(BDH_ERR_INVALID_PARAMETER); }
+    var r: f64 = prior_odds * lr;
+    e = _bdh_finite_result(r);
+    if (e != BDH_ERR_NONE) { return Err(e); }
+    return Ok(r);
+}
+
+# Rust's `odds_to_probability`: `P = odds / (1 + odds)`, 1 for +∞ odds. Infallible: NaN for negative or NaN odds.
+#must_use
+#pure
+fn bdh_odds_to_probability(odds: f64): f64 {
+    if (_bdh_is_nan(odds) == 1 || odds < 0.0) {
+        var nan: f64 = _BDH_F64_NAN;
+        return nan;
+    }
+    if (_bdh_is_finite(odds) == 0) { return 1.0; }
+    var den: f64 = 1.0 + odds;
+    var r: f64 = odds / den;
+    return r;
+}
+
+# Rust's `probability_to_odds`: `odds = P / (1 − P)`. InvalidParameter if p is not finite, then if it is outside
+# [0, 1) (−0 is inside).
+#must_use
+#pure
+fn bdh_probability_to_odds(p: f64): Result {
+    var e = _bdh_validate_finite(p);
+    if (e != BDH_ERR_NONE) { return Err(e); }
+    if (p < 0.0 || p >= 1.0) { return Err(BDH_ERR_INVALID_PARAMETER); }
+    var q: f64 = 1.0 - p;
+    var r: f64 = p / q;
+    return Ok(r);
+}
+
+# Rust's `base_rate_neglect`: Bayes' theorem on a prior shrunk toward ½, `w · prior + (1 − w) · 0.5` (w = 0 neglects
+# the base rate, w = 1 is rational; a heuristic, not Grether's log-odds model). InvalidParameter if a probability is
+# outside [0, 1] or not finite (prior, likelihood, complement), then if the weight is not finite, then outside [0, 1];
+# ComputationError as bayes_posterior's.
+#must_use
+#pure
+fn bdh_base_rate_neglect(prior: f64, likelihood: f64, likelihood_complement: f64, base_rate_weight: f64): Result {
+    var e = _bdh_validate_unit(prior);
+    if (e != BDH_ERR_NONE) { return Err(e); }
+    e = _bdh_validate_unit(likelihood);
+    if (e != BDH_ERR_NONE) { return Err(e); }
+    e = _bdh_validate_unit(likelihood_complement);
+    if (e != BDH_ERR_NONE) { return Err(e); }
+    e = _bdh_validate_finite(base_rate_weight);
+    if (e != BDH_ERR_NONE) { return Err(e); }
+    if (base_rate_weight < 0.0 || base_rate_weight > 1.0) { return Err(BDH_ERR_INVALID_PARAMETER); }
+    var kept: f64 = base_rate_weight * prior;
+    var lost: f64 = 1.0 - base_rate_weight;
+    var half: f64 = lost * 0.5;
+    var effective: f64 = kept + half;
+    var t, v = bdh_bayes_posterior(effective, likelihood, likelihood_complement);
+    if (is_ok(t) == 0) { return Err(v); }
+    return Ok(v);
+}
+
+# Rust's `conservative_updating` (Phillips & Edwards 1966; Edwards 1968): the update scaled in log-odds,
+# `logistic(logit(prior) + c · ln LR)`; c = 1 is rational, c = 0 never updates (typically 0.2–0.5). InvalidParameter if
+# a probability is outside [0, 1] or not finite (prior, likelihood, complement), then if c is not finite, then outside
+# [0, 1]; ComputationError for impossible evidence (both likelihoods 0, checked even when c = 0), or an undefined update
+# (a certain prior met by certain contrary evidence, ∞ − ∞). For c = 0 (or −0) the prior itself.
+#must_use
+#pure
+fn bdh_conservative_updating(prior: f64, likelihood: f64, likelihood_complement: f64, conservatism: f64): Result {
+    var e = _bdh_validate_unit(prior);
+    if (e != BDH_ERR_NONE) { return Err(e); }
+    e = _bdh_validate_unit(likelihood);
+    if (e != BDH_ERR_NONE) { return Err(e); }
+    e = _bdh_validate_unit(likelihood_complement);
+    if (e != BDH_ERR_NONE) { return Err(e); }
+    e = _bdh_validate_finite(conservatism);
+    if (e != BDH_ERR_NONE) { return Err(e); }
+    if (conservatism < 0.0 || conservatism > 1.0) { return Err(BDH_ERR_INVALID_PARAMETER); }
+    var lt, llr = _bdh_bayesian_llr(likelihood, likelihood_complement);
+    if (is_ok(lt) == 0) { return Err(llr); }
+    if (conservatism == 0.0) { return Ok(prior); }
+    var lp: f64 = _bdh_bayesian_logit(prior);
+    var ln_lr: f64 = llr;
+    var step: f64 = conservatism * ln_lr;
+    var log_odds: f64 = lp + step;
+    if (_bdh_is_nan(log_odds) == 1) { return Err(BDH_ERR_COMPUTATION_ERROR); }
+    var r: f64 = _bdh_bayesian_logistic(log_odds);
+    return Ok(r);
+}
+
+# 1.1.0's private `sequential_update_log_odds`: `logistic(logit(prior) + Σ ln LR_i)`, exact at ±∞ (certain beliefs).
+# Item by item: InvalidParameter for a likelihood outside [0, 1] or not finite (likelihood, then complement), then
+# ComputationError for impossible evidence or a log-odds of ∞ − ∞. The prior and the list are already checked.
+#must_use
+fn _bdh_bayesian_seq_log_odds(prior: f64, evidence, n): Result {
+    var log_odds: f64 = _bdh_bayesian_logit(prior);
+    for (var k = 0; k < n; k = k + 1) {
+        var lh: f64 = load64(evidence + k * 16);
+        var lc: f64 = load64(evidence + k * 16 + 8);
+        var e = _bdh_validate_unit(lh);
+        if (e != BDH_ERR_NONE) { return Err(e); }
+        e = _bdh_validate_unit(lc);
+        if (e != BDH_ERR_NONE) { return Err(e); }
+        var lt, llr = _bdh_bayesian_llr(lh, lc);
+        if (is_ok(lt) == 0) { return Err(llr); }
+        var step: f64 = llr;
+        log_odds = log_odds + step;
+        if (_bdh_is_nan(log_odds) == 1) { return Err(BDH_ERR_COMPUTATION_ERROR); }
+    }
+    var r: f64 = _bdh_bayesian_logistic(log_odds);
+    return Ok(r);
+}
+
+# Rust's `sequential_update`: a belief updated through n pieces of evidence, n (likelihood, likelihood_complement)
+# records at `evidence`, in the odds form `O · Π LR_i` while the odds and every ratio stay normal f64s (no saturation at
+# 1), else redone in log-odds as 1.1.0 does. The empty list returns the prior. InvalidParameter for a null pointer with
+# n > 0 or a negative n (ADR 0002 row 18), then for a prior outside [0, 1] or not finite, then item by item for a
+# likelihood that is; ComputationError if P(E) becomes 0 at some step (impossible evidence).
+#must_use
+fn bdh_sequential_update(prior: f64, evidence, n): Result {
+    if (n < 0 || (evidence == 0 && n > 0)) { return Err(BDH_ERR_INVALID_PARAMETER); }
+    var e = _bdh_validate_unit(prior);
+    if (e != BDH_ERR_NONE) { return Err(e); }
+    if (n == 0) { return Ok(prior); }
+    var rest: f64 = 1.0 - prior;
+    var odds: f64 = prior / rest;
+    if (_bdh_is_normal(odds) == 1) {
+        var in_range = 1;
+        for (var k = 0; k < n; k = k + 1) {
+            var lh: f64 = load64(evidence + k * 16);
+            var lc: f64 = load64(evidence + k * 16 + 8);
+            e = _bdh_validate_unit(lh);
+            if (e != BDH_ERR_NONE) { return Err(e); }
+            e = _bdh_validate_unit(lc);
+            if (e != BDH_ERR_NONE) { return Err(e); }
+            var ratio: f64 = lh / lc;
+            odds = odds * ratio;
+            if (_bdh_is_normal(ratio) == 0 || _bdh_is_normal(odds) == 0) {
+                in_range = 0;
+                break;
+            }
+        }
+        if (in_range == 1) {
+            var den: f64 = 1.0 + odds;
+            var p: f64 = odds / den;
+            return Ok(p);
+        }
+    }
+    var t, v = _bdh_bayesian_seq_log_odds(prior, evidence, n);
+    if (is_ok(t) == 0) { return Err(v); }
+    return Ok(v);
+}

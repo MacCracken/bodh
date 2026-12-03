@@ -1,0 +1,374 @@
+# bayesian.tcyr — Rust 1.1.0's src/bayesian.rs tests, carried over (port plan M4 part 1), and the port's own checks of
+# what Cyrius adds: the evidence list's pointer and count (ADR 0002 row 18), and the signed zeros and infinities of
+# the odds forms.
+#
+# Each 1.1.0 test is a group named `bayesian::<its Rust name>`, with its own reference values and tolerances. Two of
+# them call 1.1.0's private helpers, which the port keeps as `_bdh_bayesian_seq_log_odds` and `_bdh_bayesian_llr`.
+# Where 1.1.0 asserts `is_err()`, the group asserts the variant its doc comment names. Constants written with an
+# exponent in Rust are given by their bits here. The golden rows (tests/golden/bayesian.tsv) pin every result's bits.
+
+include "tests/lib.cyr"
+include "tests/ulp.cyr"
+
+# 1 if |a - b| < tol.
+#must_use
+fn _t_close(a: f64, b: f64, tol: f64): i64 {
+    var d: f64 = a - b;
+    var ad: f64 = f64_abs(d);
+    if (ad < tol) { return 1; }
+    return 0;
+}
+
+# 1 when the Result is Err(code).
+#must_use
+fn _t_err(t, v, code): i64 {
+    if (is_ok(t) == 1) { return 0; }
+    if (v == code) { return 1; }
+    return 0;
+}
+
+# The Ok value of a Result known to succeed (NaN otherwise, which fails any comparison).
+#must_use
+fn _t_val(t, v): f64 {
+    if (is_ok(t) == 0) {
+        var nan: f64 = _BDH_F64_NAN;
+        return nan;
+    }
+    var x: f64 = v;
+    return x;
+}
+
+# The f64 with the given bits.
+#must_use
+fn _t_f(bits): f64 {
+    var x: f64 = 0.0;
+    store64(&x, bits);
+    return x;
+}
+
+# The bits of x.
+#must_use
+fn _t_bits(x: f64): i64 {
+    return load64(&x);
+}
+
+# Writes x as element k of the f64 array at r.
+fn _t_put(r, k, x: f64) {
+    store64(r + k * 8, load64(&x));
+    return 0;
+}
+
+# Writes the pair (a, b) as record k of the table at r.
+fn _t_pair(r, k, a: f64, b: f64) {
+    store64(r + k * 16, load64(&a));
+    store64(r + k * 16 + 8, load64(&b));
+    return 0;
+}
+
+#must_use
+fn _t_bayes(p: f64, a: f64, b: f64): f64 {
+    var t, v = bdh_bayes_posterior(p, a, b);
+    return _t_val(t, v);
+}
+
+#must_use
+fn _t_cons(p: f64, a: f64, b: f64, c: f64): f64 {
+    var t, v = bdh_conservative_updating(p, a, b, c);
+    return _t_val(t, v);
+}
+
+#must_use
+fn _t_seq(p: f64, ev, n): f64 {
+    var t, v = bdh_sequential_update(p, ev, n);
+    return _t_val(t, v);
+}
+
+#must_use
+fn _t_llr(a: f64, b: f64): f64 {
+    var t, v = _bdh_bayesian_llr(a, b);
+    return _t_val(t, v);
+}
+
+# 1.1.0's no-saturation chain at ev: n pairs (lh, 1 − lh), then n pairs (1 − lh, lh). Its length, 2n.
+#must_use
+fn _t_chain(ev, lh: f64, n): i64 {
+    var other: f64 = 1.0 - lh;
+    for (var k = 0; k < n; k = k + 1) {
+        _t_pair(ev, k, lh, other);
+        _t_pair(ev, n + k, other, lh);
+    }
+    return 2 * n;
+}
+
+# Runs 1.1.0's bayesian.rs tests on the port.
+fn main(): i64 {
+    alloc_init();
+    var t10: f64 = _t_f(0x3DDB7CDFD9D7BDBB);         # 1e-10
+    var t12: f64 = _t_f(0x3D719799812DEA11);         # 1e-12
+    var t14: f64 = _t_f(0x3D06849B86A12B9B);         # 1e-14
+    var t15: f64 = _t_f(0x3CD203AF9EE75616);         # 1e-15
+    var t9: f64 = _t_f(0x3E112E0BE826D695);          # 1e-9
+    var bad = BDH_ERR_INVALID_PARAMETER;
+    var impossible = BDH_ERR_COMPUTATION_ERROR;
+    var inf: f64 = _BDH_F64_INFINITY;
+    var ninf: f64 = _BDH_F64_NEG_INFINITY;
+    var nan: f64 = _BDH_F64_NAN;
+    var ev = alloc(16 * 1024);
+
+    test_group("bayesian::test_bayes_classic_medical");
+    var med: f64 = _t_bayes(0.01, 0.99, 0.05);
+    assert(_t_close(med, 0.1667, 0.01) == 1, "prevalence 1 %, sensitivity 99 %, specificity 95 %: about 0.167");
+
+    test_group("bayesian::test_bayes_certain_evidence");
+    var cert: f64 = _t_bayes(0.5, 1.0, 0.0);
+    assert(_t_close(cert, 1.0, t10) == 1, "P(E|¬H) = 0: the posterior is 1");
+
+    test_group("bayesian::test_bayes_uninformative_evidence");
+    var unin: f64 = _t_bayes(0.3, 0.5, 0.5);
+    assert(_t_close(unin, 0.3, t10) == 1, "P(E|H) = P(E|¬H): the posterior is the prior");
+
+    test_group("bayesian::test_bayes_prior_zero");
+    var pz: f64 = _t_bayes(0.0, 0.99, 0.05);
+    var pza: f64 = f64_abs(pz);
+    assert(pza < t10, "a zero prior stays 0");
+
+    test_group("bayesian::test_bayes_invalid");
+    var b1, b2 = bdh_bayes_posterior(-0.1, 0.5, 0.5);
+    assert(_t_err(b1, b2, bad) == 1, "a prior of −0.1: InvalidParameter");
+    var b3, b4 = bdh_bayes_posterior(0.5, 1.5, 0.5);
+    assert(_t_err(b3, b4, bad) == 1, "a likelihood of 1.5: InvalidParameter");
+
+    test_group("bayesian::test_likelihood_ratio_basic");
+    var l1, l2 = bdh_likelihood_ratio(0.9, 0.1);
+    var lr9: f64 = _t_val(l1, l2);
+    assert(_t_close(lr9, 9.0, t10) == 1, "0.9 / 0.1 = 9");
+
+    test_group("bayesian::test_likelihood_ratio_neutral");
+    var l3, l4 = bdh_likelihood_ratio(0.5, 0.5);
+    var lr1: f64 = _t_val(l3, l4);
+    assert(_t_close(lr1, 1.0, t10) == 1, "0.5 / 0.5 = 1");
+
+    test_group("bayesian::test_odds_probability_roundtrip");
+    var o1, o2 = bdh_probability_to_odds(0.75);
+    var odds: f64 = _t_val(o1, o2);
+    assert(_t_close(odds, 3.0, t10) == 1, "p = 0.75: odds 3");
+    var back: f64 = bdh_odds_to_probability(odds);
+    assert(_t_close(back, 0.75, t10) == 1, "and back to 0.75");
+
+    test_group("bayesian::test_odds_to_probability_zero");
+    var oz: f64 = bdh_odds_to_probability(0.0);
+    var oza: f64 = f64_abs(oz);
+    assert(oza < t10, "odds 0: probability 0");
+
+    test_group("bayesian::test_odds_to_probability_infinity");
+    var oi: f64 = bdh_odds_to_probability(inf);
+    assert(_t_close(oi, 1.0, t10) == 1, "odds +∞: probability 1");
+
+    test_group("bayesian::test_posterior_odds_basic");
+    var q1, q2 = bdh_posterior_odds(1.0, 9.0);
+    var po: f64 = _t_val(q1, q2);
+    assert(_t_close(po, 9.0, t10) == 1, "1:1 times LR 9: 9:1");
+    var pp: f64 = bdh_odds_to_probability(po);
+    assert(_t_close(pp, 0.9, t10) == 1, "odds 9: probability 0.9");
+
+    test_group("bayesian::test_base_rate_neglect_full");
+    var n1, n2 = bdh_base_rate_neglect(0.01, 0.99, 0.05, 0.0);
+    var biased: f64 = _t_val(n1, n2);
+    assert(biased > med, "neglecting a low base rate inflates the posterior");
+
+    test_group("bayesian::test_base_rate_neglect_rational");
+    var n3, n4 = bdh_base_rate_neglect(0.3, 0.8, 0.2, 1.0);
+    var nr: f64 = _t_val(n3, n4);
+    var rr: f64 = _t_bayes(0.3, 0.8, 0.2);
+    assert(_t_close(nr, rr, t10) == 1, "weight 1 is rational Bayes");
+
+    test_group("bayesian::test_conservative_updating_full");
+    var cf: f64 = _t_cons(0.3, 0.9, 0.1, 1.0);
+    var rf: f64 = _t_bayes(0.3, 0.9, 0.1);
+    assert(_t_close(cf, rf, t10) == 1, "c = 1 is rational Bayes");
+
+    test_group("bayesian::test_conservative_updating_none");
+    var cn: f64 = _t_cons(0.3, 0.9, 0.1, 0.0);
+    assert(_t_close(cn, 0.3, t10) == 1, "c = 0: no update");
+
+    test_group("bayesian::test_conservative_updating_partial");
+    var cp1: f64 = _t_cons(0.3, 0.9, 0.1, 0.5);
+    assert(_t_close(cp1, 0.5625, t12) == 1, "odds 3/7 times √9: 9/7, P = 9/16");
+    var cp2: f64 = _t_cons(0.5, 0.9, 0.1, 0.5);
+    assert(_t_close(cp2, 0.75, t12) == 1, "odds 1 times √9: 3, P = 0.75");
+
+    test_group("bayesian::test_conservative_updating_edge_cases");
+    var ce1: f64 = _t_cons(1.0, 0.2, 0.8, 0.5);
+    assert(ce1 == 1.0, "a certain prior stays certain under finite evidence");
+    var c1, c2 = bdh_conservative_updating(1.0, 0.0, 0.5, 0.5);
+    assert(_t_err(c1, c2, impossible) == 1, "a certain prior met by certain contrary evidence: ComputationError");
+    var ce2: f64 = _t_cons(0.3, 1.0, 0.0, 0.0);
+    assert(ce2 == 0.3, "c = 0 never updates, even on conclusive evidence");
+    var c3, c4 = bdh_conservative_updating(0.3, 0.0, 0.0, 0.5);
+    assert(_t_err(c3, c4, impossible) == 1, "impossible evidence: ComputationError");
+
+    test_group("bayesian::test_sequential_update_no_saturation");
+    var all = 1;
+    var lhs[40];
+    var ns[40];
+    _t_put(&lhs, 0, 0.6);
+    _t_put(&lhs, 1, 0.8);
+    _t_put(&lhs, 2, 0.9);
+    _t_put(&lhs, 3, 0.99);
+    _t_put(&lhs, 4, 0.9);
+    store64(&ns, 91);
+    store64(&ns + 8, 27);
+    store64(&ns + 16, 17);
+    store64(&ns + 24, 9);
+    store64(&ns + 32, 400);
+    for (var c = 0; c < 5; c = c + 1) {
+        var lh: f64 = load64(&lhs + c * 8);
+        var m = _t_chain(ev, lh, load64(&ns + c * 8));
+        var back5: f64 = _t_seq(0.5, ev, m);
+        if (_t_close(back5, 0.5, t9) == 0) { all = 0; }
+    }
+    assert(all == 1, "equal confirming and disconfirming evidence returns to the prior, past the odds' overflow");
+
+    test_group("bayesian::test_sequential_update_fast_and_log_paths_agree");
+    _t_pair(ev, 0, 0.9, 0.1);
+    _t_pair(ev, 1, 0.3, 0.6);
+    _t_pair(ev, 2, 0.75, 0.2);
+    _t_pair(ev, 3, 0.05, 0.5);
+    var priors[40];
+    store64(&priors, 0x3D719799812DEA11);             # 1e-12
+    _t_put(&priors, 1, 0.01);
+    _t_put(&priors, 2, 0.3);
+    _t_put(&priors, 3, 0.5);
+    _t_put(&priors, 4, 0.97);
+    all = 1;
+    for (var j = 0; j < 5; j = j + 1) {
+        var pr: f64 = load64(&priors + j * 8);
+        var fast: f64 = _t_seq(pr, ev, 4);
+        var lt, lv = _bdh_bayesian_seq_log_odds(pr, ev, 4);
+        var slow: f64 = _t_val(lt, lv);
+        if (_t_close(fast, slow, t14) == 0) { all = 0; }
+    }
+    assert(all == 1, "the odds product and the log-odds sum agree within 1e-14");
+
+    test_group("bayesian::test_sequential_update_matches_single_step_bayes");
+    _t_pair(ev, 0, 0.99, 0.05);
+    var s1: f64 = _t_seq(0.01, ev, 1);
+    assert(_t_close(s1, med, t15) == 1, "one step is Bayes' theorem");
+
+    test_group("bayesian::test_sequential_update_validates_prior");
+    var v1, v2 = bdh_sequential_update(1.5, ev, 0);
+    assert(_t_err(v1, v2, bad) == 1, "a prior of 1.5: InvalidParameter");
+    var v3, v4 = bdh_sequential_update(nan, ev, 0);
+    assert(_t_err(v3, v4, bad) == 1, "a NaN prior: InvalidParameter");
+    _t_pair(ev, 0, 1.2, 0.3);
+    var v5, v6 = bdh_sequential_update(0.5, ev, 1);
+    assert(_t_err(v5, v6, bad) == 1, "a likelihood of 1.2: InvalidParameter");
+
+    test_group("bayesian::test_sequential_update_impossible_evidence");
+    _t_pair(ev, 0, 0.0, 0.5);
+    _t_pair(ev, 1, 0.5, 0.0);
+    var i1, i2 = bdh_sequential_update(0.5, ev, 2);
+    assert(_t_err(i1, i2, impossible) == 1, "belief driven to 0, then evidence only H allows: ComputationError");
+    _t_pair(ev, 0, 0.0, 0.0);
+    var i3, i4 = bdh_sequential_update(0.5, ev, 1);
+    assert(_t_err(i3, i4, impossible) == 1, "both likelihoods 0: ComputationError");
+    _t_pair(ev, 0, 0.0, 0.5);
+    var z0: f64 = _t_seq(0.5, ev, 1);
+    assert(z0 == 0.0, "conclusive disconfirmation: exactly 0");
+    _t_pair(ev, 0, 0.5, 0.0);
+    var z1: f64 = _t_seq(0.5, ev, 1);
+    assert(z1 == 1.0, "conclusive confirmation: exactly 1");
+
+    test_group("bayesian::test_log_likelihood_ratio_extreme_ratios");
+    var tiny310: f64 = _t_f(0x000012688B70E62B);     # 1e-310
+    var big: f64 = _t_llr(1.0, tiny310);
+    var want: f64 = 310.0 * 2.302585092994046;
+    assert(_t_close(big, want, t9) == 1, "1 / 1e-310 overflows, the log does not: 310 ln 10");
+    var lz: f64 = _t_llr(0.0, 0.5);
+    assert(lz == ninf, "ln(0 / 0.5) = −∞");
+    var li: f64 = _t_llr(0.5, 0.0);
+    assert(li == inf, "ln(0.5 / 0) = +∞");
+    var x1, x2 = _bdh_bayesian_llr(0.0, 0.0);
+    assert(_t_err(x1, x2, impossible) == 1, "0 / 0: ComputationError");
+
+    test_group("bayesian::test_bayes_rare_evidence_accepted");
+    var e18: f64 = _t_f(0x3C32725DD1D243AC);         # 1e-18
+    var e18x3: f64 = _t_f(0x3C4BAB8CBABB6581);       # 3e-18
+    var r1: f64 = _t_bayes(0.3, e18, e18x3);
+    assert(_t_close(r1, 0.125, t12) == 1, "likelihoods 1e-18 and 3e-18 are taken: 0.125");
+    var e16x2: f64 = _t_f(0x3CACD2B297D889BC);       # 2e-16
+    var e16: f64 = _t_f(0x3C9CD2B297D889BC);         # 1e-16
+    var r2: f64 = _t_bayes(0.5, e16x2, e16);
+    var two3: f64 = 2.0 / 3.0;
+    assert(_t_close(r2, two3, t12) == 1, "2e-16 and 1e-16: 2/3");
+
+    test_group("bayesian::test_bayes_medical_exact");
+    var sixth: f64 = 1.0 / 6.0;
+    assert(_t_close(med, sixth, t15) == 1, "0.99 · 0.01 / (0.99 · 0.01 + 0.05 · 0.99) = 1/6");
+
+    test_group("bayesian::test_odds_conversions_invalid");
+    var on: f64 = bdh_odds_to_probability(-1.0);
+    assert(on != on, "odds −1: NaN");
+    var onn: f64 = bdh_odds_to_probability(nan);
+    assert(onn != onn, "NaN odds: NaN");
+    var e300: f64 = _t_f(0x7E37E43C8800759C);       # 1e300
+    var w1, w2 = bdh_posterior_odds(e300, 10000000000.0);
+    assert(_t_err(w1, w2, impossible) == 1, "1e300 · 1e10 overflows: ComputationError");
+
+    test_group("bayesian::test_sequential_update_single");
+    _t_pair(ev, 0, 0.9, 0.1);
+    var ss: f64 = _t_seq(0.5, ev, 1);
+    var sd: f64 = _t_bayes(0.5, 0.9, 0.1);
+    assert(_t_close(ss, sd, t10) == 1, "one item: Bayes' theorem");
+
+    test_group("bayesian::test_sequential_update_multiple");
+    _t_pair(ev, 0, 0.8, 0.2);
+    _t_pair(ev, 1, 0.8, 0.2);
+    var two: f64 = _t_seq(0.5, ev, 2);
+    var one: f64 = _t_seq(0.5, ev, 1);
+    assert(two > one, "two confirming items raise the belief further");
+
+    test_group("bayesian::test_sequential_update_empty");
+    var se: f64 = _t_seq(0.7, ev, 0);
+    assert(_t_close(se, 0.7, t10) == 1, "no evidence: the prior");
+
+    # ── the port's own checks ──
+
+    test_group("bayesian: the evidence list (ADR 0002 row 18)");
+    var y1, y2 = bdh_sequential_update(0.5, 0, 1);
+    assert(_t_err(y1, y2, bad) == 1, "a null list with n > 0");
+    var y3, y4 = bdh_sequential_update(0.5, ev, 0 - 1);
+    assert(_t_err(y3, y4, bad) == 1, "a negative n");
+    var y5, y6 = bdh_sequential_update(1.5, 0, 0 - 1);
+    assert(_t_err(y5, y6, bad) == 1, "the list is checked before the prior");
+    var ye: f64 = _t_seq(0.7, 0, 0);
+    assert(ye == 0.7, "a null list with n = 0 is the empty list");
+
+    test_group("bayesian: signed zeros, infinities and the shortcuts");
+    var nz: f64 = -0.0;
+    var oz2: f64 = bdh_odds_to_probability(nz);
+    assert(_t_bits(oz2) == (1 << 63), "odds −0: probability −0");
+    var p1, p2 = bdh_probability_to_odds(nz);
+    var pz2: f64 = _t_val(p1, p2);
+    assert(_t_bits(pz2) == (1 << 63), "p = −0 is inside [0, 1): odds −0");
+    var cz: f64 = _t_cons(0.3, 0.9, 0.1, nz);
+    assert(cz == 0.3, "c = −0 takes the c = 0 shortcut");
+    var c5, c6 = bdh_conservative_updating(0.3, 0.0, 0.0, 0.0);
+    assert(_t_err(c5, c6, impossible) == 1, "impossible evidence is refused even with c = 0");
+    var sub: f64 = _t_f(1);
+    var k1, k2 = bdh_likelihood_ratio(1.0, sub);
+    var kinf: f64 = _t_val(k1, k2);
+    assert(kinf == inf, "a complement of 2^-1074: the ratio is +∞ (no finite_result)");
+    var k3, k4 = bdh_likelihood_ratio(0.5, nz);
+    assert(_t_err(k3, k4, bad) == 1, "a complement of −0 is outside (0, 1]");
+    var maxf: f64 = _t_f(0x7FEFFFFFFFFFFFFF);
+    var omax: f64 = bdh_odds_to_probability(maxf);
+    assert(omax == 1.0, "odds MAX: MAX / (1 + MAX) = 1");
+    assert_eq(_bdh_scratch_claimed(), 0, "no work-table slot left claimed");
+
+    return assert_summary();
+}
+
+var exit_code = main();
+if (exit_code > 0) { exit_code = 1; }
+sys_exit_group(exit_code);

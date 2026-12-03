@@ -19,9 +19,9 @@ Rust.
 | `attention/attentional_blink` | M3 | 7.02 | 38 | 5.4× |
 | `attention/posner_cueing_rt` | M3 | 3.26 | 22 | 6.7× |
 | `attention/visual_search_rt` | M3 | 3.49 | 24 | 6.9× |
-| `bayesian/bayes_posterior` | M4 | 6.19 | — | — |
-| `bayesian/conservative_updating` | M4 | 27.84 | — | — |
-| `bayesian/sequential_update` | M4 | 23.46 | — | — |
+| `bayesian/bayes_posterior` | M4 | 6.19 | 18 | 2.9× |
+| `bayesian/conservative_updating` | M4 | 27.84 | 235 | 8.4× |
+| `bayesian/sequential_update` | M4 | 23.46 | 64 | 2.7× |
 | `bridge/t_statistic_to_d_prime` | M2 | 3.31 | 9 | 2.7× |
 | `bridge/z_score_to_valence` | M2 | 12.12 | 120 | 9.9× |
 | `cognition/attention_bottleneck` | M3 | 42.15 | 130 | 3.1× |
@@ -109,3 +109,8 @@ Rust.
   `attentional_blink` (38 ns) is one correctly rounded `exp`; its square is the product. A range check in place of the
   generated name function saved 2 ns on posner_cueing_rt alone and was not taken, so every module keeps one membership
   rule. **M3 is complete: 11 of 11 twins, 3.1–12.5× Rust; 29 of 48 twins so far.**
+- **M4 part 1, bayesian** (2026-12-02): 3 of 3 twins, 2.7–8.4× Rust, at a load average of 5. Under a load average of
+  18 the same twins measured 39, 161 and 427 ns, about twice as slow. `conservative_updating` (235 ns) is two
+  correctly rounded `ln` and one `exp`. `sequential_update` (64 ns, three items) stays on the odds loop: per item two
+  validators, a division, a product and two `is_normal` bit tests. `_bdh_is_normal` as a single `#inline` comparison
+  expression measured slower (76 ns) and was not kept.

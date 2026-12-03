@@ -180,6 +180,16 @@ functional spec, frozen in `rust-old/`; the oracle is Python with MPFR, and no R
     CueValidity and SearchType.
   - **P7:** inhibition of return cancels at its crossover, up to 4·10⁴ ulp in a study's range; its tanh form is a 2.1
     candidate.
+- M4 part 1: bayesian.
+  - **Module:** `src/bayesian.cyr` ports Bayes' theorem, the likelihood ratio, posterior odds and the odds conversions,
+    base-rate neglect, conservative updating in log-odds, and sequential updating, with 1.1.0's switch from the odds
+    product to log-odds when the odds leave the normal range. The evidence list is a `(ptr, n)` view of pairs.
+  - **Divergence rows:** none new; [ADR 0002](docs/adr/0002-port-api-divergences.md) row 18 names
+    `sequential_update`.
+  - **Golden rows:** `bayesian.tsv`, 31,671 rows, with evidence chains of up to 1,800 pairs. The corpus is 204,808
+    rows ok and 843 accepted on three targets.
+  - **Tests:** all 29 of bayesian.rs's tests are carried in `tests/bayesian.tcyr`.
+  - **P7:** the log-odds route near a zero result (823 ulp for a prior of 10⁻²⁶⁶) is a 2.1 candidate.
 
 ### Fixed
 

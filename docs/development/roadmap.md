@@ -44,6 +44,11 @@ Milestones (plan §7):
     for y = (soa − crossover) / scale, which a correctly rounded tanh evaluates to within 2 ulp. (The attentional
     blink near its floor, `baseline − depth · curve` near 0, also loses bits, but there the function itself is
     ill-conditioned in its inputs: a fused multiply-add would leave exp's rounding.)
+  - Bayesian updating near a zero result. `conservative_updating` always, and `sequential_update` past the normal
+    range, go through log-odds, so the logistic carries the log-odds' rounding times their magnitude: up to 823 ulp for
+    a prior of 10⁻²⁶⁶, and 164 ulp on 1.1.0's own there-and-back chains (an absolute 10⁻¹⁴ at ½). The odds form
+    keeps the relative precision: `O · LR^c` on a correctly rounded pow, and the chain's product kept as a mantissa
+    and a binary exponent instead of falling back to logs.
 - **Later:** the candidate additions below, each on the oracle from day one.
 
 ## v1.0 Criteria (met)

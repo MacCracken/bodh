@@ -1434,3 +1434,129 @@ What M3 changed for every later milestone:
 
 P7's 2.1 candidates from M3 are in the roadmap: memory's base level, spread and retrieval exponent, and inhibition of
 return at its crossover.
+
+## 7. M4, inference and measurement
+
+### 7a. Part 1: bayesian (2026-12-02)
+
+**What ports.** `src/bayesian.cyr` holds 1.1.0's eight functions:
+- Bayes' theorem, the likelihood ratio, posterior odds and the two odds conversions;
+- base-rate neglect (a prior shrunk toward ½) and Edwards' conservatism (the update scaled in log-odds);
+- sequential updating through an evidence list, a `(ptr, n)` view of 16-byte pairs (ADR 0002 row 18).
+
+1.1.0's private helpers keep their names under `_bdh_bayesian_` (`logit`, `logistic`, `llr` for
+`log_likelihood_ratio`, `seq_log_odds` for `sequential_update_log_odds`), so the two Rust tests that call them call
+them. Its private `validate_probability` is `_bdh_validate_unit`, the same check and variant. bayesian.rs has no enum,
+struct or serde type, so there is no generated file and no codec.
+
+Details the rows pin:
+- P(E) as `lh·p + lhc·(1 − p)` in that order and its `<= 0.0` refusal with no epsilon, so 1e-18 likelihoods are
+  taken while two subnormal terms that round to 0 are refused;
+- likelihood_ratio's `(0, 1]` test on the complement and no `finite_result` (a complement of 2⁻¹⁰⁷⁴ gives +∞);
+- odds_to_probability's NaN for negative or NaN odds, 1 for +∞, and −0 for −0;
+- conservatism's order: the likelihoods' impossibility is refused before the `c == 0` shortcut, which −0 also takes;
+  then `logit(p) + c · llr`, ∞ − ∞ refused;
+- log_likelihood_ratio's switch from `ln(ratio)` to `ln(lh) − ln(lhc)` when the ratio is not normal;
+- sequential_update's odds loop while `ratio.is_normal() && odds.is_normal()`, and the log-odds path that starts again
+  from the first item, so an impossible pair that ends the fast path is refused as ComputationError before a later
+  invalid pair is reached.
+
+No ADR 0002 row is new; row 18 names sequential_update.
+
+**Golden rows**, `bayesian.tsv`, 31,671 in all:
+
+| Function | Class | Rows | Ok | InvalidParameter | ComputationError |
+|---|---|---|---|---|---|
+| `bayes_posterior` | B | 6,242 | 1,987 | 4,106 | 149 |
+| `likelihood_ratio` | B | 966 | 580 | 386 | — |
+| `posterior_odds` | B | 671 | 423 | 235 | 13 |
+| `odds_to_probability` | B | 435 | 435 (bare f64) | — | — |
+| `probability_to_odds` | B | 430 | 419 | 11 | — |
+| `base_rate_neglect` | B | 10,405 | 2,103 | 7,942 | 360 |
+| `conservative_updating` | C | 10,602 | 2,654 | 7,599 | 349 |
+| `sequential_update` | C | 1,920 | 1,001 | 823 | 96 |
+
+The branch points, each ±1 ulp:
+- P(E) at 0 by zero terms and by subnormal products rounding to 0;
+- the likelihood ratio at MIN_POSITIVE and at MAX for three complements;
+- the running odds at MIN_POSITIVE (two ratios of 2⁻⁵¹¹) and at MAX (two of 2⁵¹²), each then brought back;
+- priors from 2⁻¹⁰⁷⁴ to 1 − 2⁻⁵³, whose logit lands on exp's branch points in the logistic;
+- posterior odds at overflow;
+- odds_to_probability where 1 + odds rounds (2⁵², 2⁵³).
+
+The evidence chains include 1.1.0's own no-saturation lists (up to 800 pairs) and chains of up to 1,800 pairs that
+pass the odds' overflow and come back.
+
+**Two models.** Model 2 was written by a separate agent from the Rust source alone. With the token scanner it compares
+every fn of bayesian.rs, the private helpers included, token for token with its own transcription (strings blanked, so
+only the error messages may differ), checks the `use` lines and that the file has no struct, enum, impl or const, and
+reads base_rate_neglect's `0.5` from the source. Its arithmetic is exact rationals rounded once per operation, with
+`is_normal` and `is_nan` on the bit patterns and MPFR for ln and exp. It agrees on every row and requires 129 branch
+points and check-order cases, all reached: among them the running odds landing exactly on MIN_POSITIVE (once by an
+exact product, once by a round-half-even tie) and on MAX, and every refusal order in the chains. It named three cases
+the grid lacked, now in it (4 rows):
+- the running odds becoming the largest subnormal from two normal ratios, which takes the log path;
+- the running odds exactly MAX, where the fast path completes;
+- an invalid pair before an impossible one, InvalidParameter on either path.
+
+Its tamper tests on copies of the corpus each fail: a flipped output bit on both of sequential_update's paths, in
+conservative_updating and in bayes_posterior; both error variants swapped; both signs of zero flipped; a NaN's sign; an
+ADR note added; a class changed; and the MIN_POSITIVE tie's rows removed (a coverage fail). On copies of bayesian.rs
+its source reading catches base_rate_neglect's `0.5` changed, P(E)'s terms reordered, and the `c == 0` shortcut moved
+before the llr call.
+
+**Tamper tests on the port** (each restored). Nine of ten changes fail rows:
+
+| Change | Rows failed |
+|---|---|
+| P(E)'s `<= 0.0` written `<` | 509 (bayes_posterior 149, base_rate_neglect 360) |
+| P(E) regrouped as `lh·p + lhc − lhc·p` | 640 |
+| log_likelihood_ratio's normal test widened to finite and non-zero | 14 |
+| conservatism without the `c == 0` shortcut | 482 |
+| the odds loop testing only the odds, not the ratio | 4 |
+| the odds loop's result written `1 / (1 + 1/O)` | 170 |
+| the log path without its NaN check | 53 |
+| odds_to_probability's `odds < 0.0` written `<=` | 2 |
+| probability_to_odds taking p = 1 | 1 |
+
+The tenth, base-rate neglect's `(1 − w) · 0.5` written `0.5 − w · 0.5`, is an equivalent rewrite: halving is exact
+here, so both are one rounding of ½ − w/2.
+
+**Harness:** `13 modules, 0 failing | rows: 204808 ok, 0 failed, 0 measured, 0 pending, 843 accepted`, one line on
+ELF, `--bounds`, PE and aarch64. `scripts/gates.sh`: all steps exit 0 (248 s); execution coverage 98 of 98 public
+functions.
+
+**Tests:**
+- `tests/bayesian.tcyr` has 59 checks:
+  - all 29 of bayesian.rs's tests, two of them on the private helpers;
+  - the evidence list's null pointer and negative count, checked before the prior;
+  - −0 odds and probabilities, c = −0's shortcut, impossible evidence refused with c = 0, a +∞ likelihood ratio, and
+    odds of MAX.
+- The ledger carries 235 of 422 tests, and surface parity maps 143 items in 11 modules.
+
+**Bench** (`tests/bayesian.bcyr`, x86_64, at a load average of 5; under 18 the same twins took about twice as long):
+
+| Twin | Rust | Cyrius | Ratio |
+|---|---|---|---|
+| `bayes_posterior(0.01, 0.99, 0.05)` | 6.19 ns | 18 ns | 2.9× |
+| `sequential_update(0.5, three pairs)` | 23.46 ns | 64 ns | 2.7× |
+| `conservative_updating(0.3, 0.8, 0.2, 0.5)` | 27.84 ns | 235 ns | 8.4× |
+
+conservative_updating is two correctly rounded `ln` and one `exp`.
+
+**P7** (`p7_closed_forms.py bayesian`):
+
+| Function | A study's range | Near a zero result |
+|---|---|---|
+| `probability_to_odds` | 0.5 ulp | — |
+| `odds_to_probability` | 1.44 ulp | — |
+| `base_rate_neglect` | 2.54 ulp | — |
+| `bayes_posterior` | 2.66 ulp | — |
+| `conservative_updating` | 5.25 ulp | 823 ulp (a prior of 10⁻²⁶⁶) |
+| `sequential_update` (1–20 pairs) | 7.79 ulp | 164 ulp (1.1.0's there-and-back chains) |
+
+- **The log-odds route** carries the log-odds' rounding times their magnitude into the logistic. conservative_updating
+  always takes it, and sequential_update once the odds leave the normal range. The odds form keeps the relative
+  precision: a 2.1 candidate in the roadmap.
+- **The golden rows' maxima** (up to 10¹⁵ ulp) are all at subnormal likelihoods or priors, where a product underflows
+  before the division.

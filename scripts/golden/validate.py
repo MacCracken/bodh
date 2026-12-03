@@ -35,7 +35,10 @@ Written apart from gen.py on purpose, with other methods wherever there is a cho
   are matched against rust-old/src token by token (each signature, the validator calls that open its body in their
   order, every statement modelled) and CueValidity's and SearchType's variants read likewise; its usizes are the rows'
   u64s, attentional_blink's `math::powi(x, 2)` the correctly rounded pow(x, 2) and its `.max(0.0)` rust_maxmin_safe
-  (a −0.0 accuracy gives +0.0).
+  (a −0.0 accuracy gives +0.0). bayesian's fns, its private helpers too, are matched against rust-old/src token by
+  token, each whole from signature to closing brace (base_rate_neglect's `0.5` read there); sequential_update takes both
+  of 1.1.0's paths as written, the odds product while `ratio.is_normal() && odds.is_normal()`, else the log-odds sum
+  from the first pair, and every output is compared bit for bit, NaN's and zeros' signs included.
 
 Every module's rows are also checked for format: header, row count, classes, and the class each fn must have."""
 import math
@@ -49,7 +52,7 @@ sys.path.insert(0, str(HERE))
 import mpfr_ref  # noqa: E402
 
 MODULES = ["constants", "math", "error", "json", "psychophysics", "learning", "decision", "irt", "bridge",
-           "cognition", "memory", "attention"]
+           "cognition", "memory", "attention", "bayesian"]
 U64 = (1 << 64) - 1
 
 # ── tokens ──
@@ -4227,6 +4230,735 @@ def check_attention(root, rows, notes):
     return fails, read
 
 
+# bayesian.rs, one fn each, its private helpers too: comparisons by f_cmp, `-x` by neg, `is_normal` / `is_nan` on the
+# bit patterns, every `+ − × ÷` exact and rounded once, ln and exp MPFR's. bayesian_from_source matches each fn's whole
+# text, signature to closing brace, token for token against rust-old/src (strings are blank tokens, so only the error
+# messages may differ), and reads base_rate_neglect's neutral prior there. A row's outputs are compared bit for bit,
+# NaN's included: the only NaN is odds_to_probability's `f64::NAN`, whose bits are 0x7ff8000000000000.
+
+BY = "bayesian::"
+BY_SRC = {}             # filled by check_bayesian: "neutral" (base_rate_neglect's `(1.0 - base_rate_weight) * <lit>`)
+BY_LIT = ("id", "LITERAL")      # in a BY_SOURCE text, a placeholder for one float literal, read from the source
+BY_SOURCE = {  # fn: its whole text as 1.1.0 writes it (strings blank), in the order the model's fns follow it
+    "bayes_posterior": """pub fn bayes_posterior(prior: f64, likelihood: f64, likelihood_complement: f64)
+            -> Result<f64> {
+        validate_probability(prior, "")?; validate_probability(likelihood, "")?;
+        validate_probability(likelihood_complement, "")?;
+        let p_evidence = likelihood * prior + likelihood_complement * (1.0 - prior);
+        if p_evidence <= 0.0 { return Err(BodhError::ComputationError("".into(),)); }
+        Ok((likelihood * prior) / p_evidence) }""",
+    "likelihood_ratio": """pub fn likelihood_ratio(likelihood: f64, likelihood_complement: f64) -> Result<f64> {
+        validate_probability(likelihood, "")?;
+        if likelihood_complement <= 0.0 || likelihood_complement > 1.0 || !likelihood_complement.is_finite() {
+            return Err(BodhError::InvalidParameter("".into(),)); }
+        Ok(likelihood / likelihood_complement) }""",
+    "posterior_odds": """pub fn posterior_odds(prior_odds: f64, lr: f64) -> Result<f64> {
+        validate_finite(prior_odds, "")?; validate_finite(lr, "")?;
+        if prior_odds < 0.0 { return Err(BodhError::InvalidParameter("".into(),)); }
+        if lr < 0.0 { return Err(BodhError::InvalidParameter("".into(),)); }
+        finite_result(prior_odds * lr, "") }""",
+    "odds_to_probability": """pub fn odds_to_probability(odds: f64) -> f64 {
+        if odds.is_nan() || odds < 0.0 { return f64::NAN; }
+        if odds.is_infinite() { return 1.0; }
+        odds / (1.0 + odds) }""",
+    "probability_to_odds": """pub fn probability_to_odds(p: f64) -> Result<f64> {
+        validate_finite(p, "")?;
+        if !(0.0..1.0).contains(&p) { return Err(BodhError::InvalidParameter("".into(),)); }
+        Ok(p / (1.0 - p)) }""",
+    "base_rate_neglect": """pub fn base_rate_neglect(prior: f64, likelihood: f64, likelihood_complement: f64,
+            base_rate_weight: f64,) -> Result<f64> {
+        validate_probability(prior, "")?; validate_probability(likelihood, "")?;
+        validate_probability(likelihood_complement, "")?; validate_finite(base_rate_weight, "")?;
+        if !(0.0..=1.0).contains(&base_rate_weight) { return Err(BodhError::InvalidParameter("".into(),)); }
+        let effective_prior = base_rate_weight * prior + (1.0 - base_rate_weight) * LITERAL;
+        bayes_posterior(effective_prior, likelihood, likelihood_complement) }""",
+    "conservative_updating": """pub fn conservative_updating(prior: f64, likelihood: f64, likelihood_complement: f64,
+            conservatism: f64,) -> Result<f64> {
+        validate_probability(prior, "")?; validate_probability(likelihood, "")?;
+        validate_probability(likelihood_complement, "")?; validate_finite(conservatism, "")?;
+        if !(0.0..=1.0).contains(&conservatism) { return Err(BodhError::InvalidParameter("".into(),)); }
+        let llr = log_likelihood_ratio(likelihood, likelihood_complement)?;
+        if conservatism == 0.0 { return Ok(prior); }
+        let log_odds = logit(prior) + conservatism * llr;
+        if log_odds.is_nan() { return Err(BodhError::ComputationError("".into(),)); }
+        Ok(logistic(log_odds)) }""",
+    "sequential_update": """pub fn sequential_update(prior: f64, evidence: &[(f64, f64)]) -> Result<f64> {
+        validate_probability(prior, "")?;
+        if evidence.is_empty() { return Ok(prior); }
+        let mut odds = prior / (1.0 - prior);
+        if odds.is_normal() {
+            let mut in_range = true;
+            for (i, &(lh, lh_comp)) in evidence.iter().enumerate() {
+                validate_evidence(i, lh, lh_comp)?;
+                let ratio = lh / lh_comp;
+                odds *= ratio;
+                if !(ratio.is_normal() && odds.is_normal()) { in_range = false; break; } }
+            if in_range { return Ok(odds / (1.0 + odds)); } }
+        sequential_update_log_odds(prior, evidence) }""",
+    "sequential_update_log_odds": """fn sequential_update_log_odds(prior: f64, evidence: &[(f64, f64)]) -> Result<f64> {
+        let mut log_odds = logit(prior);
+        for (i, &(lh, lh_comp)) in evidence.iter().enumerate() {
+            validate_evidence(i, lh, lh_comp)?;
+            log_odds += log_likelihood_ratio(lh, lh_comp)
+                .map_err(|e| BodhError::ComputationError(format!("")))?;
+            if log_odds.is_nan() { return Err(BodhError::ComputationError(format!(""))); } }
+        Ok(logistic(log_odds)) }""",
+    "validate_evidence": """fn validate_evidence(i: usize, lh: f64, lh_comp: f64) -> Result<()> {
+        validate_probability(lh, "").and_then(|()| validate_probability(lh_comp, ""))
+            .map_err(|e| BodhError::InvalidParameter(format!(""))) }""",
+    "logit": "fn logit(p: f64) -> f64 { math::ln(p / (1.0 - p)) }",
+    "logistic": "fn logistic(x: f64) -> f64 { 1.0 / (1.0 + math::exp(-x)) }",
+    "log_likelihood_ratio": """fn log_likelihood_ratio(likelihood: f64, likelihood_complement: f64) -> Result<f64> {
+        if likelihood == 0.0 && likelihood_complement == 0.0 {
+            return Err(BodhError::ComputationError("".into(),)); }
+        let ratio = likelihood / likelihood_complement;
+        if ratio.is_normal() { Ok(math::ln(ratio)) }
+        else { Ok(math::ln(likelihood) - math::ln(likelihood_complement)) } }""",
+    "validate_probability": """fn validate_probability(p: f64, name: &str) -> Result<()> {
+        validate_finite(p, name)?;
+        if !(0.0..=1.0).contains(&p) { return Err(BodhError::InvalidParameter(format!(""))); }
+        Ok(()) }""",
+}
+BY_USE = "use crate::error::{BodhError, Result, finite_result, validate_finite}; use crate::math; use alloc::format;"
+
+
+def bayesian_from_source(root):
+    """From rust-old/src/bayesian.rs's library code, with lex: the `use` lines that open it (BY_USE: error.rs's
+    validate_finite and finite_result, math's shims), and every fn, each found once from its `pub fn` / `fn` to its
+    closing brace and equal token for token to its BY_SOURCE text; BY_LIT matches one float literal, read there. Asserts
+    nothing else is an item (no struct, enum, impl, const or static) and every fn is modelled. Returns (the pub fns,
+    each fn's parameter shape: `f` an f64, `p` a `&[(f64, f64)]`, `u` a usize; the literals read, in text order)."""
+    toks = library_tokens(root, "bayesian")
+    want = lex(BY_USE)
+    assert toks[:len(want)] == want, f"the use lines: {' '.join(v for _k, v in toks[:len(want)])}"
+    for item in ("struct", "enum", "impl", "const", "static", "trait", "macro_rules"):
+        assert ("id", item) not in toks, f"a `{item}` in bayesian.rs"
+    fns = {toks[i + 1][1] for i in range(len(toks) - 1) if toks[i] == ("id", "fn")}
+    assert fns == set(BY_SOURCE), f"bayesian.rs's fns {sorted(fns)} differ from the modelled {sorted(BY_SOURCE)}"
+    pub, shapes, lits = pub_fns(toks), {}, []
+    for name, text in BY_SOURCE.items():
+        _b, e = fn_body(toks, name)
+        k = next(i for i in range(len(toks) - 1) if toks[i] == ("id", "fn") and toks[i + 1] == ("id", name))
+        k -= toks[k - 1] == ("id", "pub")
+        want = lex(text)
+        got = toks[k:e + 1]
+        assert len(got) == len(want) and all(w == g or w == BY_LIT and g[0] == "num" for w, g in zip(want, got)), \
+            f"{name}: rust-old/src reads `{' '.join(v for _k, v in got)}`"
+        lits += [g[1] for w, g in zip(want, got) if w == BY_LIT]
+        # The parameters: `name: type` at depth 1 of the signature's parentheses.
+        j, depth, params, cur = want.index(("p", "(")), 0, [], []
+        for t in want[j:]:
+            depth += {("p", "("): 1, ("p", "["): 1, ("p", ")"): -1, ("p", "]"): -1}.get(t, 0)
+            if depth == 0:
+                break
+            if depth == 1 and t == ("p", ","):
+                params.append(cur)
+                cur = []
+            elif not (depth == 1 and t == ("p", "(") and not cur):
+                cur.append(t[1])
+        params = [p for p in params + [cur] if p]
+        letter = {"f64": "f", "&[(f64,f64)]": "p", "usize": "u", "&str": "s"}
+        shapes[name] = "".join(letter["".join(p[2:])] for p in params)
+        assert all(p[1] == ":" for p in params), params
+    return pub, shapes, lits
+
+
+class ByRow:
+    """One call's trace for the coverage checks: `step` names the check running when a refusal fires."""
+
+    def __init__(self):
+        self.step, self.info = None, {}
+
+    def check(self, step, validator, x):
+        self.step = step
+        validator(x)
+
+
+def by_probability(p):
+    """validate_probability: validate_finite, then `!(0.0..=1.0).contains(&p)`, i.e. `0.0 <= p && p <= 1.0` (−0.0
+    passes, as it equals 0.0); either refusal is InvalidParameter."""
+    v_finite(p)
+    if not (f_cmp(0.0, "<=", p) and f_cmp(p, "<=", 1.0)):
+        raise Refusal(IP)
+
+
+def by_unit_weight(x):
+    """validate_finite, then the fn's own `!(0.0..=1.0).contains(&x)` (base_rate_weight, conservatism)."""
+    v_finite(x)
+    if not (f_cmp(0.0, "<=", x) and f_cmp(x, "<=", 1.0)):
+        raise Refusal(IP)
+
+
+def by_logit(p):
+    return ln(ieee_div(p, ieee_sub(1.0, p)))                     # `math::ln(p / (1.0 - p))`
+
+
+def by_logistic(x):
+    return ieee_div(1.0, ieee_add(1.0, exp(neg(x)), F64))        # `1.0 / (1.0 + math::exp(-x))`
+
+
+def by_ratio_kind(ratio, lh, lc):
+    """What log_likelihood_ratio's `ratio` is, for the coverage checks."""
+    w = bits(ratio)
+    if w == 1 << 52:
+        return "exactly f64::MIN_POSITIVE"
+    if w == (1 << 52) - 1:
+        return "the largest subnormal"
+    if is_normal_b(w):
+        return "normal"
+    if 0 < w < 1 << 52:
+        return "subnormal"
+    if w == 0 or w == SIGN:
+        return "exactly 0"
+    if math.isinf(ratio):
+        return "-inf (a -0.0 complement)" if w >> 63 else "exactly inf" if lc == 0.0 else "overflowing to inf"
+    return "NaN"
+
+
+def by_log_likelihood_ratio(lh, lc, row):
+    if f_cmp(lh, "==", 0.0) and f_cmp(lc, "==", 0.0):            # ±0.0 both
+        row.info.setdefault("llr", []).append("a zero pair")
+        raise Refusal(CE)
+    ratio = ieee_div(lh, lc)
+    row.info.setdefault("llr", []).append(by_ratio_kind(ratio, lh, lc))
+    if is_normal_b(bits(ratio)):
+        return ln(ratio)
+    return ieee_sub(ln(lh), ln(lc))                              # `math::ln(likelihood) - math::ln(…)`
+
+
+def by_bayes_posterior(prior, lh, lc, row):
+    row.check("prior", by_probability, prior)
+    row.check("likelihood", by_probability, lh)
+    row.check("likelihood_complement", by_probability, lc)
+    row.step = "P(E)"
+    t1 = ieee_mul(lh, prior)
+    t2 = ieee_mul(lc, ieee_sub(1.0, prior))
+    pe = ieee_add(t1, t2, F64)                                   # `likelihood * prior + likelihood_complement * (…)`
+    row.info.update(t1=t1, t2=t2, pe=pe, factors=((lh, prior), (lc, ieee_sub(1.0, prior))))
+    if f_cmp(pe, "<=", 0.0):
+        raise Refusal(CE)
+    return ieee_div(ieee_mul(lh, prior), pe)                     # `(likelihood * prior) / p_evidence`
+
+
+def by_likelihood_ratio(lh, lc, row):
+    row.check("likelihood", by_probability, lh)
+    row.step = "likelihood_complement"
+    # `lc <= 0.0 || lc > 1.0 || !lc.is_finite()`: NaN fails both comparisons and is caught by the last test.
+    if f_cmp(lc, "<=", 0.0) or f_cmp(lc, ">", 1.0) or not is_finite_b(bits(lc)):
+        raise Refusal(IP)
+    return ieee_div(lh, lc)                                      # no finite check: a subnormal lc may give +inf
+
+
+def by_posterior_odds(po, lr, row):
+    row.check("prior_odds finite", v_finite, po)
+    row.check("lr finite", v_finite, lr)
+    row.step = "prior_odds sign"
+    if f_cmp(po, "<", 0.0):
+        raise Refusal(IP)
+    row.step = "lr sign"
+    if f_cmp(lr, "<", 0.0):
+        raise Refusal(IP)
+    row.step = "product"
+    return finite_result(ieee_mul(po, lr))
+
+
+def by_odds_to_probability(odds, row):
+    if is_nan_b(bits(odds)) or f_cmp(odds, "<", 0.0):
+        return NAN_Q                                             # `f64::NAN`
+    if not is_finite_b(bits(odds)):
+        return 1.0
+    return ieee_div(odds, ieee_add(1.0, odds, F64))
+
+
+def by_probability_to_odds(p, row):
+    row.check("p finite", v_finite, p)
+    row.step = "p range"
+    if not (f_cmp(0.0, "<=", p) and f_cmp(p, "<", 1.0)):        # `(0.0..1.0).contains(&p)`: 1.0 itself refused
+        raise Refusal(IP)
+    return ieee_div(p, ieee_sub(1.0, p))
+
+
+def by_base_rate_neglect(prior, lh, lc, weight, row):
+    row.check("prior", by_probability, prior)
+    row.check("likelihood", by_probability, lh)
+    row.check("likelihood_complement", by_probability, lc)
+    row.check("base_rate_weight", by_unit_weight, weight)
+    # `base_rate_weight * prior + (1.0 - base_rate_weight) * <neutral>`
+    ep = ieee_add(ieee_mul(weight, prior), ieee_mul(ieee_sub(1.0, weight), BY_SRC["neutral"]), F64)
+    row.info["effective_prior"] = ep
+    inner = ByRow()
+    try:
+        return by_bayes_posterior(ep, lh, lc, inner)
+    finally:
+        row.step = "bayes_posterior " + inner.step
+        row.info.update(inner.info)
+
+
+def by_conservative_updating(prior, lh, lc, c, row):
+    row.check("prior", by_probability, prior)
+    row.check("likelihood", by_probability, lh)
+    row.check("likelihood_complement", by_probability, lc)
+    row.check("conservatism", by_unit_weight, c)
+    row.step = "log_likelihood_ratio"
+    llr = by_log_likelihood_ratio(lh, lc, row)                   # before the `c == 0` shortcut
+    if f_cmp(c, "==", 0.0):                                      # −0.0 too
+        row.step = "c == 0"
+        return prior
+    row.step = "update"
+    log_odds = ieee_add(by_logit(prior), ieee_mul(c, llr), F64)  # `logit(prior) + conservatism * llr`
+    row.info["log_odds"] = log_odds
+    if is_nan_b(bits(log_odds)):
+        raise Refusal(CE)
+    return by_logistic(log_odds)
+
+
+def by_evidence(lh, lc):
+    """validate_evidence: likelihood, then likelihood_complement; any refusal InvalidParameter."""
+    by_probability(lh)
+    by_probability(lc)
+
+
+def by_sequential_update(prior, pairs, row):
+    row.check("prior", by_probability, prior)
+    info = row.info
+    if not pairs:
+        row.step = "empty"
+        return prior
+    odds = ieee_div(prior, ieee_sub(1.0, prior))                 # `prior / (1.0 - prior)`
+    info["start"] = odds
+    if is_normal_b(bits(odds)):
+        in_range = True
+        info["fast"] = []                                        # (ratio, odds) after each step
+        for i, (lh, lc) in enumerate(pairs):
+            row.step = f"fast {i}"
+            by_evidence(lh, lc)
+            ratio = ieee_div(lh, lc)
+            odds = ieee_mul(odds, ratio)                         # `odds *= ratio`
+            info["fast"].append((ratio, odds))
+            if not (is_normal_b(bits(ratio)) and is_normal_b(bits(odds))):
+                in_range = False
+                break
+        if in_range:
+            row.step = "fast done"
+            return ieee_div(odds, ieee_add(1.0, odds, F64))
+    return by_sequential_update_log_odds(prior, pairs, row)
+
+
+def by_sequential_update_log_odds(prior, pairs, row):
+    log_odds = by_logit(prior)
+    row.info["log_start"] = log_odds
+    for i, (lh, lc) in enumerate(pairs):
+        row.step = f"log {i}"
+        by_evidence(lh, lc)
+        try:
+            llr = by_log_likelihood_ratio(lh, lc, row)
+        except Refusal:
+            raise Refusal(CE) from None                          # `.map_err(|e| ComputationError(…))`
+        log_odds = ieee_add(log_odds, llr, F64)                  # `log_odds += …`
+        if is_nan_b(bits(log_odds)):
+            row.step = f"log {i} nan"
+            raise Refusal(CE)
+    row.step = "log done"
+    row.info["log_odds"] = log_odds
+    return by_logistic(log_odds)
+
+
+BY_FNS = {  # fn: (class, input shape, model, the error variants it can return)
+    BY + "bayes_posterior": ("B", "fff", by_bayes_posterior, {IP, CE}),
+    BY + "likelihood_ratio": ("B", "ff", by_likelihood_ratio, {IP}),
+    BY + "posterior_odds": ("B", "ff", by_posterior_odds, {IP, CE}),
+    BY + "odds_to_probability": ("B", "f", by_odds_to_probability, set()),
+    BY + "probability_to_odds": ("B", "f", by_probability_to_odds, {IP}),
+    BY + "base_rate_neglect": ("B", "ffff", by_base_rate_neglect, {IP, CE}),
+    BY + "conservative_updating": ("C", "ffff", by_conservative_updating, {IP, CE}),
+    BY + "sequential_update": ("C", "fp", by_sequential_update, {IP, CE}),
+}
+BY_EDGES = {  # fn: the branch points and check-order cases the rows must reach (by_edges' names)
+    "bayes_posterior": ["prior refused", "likelihood refused", "likelihood_complement refused",
+                        "a refusal where the raw P(E) is <= 0", "P(E) <= 0 from zero terms",
+                        "P(E) <= 0 from non-zero terms that underflow", "P(E) -0.0 refused", "P(E) subnormal accepted",
+                        "a -0.0 posterior", "a posterior of 1"],
+    "likelihood_ratio": ["likelihood refused", "likelihood_complement +0.0 refused",
+                         "likelihood_complement -0.0 refused", "likelihood_complement > 1 refused",
+                         "likelihood_complement 1 + 2^-52 refused", "likelihood_complement NaN refused",
+                         "likelihood_complement +inf refused", "likelihood_complement < 0 refused",
+                         "likelihood_complement 1 accepted", "likelihood_complement the least subnormal accepted",
+                         "an overflow to +inf (Ok)", "a -0.0 likelihood gives -0.0"],
+    "posterior_odds": ["prior_odds non-finite refused", "lr non-finite refused", "prior_odds < 0 refused",
+                       "lr < 0 refused", "prior_odds -0.0 accepted", "lr -0.0 accepted", "a -0.0 product",
+                       "an overflow (ComputationError)", "the product underflows to 0",
+                       "a sign refusal before an overflow", "the product exactly f64::MAX"],
+    "odds_to_probability": ["NaN gives NaN", "negative gives NaN", "-inf gives NaN", "+inf gives 1",
+                            "-0.0 gives -0.0", "+0.0 gives +0.0", "f64::MAX gives 1", "a subnormal odds",
+                            "the least negative subnormal gives NaN"],
+    "probability_to_odds": ["p non-finite refused", "p < 0 refused", "p == 1 refused", "p > 1 refused",
+                            "p just below 1", "-0.0 gives -0.0", "+0.0 gives +0.0", "p the least subnormal"],
+    "base_rate_neglect": ["prior refused", "likelihood refused", "likelihood_complement refused",
+                          "base_rate_weight non-finite refused", "base_rate_weight < 0 refused",
+                          "base_rate_weight > 1 refused", "base_rate_weight -0.0 accepted",
+                          "base_rate_weight 0 (full neglect)", "base_rate_weight 1 (rational)",
+                          "ComputationError", "a weight refusal with impossible evidence"],
+    "conservative_updating": ["conservatism non-finite refused", "conservatism < 0 refused",
+                              "conservatism > 1 refused", "a probability refused",
+                              "a probability refusal with impossible evidence",
+                              "a conservatism refusal with impossible evidence", "c = 0 shortcut",
+                              "c = -0.0 shortcut", "c = 0 shortcut keeps a -0.0 prior",
+                              "impossible evidence refused with c = 0", "impossible evidence refused with c = -0.0",
+                              "impossible evidence refused with c > 0", "the NaN update: prior 1, llr -inf",
+                              "the NaN update: prior 0, llr +inf", "the NaN update: prior -0.0, llr +inf",
+                              "llr ratio normal", "llr ratio exactly f64::MIN_POSITIVE",
+                              "llr ratio the largest subnormal", "llr ratio subnormal", "llr ratio overflowing to inf",
+                              "llr ratio exactly 0", "llr ratio exactly inf", "llr ratio -inf (a -0.0 complement)",
+                              "conclusive evidence with 0 < c < 1, 0 < prior < 1", "logistic saturates to 0",
+                              "logistic saturates to 1", "a certain prior stays certain under finite evidence",
+                              "an Ok strictly inside (0, 1)"],
+    "sequential_update": ["prior refused", "prior refused, an empty list", "prior refused with an impossible pair",
+                          "an empty list", "an empty list keeps a -0.0 prior", "the fast path completes",
+                          "log path: starting odds 0 (prior 0)", "log path: starting odds -0.0 (prior -0.0)",
+                          "log path: starting odds inf (prior 1)", "log path: starting odds subnormal",
+                          "fast path: starting odds exactly f64::MIN_POSITIVE",
+                          "log path: a ratio exactly 0", "log path: a ratio exactly inf", "log path: a ratio NaN (0/0)",
+                          "log path: a ratio -inf (a -0.0 complement)", "log path: a ratio subnormal",
+                          "log path: a ratio the largest subnormal", "log path: a ratio overflowing to inf",
+                          "fast path: a ratio exactly f64::MIN_POSITIVE",
+                          "log path: the running odds leave from below", "log path: the running odds leave from above",
+                          "fast path: running odds exactly f64::MIN_POSITIVE",
+                          "fast path: running odds one ulp above f64::MIN_POSITIVE",
+                          "fast path: running odds exactly f64::MIN_POSITIVE from a tie",
+                          "fast path: running odds one ulp below f64::MAX",
+                          "log path: running odds overflow, the exact product within an ulp of 2^1024",
+                          "the log path completes", "the log path saturates to 0", "the log path saturates to 1",
+                          "log path ComputationError: a zero pair", "log path ComputationError: inf - inf",
+                          "an invalid pair after an impossible one", "an invalid pair on the fast path",
+                          "an invalid pair on the log path, from the start",
+                          "an invalid pair on the log path, after the fast path left",
+                          "the fast path leaves, the log path completes", "a long chain (over 100 pairs)",
+                          "log path: running odds the largest subnormal (two normal factors)",
+                          "fast path: running odds exactly f64::MAX", "an invalid pair before an impossible one"],
+}
+BY_GAPS = {}  # fn: branch points the corpus does not reach yet (reported, not failed); model 2's three are in BY_EDGES
+
+
+def by_args(fn, ins):
+    """The row's inputs as the model's arguments, or None when they are not the fn's shape: `f` an f64; `p` a `v:n`
+    token then n pairs as 2n f64s, the last argument."""
+    shape = BY_FNS[fn][1]
+    is_f = lambda x: isinstance(x, float)                                       # noqa: E731
+    if shape.endswith("p"):
+        m = len(shape) - 1
+        if len(ins) < m + 1 or not all(is_f(x) for x in ins[:m]) or not (isinstance(ins[m], tuple)
+                                                                         and ins[m][0] == "v" and ins[m][1] >= 0):
+            return None
+        n, rest = ins[m][1], ins[m + 1:]
+        if len(rest) != 2 * n or not all(is_f(x) for x in rest):
+            return None
+        return list(ins[:m]) + [[(rest[2 * j], rest[2 * j + 1]) for j in range(n)]]
+    if len(ins) != len(shape) or not all(is_f(x) for x in ins):
+        return None
+    return list(ins)
+
+
+def by_same(want, got):
+    """One output token bit for bit: an f64 by its bits (NaN's and zeros' signs included), an `E:` by its variant."""
+    if type(want) is not type(got):
+        return False
+    return bits(want) == bits(got) if isinstance(want, float) else want == got
+
+
+def by_edges(name, args, outcome, want, row):
+    """The BY_EDGES names one row reaches, from the model's trace (`row.step`, `row.info`)."""
+    e, ok, step, info = set(), outcome == "ok", row.step, row.info
+    wb = bits(want) if ok else None
+    one, max_w, minp_w = bits(1.0), bits(sys.float_info.max), 1 << 52
+    if name in ("bayes_posterior", "base_rate_neglect") and outcome == CE:
+        (a, b), (c, d) = info["factors"]
+        e.add("P(E) <= 0 from non-zero terms that underflow" if any(x != 0.0 and y != 0.0 for x, y in ((a, b), (c, d)))
+              else "P(E) <= 0 from zero terms")
+        if bits(info["pe"]) == SIGN:
+            e.add("P(E) -0.0 refused")
+    if name == "bayes_posterior":
+        if outcome == IP:
+            e.add(f"{step} refused")
+            prior, lh, lc = args
+            if f_cmp(ieee_add(ieee_mul(lh, prior), ieee_mul(lc, ieee_sub(1.0, prior)), F64), "<=", 0.0):
+                e.add("a refusal where the raw P(E) is <= 0")
+        elif ok:
+            if 0 < bits(info["pe"]) < minp_w:
+                e.add("P(E) subnormal accepted")
+            e.add({SIGN: "a -0.0 posterior", one: "a posterior of 1"}.get(wb, ""))
+    elif name == "likelihood_ratio":
+        lh, lc = args
+        if outcome == IP and step == "likelihood":
+            e.add("likelihood refused")
+        elif outcome == IP:
+            w = bits(lc)
+            e.add({0: "likelihood_complement +0.0 refused", SIGN: "likelihood_complement -0.0 refused",
+                   bits(math.inf): "likelihood_complement +inf refused",
+                   one + 1: "likelihood_complement 1 + 2^-52 refused"}.get(w, ""))
+            if is_nan_b(w):
+                e.add("likelihood_complement NaN refused")
+            elif f_cmp(lc, ">", 1.0):
+                e.add("likelihood_complement > 1 refused")
+            elif f_cmp(lc, "<", 0.0):
+                e.add("likelihood_complement < 0 refused")
+        else:
+            e.add({one: "likelihood_complement 1 accepted",
+                   1: "likelihood_complement the least subnormal accepted"}.get(bits(lc), ""))
+            if math.isinf(want):
+                e.add("an overflow to +inf (Ok)")
+            if bits(lh) == SIGN and wb == SIGN:
+                e.add("a -0.0 likelihood gives -0.0")
+    elif name == "posterior_odds":
+        po, lr = args
+        if outcome == IP:
+            e.add({"prior_odds finite": "prior_odds non-finite refused", "lr finite": "lr non-finite refused",
+                   "prior_odds sign": "prior_odds < 0 refused", "lr sign": "lr < 0 refused"}[step])
+            if step.endswith("sign") and math.isinf(ieee_mul(po, lr)):
+                e.add("a sign refusal before an overflow")
+        elif outcome == CE:
+            e.add("an overflow (ComputationError)")
+        else:
+            if bits(po) == SIGN:
+                e.add("prior_odds -0.0 accepted")
+            if bits(lr) == SIGN:
+                e.add("lr -0.0 accepted")
+            if wb == SIGN:
+                e.add("a -0.0 product")
+            if wb == max_w:
+                e.add("the product exactly f64::MAX")
+            if want == 0.0 and po != 0.0 and lr != 0.0:
+                e.add("the product underflows to 0")
+    elif name == "odds_to_probability":
+        (odds,) = args
+        w = bits(odds)
+        if is_nan_b(w):
+            e.add("NaN gives NaN")
+        elif w == bits(-math.inf):
+            e.add("-inf gives NaN")
+        elif f_cmp(odds, "<", 0.0):
+            e.add("the least negative subnormal gives NaN" if w == SIGN | 1 else "negative gives NaN")
+        e.add({bits(math.inf): "+inf gives 1", SIGN: "-0.0 gives -0.0", 0: "+0.0 gives +0.0",
+               max_w: "f64::MAX gives 1" if wb == one else ""}.get(w, "a subnormal odds" if 0 < w < minp_w else ""))
+    elif name == "probability_to_odds":
+        (p,) = args
+        if outcome == IP:
+            e.add("p non-finite refused" if step == "p finite" else "p == 1 refused" if p == 1.0
+                  else "p > 1 refused" if f_cmp(p, ">", 1.0) else "p < 0 refused")
+        else:
+            e.add({one - 1: "p just below 1", SIGN: "-0.0 gives -0.0", 0: "+0.0 gives +0.0",
+                   1: "p the least subnormal"}.get(bits(p), ""))
+    elif name == "base_rate_neglect":
+        lh, lc, weight = args[1], args[2], args[3]
+        if outcome == IP and step == "base_rate_weight":
+            e.add("base_rate_weight non-finite refused" if not is_finite_b(bits(weight))
+                  else "base_rate_weight < 0 refused" if f_cmp(weight, "<", 0.0) else "base_rate_weight > 1 refused")
+            if lh == 0.0 and lc == 0.0:
+                e.add("a weight refusal with impossible evidence")
+        elif outcome == IP:
+            e.add(f"{step} refused")
+        elif outcome == CE:
+            e.add("ComputationError")
+        if outcome != IP:
+            e.add({SIGN: "base_rate_weight -0.0 accepted", 0: "base_rate_weight 0 (full neglect)",
+                   one: "base_rate_weight 1 (rational)"}.get(bits(weight), ""))
+    elif name == "conservative_updating":
+        prior, lh, lc, c = args
+        cw = bits(c)
+        if outcome == IP and step == "conservatism":
+            e.add("conservatism non-finite refused" if not is_finite_b(cw)
+                  else "conservatism < 0 refused" if f_cmp(c, "<", 0.0) else "conservatism > 1 refused")
+            if lh == 0.0 and lc == 0.0:
+                e.add("a conservatism refusal with impossible evidence")
+        elif outcome == IP:
+            e.add("a probability refused")
+            if lh == 0.0 and lc == 0.0:
+                e.add("a probability refusal with impossible evidence")
+        elif outcome == CE and step == "log_likelihood_ratio":
+            e.add({0: "impossible evidence refused with c = 0", SIGN: "impossible evidence refused with c = -0.0"}
+                  .get(cw, "impossible evidence refused with c > 0"))
+        elif outcome == CE:
+            e.add({bits(1.0): "the NaN update: prior 1, llr -inf", 0: "the NaN update: prior 0, llr +inf",
+                   SIGN: "the NaN update: prior -0.0, llr +inf"}[bits(prior)])
+        inside = f_cmp(0.0, "<", prior) and f_cmp(prior, "<", 1.0)
+        if outcome != IP and info.get("llr") and step != "c == 0":         # the llr feeds the update
+            e.add("llr ratio " + info["llr"][0])
+            conclusive = info["llr"][0] in ("exactly 0", "exactly inf", "-inf (a -0.0 complement)")
+            if ok and conclusive and inside and f_cmp(0.0, "<", c) and f_cmp(c, "<", 1.0):
+                e.add("conclusive evidence with 0 < c < 1, 0 < prior < 1")
+        if ok and step == "c == 0":
+            e.add("c = -0.0 shortcut" if cw == SIGN else "c = 0 shortcut")
+            if bits(prior) == SIGN:
+                e.add("c = 0 shortcut keeps a -0.0 prior")
+        elif ok:
+            lo = info["log_odds"]
+            if math.isfinite(lo) and want in (0.0, 1.0):
+                e.add(f"logistic saturates to {int(want)}")
+            if prior == 1.0 and want == 1.0 and info["llr"][0] in ("normal", "subnormal", "overflowing to inf"):
+                e.add("a certain prior stays certain under finite evidence")
+            if 0.0 < want < 1.0:
+                e.add("an Ok strictly inside (0, 1)")
+    elif name == "sequential_update":
+        prior, pairs = args
+        zero_pair = [j for j, (lh, lc) in enumerate(pairs) if lh == 0.0 and lc == 0.0]
+        if step == "prior":
+            e.add("prior refused")
+            e.add("prior refused, an empty list" if not pairs else "prior refused with an impossible pair"
+                  if zero_pair else "")
+        elif step == "empty":
+            e.add("an empty list keeps a -0.0 prior" if bits(prior) == SIGN else "an empty list")
+            return e - {""}
+        if len(pairs) > 100 and outcome != IP:
+            e.add("a long chain (over 100 pairs)")
+        start = info.get("start")
+        fast = info.get("fast")
+        if start is not None and fast is None:
+            sw = bits(start)
+            e.add({0: "log path: starting odds 0 (prior 0)", SIGN: "log path: starting odds -0.0 (prior -0.0)",
+                   bits(math.inf): "log path: starting odds inf (prior 1)"}
+                  .get(sw, "log path: starting odds subnormal" if 0 < sw < minp_w else ""))
+            if outcome == IP:
+                e.add("an invalid pair on the log path, from the start")
+        if fast is not None:
+            if bits(start) == minp_w:
+                e.add("fast path: starting odds exactly f64::MIN_POSITIVE")
+            prev = start
+            for ratio, odds in fast:
+                ow = bits(odds)
+                if bits(ratio) == minp_w:
+                    e.add("fast path: a ratio exactly f64::MIN_POSITIVE")
+                if ow == minp_w:
+                    e.add("fast path: running odds exactly f64::MIN_POSITIVE")
+                    if is_normal_b(bits(ratio)) and Fraction(prev) * Fraction(ratio) < MIN_POSITIVE_Q:
+                        e.add("fast path: running odds exactly f64::MIN_POSITIVE from a tie")
+                e.add({minp_w + 1: "fast path: running odds one ulp above f64::MIN_POSITIVE",
+                       max_w - 1: "fast path: running odds one ulp below f64::MAX",
+                       max_w: "fast path: running odds exactly f64::MAX"}.get(ow, ""))
+                if is_normal_b(bits(ratio)) and ow == minp_w - 1:
+                    e.add("log path: running odds the largest subnormal (two normal factors)")
+                if is_normal_b(bits(ratio)) and math.isinf(odds) and \
+                        Fraction(prev) * Fraction(ratio) <= Fraction(2) ** 1024 + Fraction(2) ** 971:
+                    e.add("log path: running odds overflow, the exact product within an ulp of 2^1024")
+                prev = odds
+            if outcome == IP and step.startswith("fast"):
+                e.add("an invalid pair on the fast path")
+            if step == "fast done":
+                e.add("the fast path completes")
+            left = not step.startswith("fast")
+            if left:
+                ratio, odds = fast[-1]
+                rk = by_ratio_kind(ratio, *pairs[len(fast) - 1])
+                if not is_normal_b(bits(ratio)):
+                    e.add("log path: a ratio " + ("NaN (0/0)" if rk == "NaN" else rk))
+                    if rk == "the largest subnormal":
+                        e.add("log path: a ratio subnormal")
+                else:
+                    e.add("log path: the running odds leave from " + ("above" if math.isinf(odds) else "below"))
+                if outcome == IP:
+                    e.add("an invalid pair on the log path, after the fast path left")
+                if ok:
+                    e.add("the fast path leaves, the log path completes")
+        if step == "log done":
+            e.add("the log path completes")
+            if math.isfinite(info["log_odds"]) and want in (0.0, 1.0):
+                e.add(f"the log path saturates to {int(want)}")
+        if outcome == CE:
+            e.add("log path ComputationError: " + ("inf - inf" if step.endswith("nan") else "a zero pair"))
+            i = int(step.split(" ")[1])
+            if any(not (f_cmp(0.0, "<=", x) and f_cmp(x, "<=", 1.0)) or not is_finite_b(bits(x))
+                   for pair in pairs[i + 1:] for x in pair):
+                e.add("an invalid pair after an impossible one")
+        if outcome == IP and step != "prior":
+            # Would a later pair be impossible (a zero pair, or ∞ − ∞) once the invalid ones are made neutral?
+            unit = lambda x: is_finite_b(bits(x)) and f_cmp(0.0, "<=", x) and f_cmp(x, "<=", 1.0)    # noqa: E731
+            again = ByRow()
+            try:
+                by_sequential_update(prior, [q if unit(q[0]) and unit(q[1]) else (0.5, 0.5) for q in pairs], again)
+            except Refusal as r:
+                if str(r) == CE and int(again.step.split(" ")[1]) > int(step.split(" ")[1]):
+                    e.add("an invalid pair before an impossible one")
+    e.discard("")
+    return e
+
+
+def check_bayesian(root, rows, notes):
+    """Every bayesian row re-derived bit for bit, no ADR 0002 note (no usize, enum or JSON here: each note describes its
+    own call), and the grid's coverage. Returns (fails, the source read and the edges reached: a description)."""
+    fails = []
+    try:
+        pub, shapes, lits = bayesian_from_source(root)
+    except AssertionError as exc:
+        return [f"bayesian.rs differs from the transcription: {exc}"], "-"
+    if len(lits) != 1:
+        return [f"bayesian.rs's modelled text holds {len(lits)} literals read, the model takes one"], "-"
+    BY_SRC["neutral"] = lit_f64(lits[0])
+    if set(pub) != {fn[len(BY):] for fn in BY_FNS}:
+        fails.append(f"bayesian.rs's pub fns {sorted(pub)} differ from the modelled {sorted(BY_FNS)}")
+    for fn, (_c, shape, _m, _e) in BY_FNS.items():
+        if shapes.get(fn[len(BY):]) != shape:
+            fails.append(f"{fn}'s parameters read as {shapes.get(fn[len(BY):])}, the model takes {shape}")
+    vnames = [n for n, _ in error_variants(root)]
+    for code in (IP, CE):
+        if code[2:] not in vnames:
+            fails.append(f"{code[2:]} is no BodhError variant in rust-old/src/error.rs")
+    seen = {}                         # fn → its outcomes ("ok" or an E: token)
+    edges = {}                        # fn's short name → the BY_EDGES names reached
+    pairs_total = longest = 0
+    for k, fn, cls, ins, outs in rows:
+        note = notes[k]
+        if fn not in BY_FNS:
+            fails.append(f"line {k}: {fn} is not a bayesian fn")
+            continue
+        if cls != BY_FNS[fn][0]:
+            fails.append(f"line {k}: {fn} is class {cls}, must be {BY_FNS[fn][0]}")
+        if "ADR" in note or not note.startswith(fn + "("):
+            fails.append(f"line {k}: the note {note[:50]!r} is not a description of the {fn} call")
+        args = by_args(fn, ins)
+        if args is None:
+            fails.append(f"line {k}: {fn}: the inputs {ins[:6]} are not its shape {BY_FNS[fn][1]}")
+            continue
+        if len(outs) != 1:
+            fails.append(f"line {k}: {fn} has {len(outs)} outputs")
+            continue
+        if fn == BY + "sequential_update":
+            pairs_total += len(args[1])
+            longest = max(longest, len(args[1]))
+        row = ByRow()
+        try:
+            want = BY_FNS[fn][2](*args, row)
+            outcome = "ok"
+        except Refusal as r:
+            want = outcome = str(r)
+        if not by_same(want, outs[0]):
+            shown = ins if len(ins) <= 8 else ins[:8] + ["…"]
+            tok = lambda x: f"f:{bits(x):016x} ({x!r})" if isinstance(x, float) else repr(x)    # noqa: E731
+            fails.append(f"line {k}: {fn}{tuple(shown)} = {tok(outs[0])}, the model gives {tok(want)}")
+        seen.setdefault(fn, set()).add(outcome)
+        name = fn[len(BY):]
+        edges.setdefault(name, set()).update(by_edges(name, args, outcome, want, row))
+    # Coverage: every fn, each outcome it can have, and the edges of BY_EDGES.
+    for fn, (_c, _s, _m, errs) in BY_FNS.items():
+        if fn not in seen:
+            fails.append(f"coverage: no {fn} row")
+            continue
+        missing = ({"ok"} | errs) - seen[fn]
+        extra = seen[fn] - ({"ok"} | errs)
+        if missing:
+            fails.append(f"coverage: {fn} has no row for {sorted(missing)}")
+        if extra:
+            fails.append(f"coverage: {fn} returns {sorted(extra)}, which rust-old/src's code cannot")
+    for name, whats in BY_EDGES.items():
+        for what in whats:
+            if what not in edges.get(name, set()):
+                fails.append(f"coverage: no {name} row with {what}")
+    reached = sum(len(set(w) & edges.get(n, set())) for n, w in BY_EDGES.items())
+    gaps = [f"{n}: {w}" for n, ws in BY_GAPS.items() for w in ws if w not in edges.get(n, set())]
+    read = (f"every fn's text and base_rate_neglect's `{lits[0]}` read independently; {reached} of "
+            f"{sum(len(w) for w in BY_EDGES.values())} branch points and check-order cases reached"
+            + (f", {len(gaps)} known gaps not yet ({'; '.join(gaps)})" if gaps else "")
+            + f"; sequential_update over {pairs_total} evidence pairs, the longest list {longest}")
+    return fails, read
+
+
 STD_F64_NAMES = {name for head, name in STD if head == "f64"}
 
 
@@ -4304,6 +5036,11 @@ def main(argv):
             notes = {}
             rows = read_corpus(gold / f"{module}.tsv", module, notes)
             fails, read = check_attention(root, rows, notes)
+            detail = f"{len(rows)} rows re-derived ({read})"
+        elif module == "bayesian":
+            notes = {}
+            rows = read_corpus(gold / f"{module}.tsv", module, notes)
+            fails, read = check_bayesian(root, rows, notes)
             detail = f"{len(rows)} rows re-derived ({read})"
         elif module == "error":
             fails = check_error(root, rows)

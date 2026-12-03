@@ -26,7 +26,8 @@ SRC = ROOT / "src"
 
 # The modules ported so far, in the plan's order. A milestone adds its modules here with their SURFACE entries.
 # math.rs has no public item (its shims are crate-private); it is listed so the table shows it.
-PORTED = ["error", "math", "psychophysics", "learning", "decision", "irt", "bridge", "cognition", "memory", "attention"]
+PORTED = ["error", "math", "psychophysics", "learning", "decision", "irt", "bridge", "cognition", "memory", "attention",
+          "bayesian"]
 # Modules in progress, part by part: an item without a SURFACE entry is listed as pending, not failed, until the
 # module moves to PORTED at its milestone's gate.
 PARTIAL = {}
@@ -178,6 +179,15 @@ SURFACE = {
     "attention::search_slope": ["fn bdh_search_slope"],
     "attention::attentional_blink": ["fn bdh_attentional_blink"],
     "attention::capacity_throughput": ["fn bdh_capacity_throughput"],
+    # bayesian.rs (M4 part 1; the evidence list a (ptr, n) view, ADR 0002 row 18)
+    "bayesian::bayes_posterior": ["fn bdh_bayes_posterior"],
+    "bayesian::likelihood_ratio": ["fn bdh_likelihood_ratio"],
+    "bayesian::posterior_odds": ["fn bdh_posterior_odds"],
+    "bayesian::odds_to_probability": ["fn bdh_odds_to_probability"],
+    "bayesian::probability_to_odds": ["fn bdh_probability_to_odds"],
+    "bayesian::base_rate_neglect": ["fn bdh_base_rate_neglect"],
+    "bayesian::conservative_updating": ["fn bdh_conservative_updating"],
+    "bayesian::sequential_update": ["fn bdh_sequential_update"],
 }
 
 DERIVES = {"Debug", "Clone", "PartialEq", "Serialize", "Deserialize", "Error"}

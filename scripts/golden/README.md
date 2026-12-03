@@ -56,6 +56,7 @@ value, not a libm's bits, any host gives the same bytes; the header names no lib
 | `cognition.tsv` | 15,022 | M3 part 1: 1.1.0's cognition.rs: C (nback_accuracy), B (the loads, spans, costs and ratios), A (WorkingMemory's saturating total, attention_bottleneck's stable indices for lists of 0–200, the Defaults, both structs' JSON with usize and f32 fields) |
 | `memory.tsv` | 21,192 | M3 part 2: 1.1.0's memory.rs: C (base-level activation on both paths, the retrieval gate and latency, encoding specificity), B (spreading activation, partial matching, encoding strength, the generation and testing effects), A (ProcessingLevel's table and JSON, ChunkHistory's JSON with its Vec<f64> field) |
 | `attention.tsv` | 26,075 | M3 part 3: 1.1.0's attention.rs: C (inhibition of return, the attentional blink), B (Posner cueing, the orienting effect, visual search and its slope, capacity throughput), A (CueValidity's and SearchType's JSON). The rows with a usize at or past 2⁶³ name ADR 0002 row 8 |
+| `bayesian.tsv` | 31,671 | M4 part 1: 1.1.0's bayesian.rs: C (conservative updating in log-odds, sequential updating on its odds loop and its log-odds fallback, with chains of up to 1,800 pairs), B (Bayes' theorem, the likelihood ratio, the odds conversions, base-rate neglect) |
 | `modules.txt` | — | the module list the harness replays |
 
 ## Format 1

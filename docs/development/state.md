@@ -59,6 +59,10 @@ tests carried and 1 retired, 18 of 48 bench twins.
 **M3 is complete** (`port-parity.md` §6d): three modules, 62,289 golden rows from two independent models, all 86 Rust
 tests carried, 11 of 11 bench twins (29 of 48 so far).
 
+| Milestone | Status |
+|---|---|
+| M4 part 1 — bayesian | ✅ `src/bayesian.cyr` (1.1.0's eight functions: Bayes' theorem, the likelihood ratio, posterior odds and the odds conversions, base-rate neglect, conservative updating in log-odds, and sequential updating with its odds loop and log-odds fallback; the evidence list a `(ptr, n)` view; 1.1.0's private helpers kept under `_bdh_bayesian_`); no generated file (no enum, struct or serde type); no new ADR 0002 row (row 18 names sequential_update). Golden `bayesian.tsv` 31,671 rows with chains of up to 1,800 pairs; model 2 by a separate agent, reading every fn token for token, agreeing on every row and requiring 129 branch points, all reached; the three cases it found missing are now in the grid. Nine of ten tampers on the port fail rows (the tenth an equivalent rewrite). The corpus 204,808 ok and 843 accepted on three targets; all 29 Rust tests carried (`tests/bayesian.tcyr`, 59 checks; 235 of 422); 3 bench twins 18–235 ns, 2.7–8.4× Rust; P7 within 8 ulp in a study's range, the log-odds route near a zero result up to 823 ulp (a 2.1 candidate); `scripts/gates.sh` green (248 s) (`port-parity.md` §7a) |
+
 ## Consumers
 
 | Consumer | Language | Depends on |

@@ -68,4 +68,5 @@ modules = [
     "src/memory.cyr",
     "src/attention_data.cyr",
     "src/attention.cyr",
+    "src/bayesian.cyr",
 ]

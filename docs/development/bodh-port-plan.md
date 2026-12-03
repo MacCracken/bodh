@@ -27,7 +27,7 @@
 > complete.** **M1 is complete** (parts 1, 2, 3a and 3b: the error codes and validators, the Rust f64 surface, the
 > work-table pool, and serde_json's JSON written and read, [`state.md`](state.md)). **M2 is complete** (psychophysics,
 > learning, decision, irt and bridge, [`port-parity.md`](port-parity.md) §5). **M3 is complete** (cognition, memory and
-> attention, §6); next is M4 part 1, bayesian.
+> attention, §6). **M4 part 1 is done** (bayesian, §7a); next is part 2, perception.
 
 | Thing | Value | Source |
 |---|---|---|
@@ -634,6 +634,6 @@ struct calls, and `f64_parse` dropping exponent digits.
 | M1 Foundation | ✅ done 2026-12-02: parts 1 (errors, validators, the f64 surface), 2 (the work-table pool), 3a (JSON writers) and 3b (JSON readers) | error 1,638 and json 17,256 (A; 9,831 documents read); corpus 40,248 ok and 9 accepted (ADR 0002 row 16) on three targets | 12 of 12 | Cyrius-only: the primitives 46–138 ns; JSON writes 0.09–4.4 µs, reads 0.52–4.0 µs | `scripts/rust_test_ledger.py`, `scripts/surface_parity.py` in the gates; the readers fuzzed (`tests/bodh.fcyr`) |
 | M2 Closed forms | ✅ done 2026-12-02: parts 1–5 (psychophysics, learning, decision, irt, bridge) | psychophysics 21,679, learning 11,269, decision 8,510, irt 22,759, bridge 7,217 (C, B, A), from two models, the second written by a separate agent per part; corpus 111,233 ok and 458 accepted (ADR 0002 rows 8 and 16) on three targets | 108 of 109 (1 retired, D3) | 18 twins, 2.7–23.1× Rust (`docs/benchmarks-rust-v-cyrius.md`); the validators inlined (rescorla_wagner 47 → 22 ns) | enums, structs, tables and their rows shared (`emit/datafile.py`, `enumrows.py`, `structrows.py`, `model.py`); the first struct (ItemParameters); class B gated at 0 ulp (§6); signed zeros kept in the grids; ADR 0002 rows 17–19; P7 for the closed forms (`scripts/probes/p7_closed_forms.py`, `port-parity.md` §5): 2.1 candidates in the roadmap |
 | M3 Cognition and memory | ✅ done 2026-12-02: parts 1–3 (cognition, memory, attention) | cognition 15,022, memory 21,192 and attention 26,075 (C, B, A), model 2 by a separate agent per part; corpus 173,137 ok and 843 accepted (ADR 0002 rows 8 and 16) on three targets | 86 of 86 | 11 twins, 3.1–12.5× Rust | the Defaults generated; usize, f32 and Vec<f64> struct fields; attention_bottleneck's stable sort; ChunkHistory a borrowed view; ADR 0002 rows 20–21; P7's 2.1 candidates in the roadmap (`port-parity.md` §6d) |
-| M4 Inference and measurement | ⬜ planned | — | 67 | — | |
+| M4 Inference and measurement | 🟡 part 1 of 3 done 2026-12-02 (bayesian) | bayesian 31,671 (C, B), model 2 by a separate agent, agreeing on every row; corpus 204,808 ok and 843 accepted (ADR 0002 rows 8 and 16) on three targets | 29 of 67 | 3 twins, 2.7–8.4× Rust | the odds loop and its log-odds fallback, chains of up to 1,800 pairs; P7: the log-odds route near 0 a 2.1 candidate |
 | M5 Affect, motivation, social | ⬜ planned | — | 116 | — | |
 | M6 Release 2.0.0 | ⬜ planned | — | + 31 integration, 1 doc | 48 twins | |

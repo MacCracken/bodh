@@ -51,7 +51,9 @@
 # - `memory` rows (M3 part 2): src/memory.cyr, class C at 0 ulp (exp, ln, pow), B at 0 ulp, A (ProcessingLevel's table
 #   and JSON, ChunkHistory's JSON); a ChunkHistory is a view of the row's ages;
 # - `attention` rows (M3 part 3): src/attention.cyr, class C at 0 ulp (inhibition_of_return, attentional_blink), B at
-#   0 ulp, A (CueValidity's and SearchType's JSON).
+#   0 ulp, A (CueValidity's and SearchType's JSON);
+# - `bayesian` rows (M4 part 1): src/bayesian.cyr, class C at 0 ulp (conservative_updating, sequential_update on both
+#   of its paths), B at 0 ulp (Bayes' theorem, the ratio and odds conversions, base-rate neglect).
 
 include "tests/ulp.cyr"
 include "src/constants.cyr"
@@ -78,6 +80,7 @@ include "src/memory_data.cyr"
 include "src/memory.cyr"
 include "src/attention_data.cyr"
 include "src/attention.cyr"
+include "src/bayesian.cyr"
 
 alloc_init();
 
@@ -1204,6 +1207,64 @@ fn _par_attention(fp, fl): i64 {
     return 0;
 }
 
+# ── bayesian ────────────────────────────────────────────────────────────────────────
+# `bayesian` rows (M4 part 1): src/bayesian.cyr against 1.1.0's bayesian.rs.
+
+fn _par_bayesian(fp, fl): i64 {
+    if (_par_eq(fp, fl, "bayesian::sequential_update") == 1) {
+        var n = _par_in_pairs(1);
+        if (n < 0) { return 0 - 1; }
+        var sp: f64 = _par_in(0);
+        var t1, v1 = bdh_sequential_update(sp, _par_fbuf, n);
+        _par_got_result(t1, v1);
+        return 1;
+    }
+    if (_par_in_n < 1) { return 0; }
+    var x: f64 = _par_in(0);
+    if (_par_eq(fp, fl, "bayesian::odds_to_probability") == 1) {
+        var o: f64 = bdh_odds_to_probability(x);
+        _par_got_f(o);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "bayesian::probability_to_odds") == 1) {
+        var t2, v2 = bdh_probability_to_odds(x);
+        _par_got_result(t2, v2);
+        return 1;
+    }
+    if (_par_in_n < 2) { return 0; }
+    var y: f64 = _par_in(1);
+    if (_par_eq(fp, fl, "bayesian::likelihood_ratio") == 1) {
+        var t3, v3 = bdh_likelihood_ratio(x, y);
+        _par_got_result(t3, v3);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "bayesian::posterior_odds") == 1) {
+        var t4, v4 = bdh_posterior_odds(x, y);
+        _par_got_result(t4, v4);
+        return 1;
+    }
+    if (_par_in_n < 3) { return 0; }
+    var z: f64 = _par_in(2);
+    if (_par_eq(fp, fl, "bayesian::bayes_posterior") == 1) {
+        var t5, v5 = bdh_bayes_posterior(x, y, z);
+        _par_got_result(t5, v5);
+        return 1;
+    }
+    if (_par_in_n < 4) { return 0; }
+    var w: f64 = _par_in(3);
+    if (_par_eq(fp, fl, "bayesian::base_rate_neglect") == 1) {
+        var t6, v6 = bdh_base_rate_neglect(x, y, z, w);
+        _par_got_result(t6, v6);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "bayesian::conservative_updating") == 1) {
+        var t7, v7 = bdh_conservative_updating(x, y, z, w);
+        _par_got_result(t7, v7);
+        return 1;
+    }
+    return 0;
+}
+
 # ── routing and hooks ───────────────────────────────────────────────────────────────
 
 # Routes a row to its module's dispatcher. 0 (pending) for a module or function with no Cyrius code yet: the science
@@ -1222,6 +1283,7 @@ fn _par_dispatch(mp, ml, fp, fl): i64 {
     if (_par_eq(mp, ml, "cognition") == 1) { return _par_cognition(fp, fl); }
     if (_par_eq(mp, ml, "memory") == 1) { return _par_memory(fp, fl); }
     if (_par_eq(mp, ml, "attention") == 1) { return _par_attention(fp, fl); }
+    if (_par_eq(mp, ml, "bayesian") == 1) { return _par_bayesian(fp, fl); }
     return 0;
 }
 
@@ -1368,6 +1430,7 @@ fn _par_c_bound(fp, fl): i64 {
     if (fl > 11 && memeq(fp, "cognition::", 11) == 1) { return 0; }
     if (fl > 8 && memeq(fp, "memory::", 8) == 1) { return 0; }
     if (fl > 11 && memeq(fp, "attention::", 11) == 1) { return 0; }
+    if (fl > 10 && memeq(fp, "bayesian::", 10) == 1) { return 0; }
     return 0 - 1;
 }
 

@@ -11,7 +11,7 @@ worse than a few ulp is a 2.1 candidate.
     python3 -I -B scripts/probes/p7_closed_forms.py [module ...]     # default: every module listed below
 
 M2 part 1: psychophysics; part 2: learning; part 3: decision; part 4: irt; part 5: bridge. M3 part 1: cognition;
-part 2: memory; part 3: attention. Each later part adds its module's truths."""
+part 2: memory; part 3: attention. M4 part 1: bayesian. Each later part adds its module's truths."""
 import ctypes
 import math
 import struct
@@ -23,6 +23,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts" / "golden"))
 import mpfr_ref  # noqa: E402
 from emit import m_attention as ATT  # noqa: E402  (the models: 1.1.0's order, MPFR primitives)
+from emit import m_bayesian as BAY  # noqa: E402
 from emit import m_bridge as BRG  # noqa: E402
 from emit import m_cognition as COG  # noqa: E402
 from emit import m_decision as DEC  # noqa: E402
@@ -436,13 +437,74 @@ def t_throughput(d, c):                          # min(c / d, 1)
         _m.mpfr_set_ui(B(_REGS[0]), 1, R)
 
 
+def _bayes_into(k, p, lh, lhc):                  # register k: lh·p / (lh·p + lhc·(1 − p)), exact
+    W.d(1, lh); W.d(2, p); W.op("mul", 1, 1, 2)
+    _m.mpfr_set_ui(B(_REGS[3]), 1, R); W.op("sub", 3, 3, 2); W.d(4, lhc); W.op("mul", 3, 3, 4)
+    W.op("add", 3, 1, 3); W.op("div", k, 1, 3)
+
+
+def t_bayes(p, lh, lhc):
+    if lh * p == 0.0 or p == 1.0 or lhc == 0.0:
+        return SKIP                              # an exact 0 or 1, or P(E) = 0: no formula to measure
+    _bayes_into(0, p, lh, lhc)
+    return None
+
+
+def t_neglect(p, lh, lhc, w):                    # Bayes on w·p + (1 − w)/2, exact
+    if lh == 0.0 or lhc == 0.0:
+        return SKIP
+    W.d(5, w); W.d(6, p); W.op("mul", 6, 5, 6)
+    _m.mpfr_set_ui(B(_REGS[4]), 1, R); W.op("sub", 5, 4, 5); _m.mpfr_mul_2si(B(_REGS[5]), B(_REGS[5]), -1, R)
+    W.op("add", 6, 6, 5)
+    W.d(1, lh); W.op("mul", 1, 1, 6)
+    _m.mpfr_set_ui(B(_REGS[3]), 1, R); W.op("sub", 3, 3, 6); W.d(4, lhc); W.op("mul", 3, 3, 4)
+    W.op("add", 3, 1, 3); W.op("div", 0, 1, 3)
+    return None
+
+
+def t_o2p(o):                                    # o / (1 + o)
+    W.d(1, o); _m.mpfr_set_ui(B(_REGS[2]), 1, R); W.op("add", 2, 2, 1); W.op("div", 0, 1, 2)
+
+
+def t_p2o(p):                                    # p / (1 − p)
+    W.d(1, p); _m.mpfr_set_ui(B(_REGS[2]), 1, R); W.op("sub", 2, 2, 1); W.op("div", 0, 1, 2)
+
+
+def t_conservative(p, lh, lhc, c):               # 1 / (1 + e^−(ln(p / (1 − p)) + c · ln(lh / lhc)))
+    if c == 0.0:
+        W.d(0, p)
+        return None
+    if p in (0.0, 1.0) or lh == 0.0 or lhc == 0.0:
+        return SKIP                              # ±∞ log-odds: an exact 0 or 1
+    W.d(1, p); _m.mpfr_set_ui(B(_REGS[2]), 1, R); W.op("sub", 2, 2, 1); W.op("div", 1, 1, 2); W.op("log", 1, 1)
+    W.d(2, lh); W.d(3, lhc); W.op("div", 2, 2, 3); W.op("log", 2, 2); W.d(3, c); W.op("mul", 2, 2, 3)
+    W.op("add", 1, 1, 2); W.op("neg", 1, 1); W.op("exp", 1, 1)
+    _m.mpfr_set_ui(B(_REGS[2]), 1, R); W.op("add", 1, 1, 2); W.op("div", 0, 2, 1)
+    return None
+
+
+def t_sequential(p, *flat):                      # O·Π LR / (1 + O·Π LR), O = p / (1 − p), exact
+    pairs = list(zip(flat[0::2], flat[1::2]))
+    if not pairs:
+        W.d(0, p)
+        return None
+    if p in (0.0, 1.0) or any(a == 0.0 or b == 0.0 for a, b in pairs):
+        return SKIP
+    W.d(1, p); _m.mpfr_set_ui(B(_REGS[2]), 1, R); W.op("sub", 2, 2, 1); W.op("div", 1, 1, 2)
+    for a, b in pairs:
+        W.d(2, a); W.d(3, b); W.op("div", 2, 2, 3); W.op("mul", 1, 1, 2)
+    _m.mpfr_set_ui(B(_REGS[2]), 1, R); W.op("add", 2, 2, 1); W.op("div", 0, 1, 2)
+    return None
+
+
 W = Wide()
 
 
 # ── inputs: the golden rows, and sweeps near a zero result ──
 
-def golden(module):
-    """{fn: [(inputs, output)]} for the Ok rows with a finite output."""
+def golden(module, drop_counts=False):
+    """{fn: [(inputs, output)]} for the Ok rows with a finite output; with drop_counts, a list's `v:` count is left out
+    and its elements kept flat (bayesian's evidence pairs)."""
     out = {}
     path = ROOT / "tests" / "golden" / f"{module}.tsv"
     for line in path.read_text(encoding="utf-8").split("\n")[5:]:
@@ -460,6 +522,8 @@ def golden(module):
                 args.append(struct.unpack("<d", struct.pack("<Q", int(t[2:], 16)))[0])
             elif t.startswith("i:"):
                 args.append(int(t[2:]) & ((1 << 64) - 1))
+            elif drop_counts and t.startswith("v:"):
+                continue
             else:
                 args = None
                 break
@@ -577,7 +641,8 @@ def report(name, tag, errs, zero_truth):
     mx = errs[-1]
     big = f"{mx[0]:.3g}" if mx[0] < 1e6 else f"{mx[0]:.2e}"
     zt = f"; {zero_truth} with a true 0 and a non-zero result" if zero_truth else ""
-    print(f"  {name:24} {tag:28} {n:6}: max {big} ulp at {mx[1]!r}; correctly rounded {100 * cr / n:.1f} %, "
+    at = repr(mx[1]) if len(repr(mx[1])) <= 120 else repr(mx[1])[:116] + " …)"
+    print(f"  {name:24} {tag:28} {n:6}: max {big} ulp at {at}; correctly rounded {100 * cr / n:.1f} %, "
           f"<= 1 ulp {100 * le1 / n:.1f} %, <= 2 ulp {100 * le2 / n:.1f} %{zt}")
     return mx[0]
 
@@ -861,8 +926,61 @@ def attention():
     report("attentional_blink", "baseline = depth·curve·(1 + j·2^-k)", errs, zt)
 
 
+MODEL_BAYESIAN = {
+    "bayes_posterior": (BAY.bayes_posterior, t_bayes),
+    "base_rate_neglect": (BAY.base_rate_neglect, t_neglect),
+    "odds_to_probability": (BAY.odds_to_probability, t_o2p),
+    "probability_to_odds": (BAY.probability_to_odds, t_p2o),
+    "conservative_updating": (BAY.conservative_updating, t_conservative),
+    "sequential_update": (lambda p, *flat: BAY.sequential_update(p, list(zip(flat[0::2], flat[1::2]))), t_sequential),
+}
+
+
+def bayesian():
+    import random
+    g = random.Random(0x70C9)
+    n = 20000
+
+    def lu(lo, hi):
+        return 10.0 ** g.uniform(lo, hi)
+
+    def chain_case():
+        k = g.randint(1, 20)
+        return (g.uniform(0.05, 0.95),) + tuple(x for _ in range(k) for x in (g.uniform(0.05, 0.95),
+                                                                              g.uniform(0.05, 0.95))), None
+
+    study = {
+        "bayes_posterior": [((lu(-4, -0.3), g.uniform(0.5, 1.0), g.uniform(0.01, 0.5)), None) for _ in range(n)],
+        "base_rate_neglect": [((lu(-4, -0.3), g.uniform(0.5, 1.0), g.uniform(0.01, 0.5), g.random()), None)
+                              for _ in range(n)],
+        "odds_to_probability": [((lu(-6, 6),), None) for _ in range(n)],
+        "probability_to_odds": [((g.random(),), None) for _ in range(n)],
+        "conservative_updating": [((g.uniform(0.05, 0.95), g.uniform(0.5, 0.95), g.uniform(0.05, 0.5),
+                                    g.uniform(0.2, 0.5)), None) for _ in range(n)],
+        "sequential_update": [chain_case() for _ in range(5000)],
+    }
+    rows = golden("bayesian", drop_counts=True)
+    for name in MODEL_BAYESIAN:
+        errs, zt = measure(name, study[name], MODEL_BAYESIAN)
+        report(name, "a study's range", errs, zt)
+        if name in rows:
+            errs, zt = measure(name, rows[name], MODEL_BAYESIAN)
+            report(name, "golden rows", errs, zt)
+    # The log-odds route near a zero result: logistic(x) for x far below 0 carries x's rounding times |x|.
+    tiny = [((10.0 ** -k, 0.9, 0.1, 0.5), None) for k in range(2, 300, 3)]
+    errs, zt = measure("conservative_updating", tiny, MODEL_BAYESIAN)
+    report("conservative_updating", "prior 10^-k (sweep)", errs, zt)
+    # 1.1.0's long chains, out past the odds' overflow on the log path and back.
+    chains = []
+    for lh, m in ((0.6, 91), (0.8, 27), (0.9, 17), (0.99, 9), (0.9, 400), (0.9, 330), (0.7, 900)):
+        flat = (lh, 1.0 - lh) * m + (1.0 - lh, lh) * m
+        chains.append(((0.5,) + flat, None))
+    errs, zt = measure("sequential_update", chains, MODEL_BAYESIAN)
+    report("sequential_update", "1.1.0's there-and-back chains", errs, zt)
+
+
 MODULES = {"psychophysics": psychophysics, "learning": learning, "decision": decision, "irt": irt, "bridge": bridge,
-           "cognition": cognition, "memory": memory, "attention": attention}
+           "cognition": cognition, "memory": memory, "attention": attention, "bayesian": bayesian}
 
 
 def main(argv):
