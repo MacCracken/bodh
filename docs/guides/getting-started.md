@@ -1,38 +1,107 @@
 # Getting started with bodh
 
-> bodh is being ported from Rust 1.1.0 to Cyrius; the port ships as 2.0.0. Until a module's milestone lands, its
-> functions exist only in `rust-old/`, the frozen Rust crate. Progress is in
-> [`../development/state.md`](../development/state.md), and the method in
-> [`../development/bodh-port-plan.md`](../development/bodh-port-plan.md).
+bodh is a Cyrius library of psychology models: psychophysics, learning, decision-making, memory, attention,
+perception, psychometrics, emotion, stress, motivation, social cognition and development. This guide builds a first
+program and shows the shapes its calls take. Coming from the Rust crate? The
+[migration guide](migration-2.0.md) maps 1.1.0's API onto 2.0.0's.
 
-## Build
+## A first program
 
-```sh
-cyrius deps                              # resolve dependencies
-cyrius build src/main.cyr build/bodh     # compile
-cyrius test                              # run tests/*.tcyr
-cyrius bench                             # run tests/*.bcyr
+Declare bodh in your `cyrius.cyml` and run `cyrius deps`, which vendors the bundle as `lib/bodh.cyr`:
+
+```toml
+[deps.bodh]
+git = "https://github.com/MacCracken/bodh.git"
+tag = "2.0.0"
+modules = ["dist/bodh.cyr"]
 ```
 
-## Layout
+```cyrius
+include "lib/bodh.cyr"
 
-- `src/` — one file per module. The `[lib] modules` list in `cyrius.cyml` gives their order, and no `src/` file
-  includes another; `cyrius distlib` concatenates them into `dist/bodh.cyr`. `src/main.cyr` is the build entry.
-- `tests/` — tests (`.tcyr`), benchmarks (`.bcyr`) and fuzz harnesses (`.fcyr`), auto-discovered by `cyrius`.
-- `scripts/golden/` — the oracle, from M0 step 5: Python models of 1.1.0 with MPFR, which write the golden corpus
-  `tests/golden/` (generated, never committed).
-- `rust-old/` — the frozen Rust 1.1.0 crate, the functional spec (ADR 0001). It is read as text and never built, run
-  or edited.
+fn main(): i64 {
+    var t, v = bdh_fitts_law(256.0, 4.0);       # Fitts' law: 7 bits
+    if (is_ok(t) == 0) { return 1; }
+    var id: f64 = v;
+    var stage = bdh_piaget_stage_from_age(5.0); # BDH_PIAGET_STAGE_PREOPERATIONAL
+    return 0;
+}
 
-## Porting a module
+var rc = main();
+sys_exit_group(rc);
+```
 
-Follow the work loop in [`../../CLAUDE.md`](../../CLAUDE.md), one module per verified part:
-1. Port the module from `rust-old/src/<module>.rs` into `src/<module>.cyr`, in 1.1.0's operation order, and add it
-   to `[lib] modules`.
-2. Write its Python model and golden grid in `scripts/golden/`, independently of the port.
-3. Replay the rows with `cyrius test` (`tests/parity.tcyr`), and carry the module's Rust tests into
-   `tests/<module>.tcyr`.
-4. Twin its benchmarks, run the cleanliness check, and record the part in `CHANGELOG.md` and `state.md`.
+```sh
+cyrius build main.cyr build/main && ./build/main
+```
 
-Write an ADR ([`../adr/template.md`](../adr/template.md)) when a design choice departs from the plan, and add an
-ADR 0002 row for every API change.
+Nothing needs initializing. [`../examples/basic.cyr`](../examples/basic.cyr) is a complete program that prints its
+results.
+
+## The shapes of a call
+
+**Names.** A function is `bdh_<name>`, a type `Bdh<Name>`, and an enum member or constant `BDH_<NAME>`
+(`BDH_PIAGET_STAGE_PREOPERATIONAL`, `BDH_DECISION_TK92_ALPHA`). A struct's method is called on the struct,
+`a.distance(&b)`, or as the function `BdhAffect_distance(&a, &b)`.
+
+**Results.** A function that can fail returns a value-form `Result`: unpack it with `var t, v = …`, test `is_ok(t)`,
+and read `v` as the value, or as a `BDH_ERR_*` code when it failed. `bdh_err_name(code)` names the code. A function
+that can't fail returns its value.
+
+**Structs.** A function that produces a struct, or a pair of values, fills a struct you pass, and returns a code:
+
+```cyrius
+var a: BdhAffect;
+var rc = BdhAffect_new(&a, 0.5, -0.25);                 # valence, arousal
+var d: f64 = a.intensity();
+var range: f64[2];
+rc = bdh_piaget_stage_typical_age_range(BDH_PIAGET_STAGE_PREOPERATIONAL, &range);   # 2.0, 7.0
+var wm: BdhWorkingMemory;
+rc = BdhWorkingMemory_default(&wm);                     # Baddeley's defaults
+```
+
+**Lists.** A list is a pointer and a count, as in `bdh_satisfice(&options, 3, 0.6)`. A list of pairs is 16-byte
+records, and an item matrix (`bdh_cronbachs_alpha`) is f32 rows, one item per row.
+
+**Enums** are integers. `bdh_<enum>_name(v)` gives a member's name, and `−1` stands for "none" where a lookup can
+find nothing (`bdh_piaget_stage_from_age(-1.0)`).
+
+**JSON.** Every type writes and reads serde_json's text, so documents written by the Rust crate load unchanged:
+
+```cyrius
+var sb = str_builder_new();
+rc = a.to_json(sb);                                     # {"valence":0.5,"arousal":-0.25}
+var back: BdhAffect;
+rc = BdhAffect_from_json(&back, load64(sb), load64(sb + 8));
+```
+
+The migration guide's §3 and §4 cover each shape in full, with its record in
+[ADR 0002](../adr/0002-port-api-divergences.md).
+
+## Working on bodh
+
+```sh
+cyrius deps                                   # resolve dependencies (vendors lib/, writes cyrius.lock)
+cyrius build src/main.cyr build/bodh          # compile
+python3 -I -B scripts/golden/gen.py .         # write the golden corpus, tests/golden/ (never committed)
+python3 -I -B scripts/golden/validate.py .    # every golden row against the second model
+cyrius test                                   # tests/*.tcyr, the corpus replayed by tests/parity.tcyr
+cyrius bench                                  # tests/*.bcyr
+cyrius distlib --all                          # dist/bodh.cyr, which is committed
+bash scripts/gates.sh                         # every gate, one target at a time
+```
+
+The layout:
+- `src/`: one file per module, concatenated into `dist/bodh.cyr` in the `[lib] modules` order of `cyrius.cyml`. No
+  `src/` file includes another. The `*_data.cyr` files and `src/constants.cyr` are generated by `gen.py`;
+  `src/crmath*.cyr` and `src/fmtf*.cyr` are vendored from sibling libraries. Never edit those by hand.
+- `tests/`: tests (`.tcyr`), benchmarks (`.bcyr`) and fuzz harnesses (`.fcyr`), found by `cyrius`.
+- `scripts/golden/`: the oracle. Two Python models of 1.1.0, written apart, with MPFR for the transcendentals.
+- `docs/`: the [ADRs](../adr/), these guides, the example, and the
+  [benchmarks against Rust 1.1.0](../benchmarks-rust-v-cyrius.md).
+- `rust-old/`: the Rust crate 1.1.0, the functional spec, read as text and never built or run, until it is retired.
+
+A change follows the work loop in [`CLAUDE.md`](../../CLAUDE.md): the code, both models of anything it changes,
+tests and benchmarks, the cleanliness check, `scripts/gates.sh` green on three targets, and a `CHANGELOG.md` entry.
+Write an ADR ([`../adr/template.md`](../adr/template.md)) for a design choice, and add an ADR 0002 row for any
+difference from 1.1.0's API.

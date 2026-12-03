@@ -87,9 +87,10 @@ regenerated, both models agreeing on every row; the corpus 282,137 ok and 970 ac
 |---|---|
 | M6 part 1 — integration and doc tests | ✅ `tests/integration.tcyr`: 1.1.0's 31 integration tests as `integration::<Rust name>` and its crate docs' example as `lib::doc_test_1`, in the port's shapes; the Rust-test ledger complete (421 of 422 carried, 1 retired, plan D3); `docs/development/surface-parity.md`, the map of 1.1.0's 323 public items in 18 modules (`scripts/surface_parity.py --write`), and the gate now runs the surface check with `--check` (`port-parity.md` §9a) |
 | M6 part 2 — the example | ✅ `docs/examples/basic.cyr` (1.1.0's `examples/basic.rs` on `dist/bodh.cyr`); `docs/examples/basic.expected` written by `gen.py` (`emit/example.py`, the first model's calls, no value within 10⁻⁶ of a rounding tie) and re-derived by `validate.py` from basic.rs's text and the golden rows; `scripts/gates.sh` compares the example's output on ELF, PE and aarch64; development.tsv gains the example's age (1,639 rows) (`port-parity.md` §9b) |
+| M6 part 3 — migration guide and documents | ✅ `docs/guides/migration-2.0.md` (getting the library, the names and every type, the shapes of calls and results, JSON, accuracy, what is removed, performance, each difference with its ADR 0002 row); README, getting-started and CONTRIBUTING rewritten for Cyrius, SECURITY's supported versions; every Cyrius snippet compiled; the surface map gains 1.1.0's five `pub const` (328 items) (`port-parity.md` §9c) |
 
-Next: M6 part 3, the migration guide, README and getting-started; part 4, the Cyrius CI on three targets, `VERSION`
-2.0.0 and the release changelog.
+Next: M6 part 4, the Cyrius CI on three targets, `VERSION` 2.0.0, `dist/bodh.cyr` regenerated and the release
+changelog.
 
 ## Consumers
 

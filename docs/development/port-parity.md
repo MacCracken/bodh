@@ -2522,3 +2522,35 @@ build.
 **Harness:** `20 modules, 0 failing | rows: 282138 ok, 0 failed, 0 measured, 0 pending, 970 accepted`, one line on
 ELF, `--bounds`, PE and aarch64. `scripts/gates.sh`: all steps exit 0 (360 s), the example identical on all three
 targets; execution coverage 187 of 187 public functions.
+
+### 9c. Part 3: the migration guide and the documents (2026-12-03)
+
+**The migration guide**, `docs/guides/migration-2.0.md`, maps 1.1.0's API onto 2.0.0's in seven sections: getting
+the library, the names (the rule, and every struct and enum by module), calls and results, JSON, accuracy, what is
+removed, and performance. Every ADR 0002 row, 1 to 22, is cited where it applies. Its facts were checked against the
+port, not written from the plan:
+- **Snippets:** its seven Cyrius blocks, run in order as one function on `dist/bodh.cyr`, compile warning-free and
+  give the values the text states: `fitts_law(256, 4)` 7, `satisfice` Ok(1), `expected_utility` 25,
+  `attention_bottleneck` Ok(2) with indices 2 and 1, Cronbach's alpha 0.9474, base-level activation −0.8033, and the
+  Affect's JSON `{"valence":0.5,"arousal":-0.25}`. The README's quick start and getting-started's blocks were compiled
+  the same way.
+- **Claims:** `likert_midpoint(1, 5)` is 3.0, and `a.distance(0)` is NaN (row 20). The stdlib heap starts on first
+  use (`alloc` calls `alloc_init`), so the guide asks for no initialization: a JSON round trip with no `alloc_init`
+  succeeds. The 48 bench twins take 2.7–23.1 times Rust's time.
+- **One trap kept out of the guide:** `println(bdh_err_name(v))` prints a number, since `println` dispatches on the
+  callee's `: i64` return type to `println_int`. The guide names an error without printing it.
+
+**The documents.** README, `docs/guides/getting-started.md` and CONTRIBUTING described the Rust crate, or porting it;
+they now describe the Cyrius library, its first program and its gates. SECURITY names its supported versions.
+
+**The surface map's constants.** Writing the names section found that `scripts/surface_parity.py` lists no
+`pub const` item. 1.1.0 has five, all in decision.rs (`TK92_ALPHA`, `TK92_LAMBDA`, `TK92_GAMMA_GAINS`,
+`TK92_GAMMA_LOSSES`, `PROBABILITY_WEIGHTING_MIN_GAMMA`). `src/constants.cyr` ports each as `BDH_DECISION_*`, and
+`constants.tsv` checks each value, so nothing was missing from the port, only from the map. The script now lists a
+top-level `pub const` and reads `const` symbols from `src/`: 328 items in 18 modules, 0 failures. Tampers: a deleted
+entry is UNMAPPED, and a misspelt symbol (`BDH_DECISION_TK92_LAMBDAX`) fails as one `src/` doesn't define. 1.1.0 has
+no other public item kind the scanner misses: no `pub static`, `pub use` outside lib.rs, or exported macro.
+
+**Harness:** `20 modules, 0 failing | rows: 282138 ok, 0 failed, 0 measured, 0 pending, 970 accepted`, one line on
+ELF, `--bounds`, PE and aarch64. `scripts/gates.sh`: all steps exit 0 (275 s); the example identical on all three
+targets, surface parity 328 items with 0 failures, the ledger 421 of 422 carried.

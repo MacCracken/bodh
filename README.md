@@ -4,9 +4,10 @@
 
 Part of the [AGNOS](https://github.com/MacCracken/agnosticos) science crate ecosystem.
 
-> **Porting to Cyrius.** bodh 1.1.0 is the final Rust release; the Cyrius port ships as 2.0.0. Until
-> then the Rust crate lives in [`rust-old/`](rust-old/) as the port's functional spec, and the usage below describes
-> it. See the [port plan](docs/development/bodh-port-plan.md) and [state](docs/development/state.md).
+bodh 2.0.0 is a [Cyrius](https://github.com/MacCracken/cyrius) library, ported from the Rust crate 1.1.0. It has every
+model, default and validation rule of 1.1.0, and every transcendental is correctly rounded, so it gives the same bits
+on every target. Moving from the Rust crate? See the [migration guide](docs/guides/migration-2.0.md). The Rust crate
+stays at 1.1.0 and gets no further releases.
 
 ## Key Capabilities
 
@@ -28,42 +29,76 @@ Part of the [AGNOS](https://github.com/MacCracken/agnosticos) science crate ecos
 
 ## Quick Start
 
-```rust
-use bodh::psychophysics;
-
-// Fitts' law: index of difficulty for a UI target
-let id = psychophysics::fitts_law(256.0, 4.0).unwrap();
-assert!((id - 7.0).abs() < 1e-10); // 7 bits
-
-// Ebbinghaus forgetting curve
-let retention = bodh::learning::ebbinghaus_forgetting(0.0, 1.0).unwrap();
-assert!((retention - 1.0).abs() < 1e-10); // perfect at t=0
-
-// Prospect theory value function
-let gain = bodh::decision::prospect_theory_value(200.0, 100.0, 0.88, 0.88, 2.25).unwrap();
-let loss = bodh::decision::prospect_theory_value(0.0, 100.0, 0.88, 0.88, 2.25).unwrap();
-assert!(loss.abs() > gain.abs()); // loss aversion
-```
-
-## Feature Flags
-
-| Feature | Default | Description |
-|---------|---------|-------------|
-| `std` | Yes | Standard library; platform float intrinsics (fastest) |
-| *(none)* | — | `no_std + alloc` for embedded and WASM; float math via `libm` |
-| `full` | No | All features (currently just `std`) |
-| `logging`, `hisab`, `pramana` | No | Deprecated no-ops, kept so existing builds compile |
+Declare bodh in your `cyrius.cyml`, then run `cyrius deps`:
 
 ```toml
-# no_std + alloc
-bodh = { version = "1.1", default-features = false }
+[deps.bodh]
+git = "https://github.com/MacCracken/bodh.git"
+tag = "2.0.0"
+modules = ["dist/bodh.cyr"]
 ```
 
-Minimum supported Rust version: **1.100**.
+```cyrius
+include "lib/bodh.cyr"
+
+fn main(): i64 {
+    # Fitts' law: the index of difficulty of a UI target
+    var t, v = bdh_fitts_law(256.0, 4.0);
+    if (is_ok(t) == 0) { return 1; }             # v would be a BDH_ERR_* code
+    var id: f64 = v;                             # 7 bits
+
+    # Ebbinghaus forgetting curve
+    var t2, v2 = bdh_ebbinghaus_forgetting(0.0, 1.0);
+    var retention: f64 = v2;                     # 1.0: perfect at t = 0
+
+    # Prospect theory: a loss weighs more than a gain of the same size
+    var t3, v3 = bdh_prospect_theory_value(200.0, 100.0, 0.88, 0.88, 2.25);
+    var t4, v4 = bdh_prospect_theory_value(0.0, 100.0, 0.88, 0.88, 2.25);
+    var gain: f64 = v3;                          # 57.54
+    var loss: f64 = v4;                          # -129.47
+    return 0;
+}
+
+var rc = main();
+sys_exit_group(rc);
+```
+
+[`docs/examples/basic.cyr`](docs/examples/basic.cyr) is a complete program, and
+[getting started](docs/guides/getting-started.md) shows how results, structs, enums and JSON look.
+
+## Accuracy
+
+Every value bodh computes is checked against a reference: 1.1.0's function evaluated in binary64, in its operation
+order, with exp, ln, log2, log1p, pow, tanh and atan2 correctly rounded by MPFR
+([ADR 0001](docs/adr/0001-cyrius-port-with-python-oracle.md),
+[ADR 0003](docs/adr/0003-correct-rounding-is-the-accuracy-target.md)). Two Python models, written apart, produce
+the golden corpus, 282,138 rows, and the port matches every row bit for bit on x86_64 ELF, PE and aarch64. The
+oracle is Python's standard library and libmpfr; no Rust runs anywhere.
+
+## Build and test
+
+```sh
+cyrius deps                                   # resolve dependencies
+cyrius build src/main.cyr build/bodh          # compile
+python3 -I -B scripts/golden/gen.py .         # write the golden corpus (generated, never committed)
+cyrius test                                   # the tests, and the corpus replayed (tests/parity.tcyr)
+cyrius bench                                  # the benchmarks
+bash scripts/gates.sh                         # every gate, on three targets
+```
+
+## Documentation
+
+- [Migration guide](docs/guides/migration-2.0.md): from the Rust crate 1.1.0 to 2.0.0
+- [Getting started](docs/guides/getting-started.md)
+- [Architecture decisions](docs/adr/), among them
+  [the API differences from 1.1.0](docs/adr/0002-port-api-divergences.md)
+- [Benchmarks](docs/benchmarks-rust-v-cyrius.md): each of 1.1.0's 48 benches beside its Cyrius twin
+- [Port plan](docs/development/bodh-port-plan.md), [state](docs/development/state.md) and
+  [roadmap](docs/development/roadmap.md)
 
 ## Consumers
 
-- **bhava** — psychometric validation of personality measurements
+- **bhava** — psychometric validation of personality measurements (on the Rust crate 1.x)
 - **kiran/joshua** — NPC cognition, player modeling
 - **agnosai** — decision-making models for agents
 

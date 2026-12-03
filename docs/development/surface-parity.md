@@ -4,10 +4,10 @@
 > (`rust-old/src/`), and the Cyrius symbols that port it (ADR 0002 row 15's names) or the decision that ports it
 > without one.
 
-1.1.0 has **323** public items in **18** modules: each `pub fn`, type, method and derive. **323** are mapped, **0**
-pending, with **0** failures. The crate root, `lib.rs`, declares the modules and re-exports `BodhError`
-(`error::BodhError` below); it has no public item of its own. A `Bdh<Type>` method `m` is the function `Bdh<Type>_m`
-(ADR 0002 row 15).
+1.1.0 has **328** public items in **18** modules: each `pub fn`, `pub const`, type, method and derive. **328** are
+mapped, **0** pending, with **0** failures. The crate root, `lib.rs`, declares the modules and re-exports
+`BodhError` (`error::BodhError` below); it has no public item of its own. A `Bdh<Type>` method `m` is the function
+`Bdh<Type>_m` (ADR 0002 row 15).
 
 ## `error.rs`
 
@@ -67,6 +67,11 @@ No public item: its shims are crate-private.
 
 | Rust item | Cyrius |
 |---|---|
+| `decision::PROBABILITY_WEIGHTING_MIN_GAMMA` | `const BDH_DECISION_PROBABILITY_WEIGHTING_MIN_GAMMA` |
+| `decision::TK92_ALPHA` | `const BDH_DECISION_TK92_ALPHA` |
+| `decision::TK92_GAMMA_GAINS` | `const BDH_DECISION_TK92_GAMMA_GAINS` |
+| `decision::TK92_GAMMA_LOSSES` | `const BDH_DECISION_TK92_GAMMA_LOSSES` |
+| `decision::TK92_LAMBDA` | `const BDH_DECISION_TK92_LAMBDA` |
 | `decision::anchoring_bias` | `fn bdh_anchoring_bias` |
 | `decision::expected_utility` | `fn bdh_expected_utility` |
 | `decision::probability_weighting` | `fn bdh_probability_weighting` |

@@ -305,6 +305,15 @@ functional spec, frozen in `rust-old/`; the oracle is Python with MPFR, and no R
     line, and compares its output with `basic.expected` byte for byte.
   - **Golden rows:** `development.tsv` gains the example's `PiagetStage::from_age(5.0)` (1,639 rows), so every value
     it prints is a golden row.
+- M6 part 3: the migration guide and the project's documents.
+  - **Migration guide:** `docs/guides/migration-2.0.md` maps 1.1.0's API onto 2.0.0's: getting the library, the
+    naming rule and every type, the shapes of calls and results, JSON, accuracy, what is removed, and performance.
+    Each difference cites its [ADR 0002](docs/adr/0002-port-api-divergences.md) row. Every Cyrius snippet in it
+    compiles warning-free and gives the value it states.
+  - **README and getting started** describe the Cyrius library: the dependency, a first program, the shapes of a
+    call, accuracy, and building and testing. Their snippets compile too.
+  - **CONTRIBUTING and SECURITY:** the contribution workflow is Cyrius's (the toolchain, the oracle, the gates), and
+    the security policy names its supported versions: 2.0.x, with the Rust 1.x line getting no further releases.
 
 ### Fixed
 
@@ -321,6 +330,10 @@ functional spec, frozen in `rust-old/`; the oracle is Python with MPFR, and no R
   a mapped symbol `src/` doesn't define, printed a failure and still exited 0, and the step's filter showed neither
   line. The gate now passes `--check` and shows those lines. The map has no failure, so no gate result changes. The
   script's message for a stale entry also named version 1.3.0 for 1.1.0.
+- M6 part 3: `scripts/surface_parity.py` listed no `pub const` item, so 1.1.0's five public constants (decision.rs's
+  `TK92_ALPHA`, `TK92_LAMBDA`, `TK92_GAMMA_GAINS`, `TK92_GAMMA_LOSSES` and `PROBABILITY_WEIGHTING_MIN_GAMMA`) were in
+  no surface map, though `src/constants.cyr` ports each and `constants.tsv` checks its value. The script now lists
+  them and checks that `src/` defines each `const`; the map is 328 items.
 
 ### Performance
 
