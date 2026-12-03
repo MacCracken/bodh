@@ -8,9 +8,9 @@
 Rust 1.1.0 is the final Rust release and the functional spec, frozen in `rust-old/`; the oracle is Python with MPFR.
 Milestones (plan §7):
 
-- **M0** — freeze, scaffold, oracle, probes
-- **M1** — foundation: error codes, validators, correctly rounded primitives, JSON core, work tables
-- **M2** — closed forms: psychophysics, learning, decision, IRT, bridge
+- **M0** — freeze, scaffold, oracle, probes ✅
+- **M1** — foundation: error codes, validators, correctly rounded primitives, JSON core, work tables ✅
+- **M2** — closed forms: psychophysics, learning, decision, IRT, bridge ✅
 - **M3** — cognition, memory, attention
 - **M4** — Bayesian inference, perception (AS241), psychometrics
 - **M5** — emotion, stress, motivation, social, development

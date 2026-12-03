@@ -21,7 +21,10 @@ Written apart from gen.py on purpose, with other methods wherever there is a cho
   expected_utility's `1.0 + 1e-9` is read from the source and added in binary64. irt's sqrt is a candidate from the
   integer square root, proved by the bracketing above; its `1e-15`, its pub fns and ItemParameters' fields are read
   with the token scanner; the struct's serde_json text is proved field by field (check_float_text), its documents read
-  by SerdeModel.struct (serde derive's map and sequence forms).
+  by SerdeModel.struct (serde derive's map and sequence forms). bridge's usizes are the rows' u64s (`as f64` rounded
+  once, `saturating_add` capped at 2^64 − 1), its sqrt irt's, its literals (correlation_effect_size's bound and
+  thresholds, eta squared's `1e-15`) and EffectSize's variants read with the token scanner; correlation_to_determination
+  (#[deprecated] in 1.1.0) is not carried.
 
 Every module's rows are also checked for format: header, row count, classes, and the class each fn must have."""
 import math
@@ -34,7 +37,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import mpfr_ref  # noqa: E402
 
-MODULES = ["constants", "math", "error", "json", "psychophysics", "learning", "decision", "irt"]
+MODULES = ["constants", "math", "error", "json", "psychophysics", "learning", "decision", "irt", "bridge"]
 U64 = (1 << 64) - 1
 
 # ── tokens ──
@@ -1397,9 +1400,9 @@ def library_tokens(root, module):
     return lex(text)
 
 
-def check_serde_item(toks, k, what):
-    """toks[k] is the `enum` or `struct` keyword of an item: walks back over `pub` and the outer attributes before it,
-    and asserts serde's derives are there and no #[serde(...)] attribute is."""
+def attributes_before(toks, k):
+    """toks[k] is an item's keyword (`enum`, `struct`, `fn`): walks back over `pub` and the outer attributes before it,
+    returning each attribute's identifiers (nearest first)."""
     start = k - 1 if toks[k - 1] == ("id", "pub") else k
     attrs, j = [], start
     while j > 0 and toks[j - 1] == ("p", "]"):
@@ -1414,6 +1417,13 @@ def check_serde_item(toks, k, what):
         _end, ids = skip_attribute(toks, i - 1)
         attrs.append(ids)
         j = i - 1
+    return attrs
+
+
+def check_serde_item(toks, k, what):
+    """toks[k] is the `enum` or `struct` keyword of an item: asserts serde's derives are among the outer attributes
+    before it and no #[serde(...)] attribute is."""
+    attrs = attributes_before(toks, k)
     assert not any(ids and ids[0] == "serde" for ids in attrs), f"a #[serde(...)] attribute on {what}"
     derives = [x for ids in attrs if ids and ids[0] == "derive" for x in ids[1:]]
     assert "Serialize" in derives and "Deserialize" in derives, derives
@@ -1424,7 +1434,8 @@ def unit_enum_from_source(root, module, enum, table_fn):
     code with the token scanner `lex`: the enum's body (unit variants only, no serde attribute that would rename them),
     then the arms `Self::V => <literal>` of the `match self` that is the whole body of `fn <table_fn>(self) -> f64` in
     an `impl <enum>` block (braces tracked, so the fn is the impl's own). A literal is parsed by num_value (Python's
-    float() of its text: correctly rounded). Returns (variants, {variant: value})."""
+    float() of its text: correctly rounded). Returns (variants, {variant: value}); with table_fn None (an enum with no
+    table, as bridge's EffectSize), the table is {}."""
     toks = library_tokens(root, module)
     at = [k for k in range(len(toks) - 1) if toks[k] == ("id", "enum") and toks[k + 1] == ("id", enum)]
     assert len(at) == 1, f"one `enum {enum}`"
@@ -1442,6 +1453,9 @@ def unit_enum_from_source(root, module, enum, table_fn):
         assert toks[j][0] == "id" and toks[j + 1] in (("p", ","), ("p", "}")), f"not a unit variant: {toks[j:j + 2]}"
         variants.append(toks[j][1])
         j += 2 if toks[j + 1] == ("p", ",") else 1
+    assert len(set(variants)) == len(variants), f"two variants of one name in {enum}"
+    if table_fn is None:
+        return variants, {}
     # impl <enum> { … fn <table_fn>(self) -> f64 { match self { … } } … }, in exactly one of the enum's impl blocks.
     hits = []
     for i in range(len(toks) - 2):
@@ -1482,13 +1496,17 @@ class UnitEnumRows:
     """The rows of one fieldless enum's three fns, `<prefix><enum>::<table fn>`, `::to_json` and `::from_json`: the
     table against the arms read from rust-old/src, the text serde_json's serialize_unit_variant writes (the name as a
     JSON string), and each document's verdict from SerdeModel, with the ADR 0002 row 16 note exactly where bayan refuses
-    a document serde_json reads. Registers the variants for SerdeModel."""
+    a document serde_json reads. Registers the variants for SerdeModel. With table_fn None (no table), only the two JSON
+    fns."""
 
     def __init__(self, prefix, enum, variants, table, table_fn):
         self.enum, self.variants, self.table = enum, list(variants), table
         base = f"{prefix}{enum}::"
-        self.kind = {base + table_fn: "table", base + "to_json": "to_json", base + "from_json": "from_json"}
-        self.per_variant = {"table": [], "to_json": []}
+        self.kind = {base + "to_json": "to_json", base + "from_json": "from_json"}
+        self.per_variant = {"to_json": []}
+        if table_fn is not None:
+            self.kind[base + table_fn] = "table"
+            self.per_variant["table"] = []
         self.accepted, self.refused, self.reads, self.mapped = set(), 0, 0, 0
         UNIT_ENUMS[enum] = self.variants
 
@@ -1517,7 +1535,8 @@ class UnitEnumRows:
         if note.startswith("ADR 0002 row 16"):
             fails.append(f"line {k}: an ADR 0002 row 16 note on {fn}")
         pre = f"e:{self.enum}."
-        if len(ins) != 1 or not isinstance(ins[0], str) or not ins[0].startswith(pre) or ins[0][len(pre):] not in self.table:
+        if len(ins) != 1 or not isinstance(ins[0], str) or not ins[0].startswith(pre) \
+                or ins[0][len(pre):] not in self.variants:
             return fails + [f"line {k}: {fn} takes a {self.enum} variant of rust-old/src, the row gives {ins}"]
         name = ins[0][len(pre):]
         self.per_variant[kind].append(name)
@@ -2212,18 +2231,27 @@ IRT_FNS = {  # fn: (class, the row's input arity, model, the errors it must show
 IRT_JSON = {IR + "ItemParameters::to_json": "A", IR + "ItemParameters::from_json": "A"}
 
 
+def pub_fns(toks):
+    """A module's pub fns, from its library tokens: {name: the token index of its `fn`}, an `impl` block's methods as
+    `Type::name`."""
+    impls = [(toks[i + 1][1], i + 2, closing_brace(toks, i + 2)) for i in range(len(toks) - 2)
+             if toks[i] == ("id", "impl") and toks[i + 1][0] == "id" and toks[i + 2] == ("p", "{")]
+    pub = {}
+    for k in range(len(toks) - 2):
+        if toks[k] == ("id", "pub") and toks[k + 1] == ("id", "fn"):
+            owner = [name for name, a, b in impls if a < k < b]
+            name = f"{owner[0]}::{toks[k + 2][1]}" if owner else toks[k + 2][1]
+            assert name not in pub, f"two pub fns named {name}"
+            pub[name] = k + 1
+    return pub
+
+
 def irt_from_source(root):
     """From rust-old/src/irt.rs's library code, with lex: the pub fns (`impl` methods as `Type::name`); ItemParameters'
     fields [(name, type)] in declaration order (serde's derives, no #[serde]); and the literal of the one
     `if p < <literal> { return Ok(0.0); }` in item_information_3pl, as (its value rounded once, its text)."""
     toks = library_tokens(root, "irt")
-    impls = [(toks[i + 1][1], i + 2, closing_brace(toks, i + 2)) for i in range(len(toks) - 2)
-             if toks[i] == ("id", "impl") and toks[i + 1][0] == "id" and toks[i + 2] == ("p", "{")]
-    pub = set()
-    for k in range(len(toks) - 2):
-        if toks[k] == ("id", "pub") and toks[k + 1] == ("id", "fn"):
-            owner = [name for name, a, b in impls if a < k < b]
-            pub.add(f"{owner[0]}::{toks[k + 2][1]}" if owner else toks[k + 2][1])
+    pub = pub_fns(toks)
     at = [k for k in range(len(toks) - 1) if toks[k] == ("id", "struct") and toks[k + 1] == ("id", "ItemParameters")]
     assert len(at) == 1, "one `struct ItemParameters`"
     k = at[0]
@@ -2309,7 +2337,7 @@ def check_irt(root, rows, notes):
     if any(ty != "f64" for _n, ty in fields):
         fails.append(f"ItemParameters' fields {fields}: the model reads and writes f64 fields only")
     modelled = {fn[len(IR):] for fn in IRT_FNS}
-    if pub != modelled:
+    if set(pub) != modelled:
         fails.append(f"irt.rs's pub fns {sorted(pub)} differ from the modelled {sorted(modelled)}")
     vnames = [n for n, _ in error_variants(root)]
     for code in (IP, CE):
@@ -2456,6 +2484,368 @@ def check_irt(root, rows, notes):
     return fails, reads, mapped, read
 
 
+# bridge.rs, one fn each, in the same manner: comparisons by f_cmp on the bit patterns, `-x` by neg, `.abs()` by f_abs,
+# every `+ − × ÷` exact and rounded once. A usize is the row's i64 token read back as its u64 bits; `n as f64` is
+# usize_as_f64; `n1.saturating_add(n2)` is the integer sum capped at 2^64 − 1. math::sqrt is irt_sqrt (the integer
+# square root's candidate, proved by bracketing); exp, ln_1p and tanh are MPFR's. `.clamp(0.0, 1.0)` is f64::clamp on
+# f_cmp (rust_clamp_b: NaN passes through), math::clamp01 is `x.max(0.0).min(1.0)` by rust_maxmin_safe (NaN to 0).
+# bridge_from_source reads, with lex: the pub fns (correlation_to_determination, #[deprecated] in 1.1.0, deliberately
+# not carried), EffectSize's variants in declaration order, correlation_effect_size's `r.abs() > <lit>` and its
+# `abs_r < <lit>` chain with each arm's category, and f_statistic_to_eta_squared's `denom < <lit>`; each literal is its
+# exact decimal value rounded once. The `denom < 1e-15` branch is unreachable: past the early returns f is positive
+# and finite and df_within ≥ 1, so num > 0 and denom = num + df_within rounds to at least 1 (or to +∞).
+
+BR = "bridge::"
+BRIDGE = {}             # filled by check_bridge: "bound", "chain" [(threshold, its text, variant)], "last", "floor"
+
+
+def lit_f64(text):
+    """A Rust float literal's value: its exact decimal rounded once to binary64."""
+    t = text.replace("_", "")
+    t = t[:-3] if t.endswith("f64") else t
+    q = Fraction(t)
+    return 0.0 if q == 0 else round_rational(q, F64)
+
+
+def rust_clamp_b(x, lo, hi):
+    """`f64::clamp`: `assert!(min <= max)`, then `if x < min { x = min; } if x > max { x = max; }`, the comparisons
+    IEEE 754's (f_cmp), so a NaN passes through and −0.0 stays −0.0 against a 0.0 bound."""
+    assert f_cmp(lo, "<=", hi)
+    if f_cmp(x, "<", lo):
+        x = lo
+    if f_cmp(x, ">", hi):
+        x = hi
+    return x
+
+
+def br_d_prime(t, n, info):
+    n &= U64
+    if n == 0:
+        info["branch"] = "n == 0"
+        return 0.0
+    info["branch"] = "formula"
+    return ieee_div(t, irt_sqrt(usize_as_f64(n)))       # `t / math::sqrt(n as f64)`, n as f64 ≥ 1
+
+
+def br_cohens_d(t, n1, n2, info):
+    n1, n2 = n1 & U64, n2 & U64
+    if n1 == 0 or n2 == 0 or min(n1 + n2, U64) < 3:    # `n1.saturating_add(n2) < 3`
+        info["branch"] = "early"
+        return 0.0
+    info["branch"] = "formula"
+    # `1.0 / n1 as f64 + 1.0 / n2 as f64`: `as` binds tighter than `/`, so (1.0 / (n1 as f64)) + (1.0 / (n2 as f64))
+    s = ieee_add(ieee_div(1.0, usize_as_f64(n1)), ieee_div(1.0, usize_as_f64(n2)), F64)
+    return ieee_mul(t, irt_sqrt(s))                     # s ≥ 2^-63 > 0: a positive finite sqrt
+
+
+def br_reliability(p, info):
+    return rust_clamp_b(p, 0.0, 1.0)
+
+
+def br_correlation(r, info):
+    v_finite(r)
+    if f_cmp(f_abs(r), ">", BRIDGE["bound"]):
+        info["range_refused"] = True
+        raise Refusal(IP)
+    abs_r = f_abs(r)
+    category = BRIDGE["last"]
+    for threshold, _text, variant in BRIDGE["chain"]:   # `if abs_r < 0.1 { … } else if abs_r < 0.3 { … } …`
+        if f_cmp(abs_r, "<", threshold):
+            category = variant
+            break
+    return [ieee_mul(r, r), "e:EffectSize." + category]
+
+
+def br_loglog(intercept, slope, info):
+    return [exp(intercept), neg(slope)]                 # `(math::exp(intercept), -slope)`
+
+
+def br_smoothing(alpha, info):
+    if is_nan_b(bits(alpha)):
+        info["branch"] = "NaN"
+        return STD[("f64", "NAN")]
+    if f_cmp(alpha, "<=", 0.0):
+        info["branch"] = "<= 0"
+        return STD[("f64", "MAX")]
+    if f_cmp(alpha, ">=", 1.0):
+        info["branch"] = ">= 1"
+        return 0.0
+    info["branch"] = "formula"
+    # `-1.0 / math::ln_1p(-alpha)`: the literal negated, then divided (unary minus binds tighter than `/`)
+    return ieee_div(neg(1.0), mpfr_ref.cr("ln_1p", neg(alpha)))
+
+
+def br_posterior(p, info):
+    if f_cmp(p, ">=", 1.0):
+        info["branch"] = ">= 1"
+        return STD[("f64", "MAX")]
+    if f_cmp(p, "<=", 0.0):
+        info["branch"] = "<= 0"
+        return 0.0
+    info["branch"] = "formula"                          # a NaN falls through both tests to here
+    return ieee_div(p, ieee_sub(1.0, p))
+
+
+def br_odds_ratio(beta, info):
+    return exp(beta)
+
+
+def br_arousal(variance, reference, info):
+    w = bits(reference)
+    if f_cmp(reference, "<=", 0.0) or not is_finite_b(w):
+        info["early"] = "a non-positive reference" if f_cmp(reference, "<=", 0.0) else "a non-finite reference"
+        return 0.0
+    q = ieee_div(variance, reference)
+    return rust_maxmin_safe(False, rust_maxmin_safe(True, q, 0.0), 1.0)    # math::clamp01
+
+
+def br_valence(z, info):
+    return mpfr_ref.cr("tanh", z)
+
+
+def br_eta(f, df_between, df_within, info):
+    df_between, df_within = df_between & U64, df_within & U64
+    w = bits(f)
+    reasons = [df_within == 0, df_between == 0, is_nan_b(w), f_cmp(f, "<=", 0.0)]
+    if any(reasons):
+        info["early"] = ("df_within == 0", "df_between == 0", "f is NaN", "f <= 0.0")[reasons.index(True)]
+        return 0.0
+    if not is_finite_b(w) and not is_nan_b(w):          # f.is_infinite(): here +∞
+        info["branch"] = "+inf"
+        return 1.0
+    num = ieee_mul(f, usize_as_f64(df_between))
+    denom = ieee_add(num, usize_as_f64(df_within), F64)
+    info["num"] = num
+    if f_cmp(denom, "<", BRIDGE["floor"]):
+        info["branch"] = "denom floor"
+        return 0.0
+    info["branch"] = "formula"
+    return rust_clamp_b(ieee_div(num, denom), 0.0, 1.0)
+
+
+BRIDGE_FNS = {  # fn: (class, input kinds, model); only correlation_effect_size returns a Result (InvalidParameter)
+    BR + "t_statistic_to_d_prime": ("B", "fi", br_d_prime),
+    BR + "t_statistic_to_cohens_d": ("B", "fii", br_cohens_d),
+    BR + "variance_explained_to_reliability": ("A", "f", br_reliability),
+    BR + "correlation_effect_size": ("B", "f", br_correlation),
+    BR + "loglog_regression_to_learning_rate": ("C", "ff", br_loglog),
+    BR + "smoothing_alpha_to_stability": ("C", "f", br_smoothing),
+    BR + "posterior_to_odds": ("B", "f", br_posterior),
+    BR + "logistic_coeff_to_odds_ratio": ("C", "f", br_odds_ratio),
+    BR + "variance_to_arousal": ("B", "ff", br_arousal),
+    BR + "z_score_to_valence": ("C", "f", br_valence),
+    BR + "f_statistic_to_eta_squared": ("B", "fii", br_eta),
+}
+BR_ERRS = {BR + "correlation_effect_size": {IP}}
+BR_ES = BR + "EffectSize::"
+BR_JSON = {BR_ES + "to_json": "A", BR_ES + "from_json": "A"}
+BR_NOT_CARRIED = "correlation_to_determination"
+
+
+def bridge_from_source(root):
+    """From rust-old/src/bridge.rs's library code, with lex: the pub fns ({name: its `fn` token}) and whether
+    correlation_to_determination is #[deprecated]; correlation_effect_size's bound (`if r.abs() > <lit> { return
+    Err(BodhError::InvalidParameter(…)) }`), its chain `let category = if abs_r < <lit> { EffectSize::V } else if …
+    else { EffectSize::V };` as [(value, text, variant)] and the last arm's variant; and f_statistic_to_eta_squared's
+    `if denom < <lit> { return 0.0; }`. Each literal is lit_f64 of its text."""
+    toks = library_tokens(root, "bridge")
+    pub = pub_fns(toks)
+
+    def body(name):
+        b = next(i for i in range(pub[name], len(toks)) if toks[i] == ("p", "{"))
+        return b, closing_brace(toks, b)
+
+    def find(name, pat):
+        b, e = body(name)
+        hits = [i for i in range(b, e) if toks[i:i + len(pat)] == pat]
+        assert len(hits) == 1, f"one {' '.join(v for _k, v in pat)} in {name}, found {len(hits)}"
+        return hits[0] + len(pat)
+
+    deprecated = BR_NOT_CARRIED in pub and any(
+        ids and ids[0] == "deprecated" for ids in attributes_before(toks, pub[BR_NOT_CARRIED]))
+    ce = "correlation_effect_size"
+    j = find(ce, [("id", "if"), ("id", "r"), ("p", "."), ("id", "abs"), ("p", "("), ("p", ")"), ("p", ">")])
+    err = [("p", "{"), ("id", "return"), ("id", "Err"), ("p", "("), ("id", "BodhError"), ("p", "::"),
+           ("id", "InvalidParameter")]
+    assert toks[j][0] == "num" and toks[j + 1:j + 8] == err, toks[j:j + 8]
+    bound = (lit_f64(toks[j][1]), toks[j][1])
+    find(ce, [("id", "let"), ("id", "abs_r"), ("p", "="), ("id", "r"), ("p", "."), ("id", "abs"), ("p", "("),
+              ("p", ")"), ("p", ";")])
+    find(ce, [("id", "Ok"), ("p", "("), ("p", "("), ("id", "r"), ("p", "*"), ("id", "r"), ("p", ","),
+              ("id", "category"), ("p", ")"), ("p", ")")])
+    j = find(ce, [("id", "let"), ("id", "category"), ("p", "=")])
+    arm = lambda i: toks[i:i + 3] == [("p", "{"), ("id", "EffectSize"), ("p", "::")] \
+        and toks[i + 3][0] == "id" and toks[i + 4] == ("p", "}")             # noqa: E731
+    chain = []
+    while True:
+        assert toks[j:j + 3] == [("id", "if"), ("id", "abs_r"), ("p", "<")] and toks[j + 3][0] == "num", toks[j:j + 4]
+        assert arm(j + 4) and toks[j + 9] == ("id", "else"), toks[j + 4:j + 10]
+        chain.append((lit_f64(toks[j + 3][1]), toks[j + 3][1], toks[j + 7][1]))
+        j += 10
+        if toks[j] != ("id", "if"):
+            break
+    assert arm(j) and toks[j + 5] == ("p", ";"), toks[j:j + 6]
+    last = toks[j + 3][1]
+    j = find("f_statistic_to_eta_squared", [("id", "if"), ("id", "denom"), ("p", "<")])
+    ret0 = [("p", "{"), ("id", "return"), ("num", "0.0"), ("p", ";"), ("p", "}")]
+    assert toks[j][0] == "num" and toks[j + 1:j + 6] == ret0, toks[j:j + 6]
+    floor = (lit_f64(toks[j][1]), toks[j][1])
+    return pub, deprecated, bound, chain, last, floor
+
+
+def check_bridge(root, rows, notes):
+    """Every bridge row re-derived, the ADR 0002 row 16 notes placed exactly, and the grid's coverage. Returns (fails,
+    the source values read and the edges reached: a description)."""
+    fails = []
+    pub, deprecated, bound, chain, last, floor = bridge_from_source(root)
+    variants, _ = unit_enum_from_source(root, "bridge", "EffectSize", None)
+    es = UnitEnumRows(BR, "EffectSize", variants, {}, None)
+    BRIDGE.update(bound=bound[0], chain=chain, last=last, floor=floor[0])
+    modelled = {fn[len(BR):] for fn in BRIDGE_FNS}
+    if set(pub) != modelled | {BR_NOT_CARRIED}:
+        fails.append(f"bridge.rs's pub fns {sorted(pub)} differ from the modelled {sorted(modelled)} and "
+                     f"{BR_NOT_CARRIED}")
+    if not deprecated:
+        fails.append(f"{BR_NOT_CARRIED} is not #[deprecated] in rust-old/src/bridge.rs, so it would have to be carried")
+    if [v for _x, _t, v in chain] + [last] != variants:
+        fails.append(f"correlation_effect_size's categories {[v for _x, _t, v in chain] + [last]} are not EffectSize's "
+                     f"variants {variants} in order")
+    if any(not f_cmp(a[0], "<", b[0]) for a, b in zip(chain, chain[1:])):
+        fails.append(f"correlation_effect_size's thresholds {[t for _x, t, _v in chain]} do not increase")
+    if IP[2:] not in [n for n, _ in error_variants(root)]:
+        fails.append(f"{IP[2:]} is no BodhError variant in rust-old/src/error.rs")
+    seen = {}                         # fn → the set of its outcomes ("ok", an E: token; "row" for the JSON fns)
+    counts = {}                       # (fn, argument index) → the u64 counts its rows take
+    cd = set()                        # t_statistic_to_cohens_d's (t's bits, n1, n2)
+    ce_bits, ce_refused = set(), set()
+    branches = {}                     # fn → the branches its rows take
+    eta_overflow, eta_floor = [], 0
+    edge_bits = {}                    # smoothing_alpha_to_stability, posterior_to_odds: the inputs' bits
+    for k, fn, cls, ins, outs in rows:
+        note = notes[k]
+        if BR_NOT_CARRIED in fn:
+            fails.append(f"line {k}: {fn}: {BR_NOT_CARRIED} is deprecated in 1.1.0 and not carried")
+            continue
+        if fn in BRIDGE_FNS:
+            want_cls = BRIDGE_FNS[fn][0]
+        elif fn in BR_JSON:
+            want_cls = BR_JSON[fn]
+        else:
+            fails.append(f"line {k}: {fn} is not a bridge fn")
+            continue
+        if cls != want_cls:
+            fails.append(f"line {k}: {fn} is class {cls}, must be {want_cls}")
+        seen.setdefault(fn, set())
+        if fn in BR_JSON:
+            seen[fn].add("row")
+            if len(outs) != 1:
+                fails.append(f"line {k}: {fn} has {len(outs)} outputs")
+                continue
+            fails += es.check(k, fn, ins, outs, note)
+            continue
+        if note.startswith("ADR 0002"):
+            fails.append(f"line {k}: an ADR 0002 note on {fn}: {note[:40]!r}")
+        _c, sig, model = BRIDGE_FNS[fn]
+        kinds = "".join("f" if isinstance(x, float) else "i" if isinstance(x, int) else "?" for x in ins)
+        if kinds != sig or any(isinstance(x, int) and not -(1 << 63) <= x < 1 << 63 for x in ins):
+            fails.append(f"line {k}: {fn} takes {sig} (a usize for i), the row gives {ins}")
+            continue
+        info = {}
+        try:
+            want = model(*ins, info)
+            outcome = "ok"
+        except Refusal as r:
+            want = outcome = str(r)
+        want = want if isinstance(want, list) else [want]
+        if not same_tokens(want, outs) or any(type(a) is not type(b) for a, b in zip(want, outs)):
+            fails.append(f"line {k}: {fn}{tuple(ins)} = {outs}, the model gives {want}")
+        seen[fn].add(outcome)
+        name = fn[len(BR):]
+        for idx, x in enumerate(ins):
+            if isinstance(x, int):
+                counts.setdefault((name, idx), set()).add(x & U64)
+        if "branch" in info:
+            branches.setdefault(name, set()).add(info["branch"])
+        if "early" in info:
+            branches.setdefault(name, set()).add("early: " + info["early"])
+        if name == "t_statistic_to_cohens_d":
+            cd.add((bits(ins[0]), ins[1] & U64, ins[2] & U64))
+        elif name == "correlation_effect_size":
+            ce_bits.add(bits(ins[0]))
+            if outcome != "ok":
+                ce_refused.add("NaN" if is_nan_b(bits(ins[0])) else "±∞" if not is_finite_b(bits(ins[0]))
+                               else "|r| > bound" if info.get("range_refused") else "?")
+        elif name in ("smoothing_alpha_to_stability", "posterior_to_odds"):
+            edge_bits.setdefault(name, set()).add(bits(ins[0]))
+            if name == "posterior_to_odds" and is_nan_b(bits(ins[0])):
+                branches[name].add("a NaN")
+        elif name == "f_statistic_to_eta_squared" and info.get("branch") in ("formula", "denom floor"):
+            num = info["num"]
+            if math.isinf(num) and num > 0:
+                eta_overflow.append(want[0])
+            eta_floor += info["branch"] == "denom floor"
+    # Coverage: every fn, each outcome it can have, and the edges named in the brief.
+    for fn in list(BRIDGE_FNS) + list(BR_JSON):
+        if fn not in seen:
+            fails.append(f"coverage: no {fn} row")
+    for fn in BRIDGE_FNS:
+        can = {"ok"} | BR_ERRS.get(fn, set())
+        if can - seen.get(fn, set()):
+            fails.append(f"coverage: {fn} has no row for {sorted(can - seen.get(fn, set()))}")
+        if seen.get(fn, set()) - can:
+            fails.append(f"coverage: {fn} returns {sorted(seen[fn] - can)}, which rust-old/src's code cannot")
+    big = 1 << 63
+    for name, idx in (("t_statistic_to_d_prime", 1), ("f_statistic_to_eta_squared", 1),
+                      ("f_statistic_to_eta_squared", 2)):
+        got = counts.get((name, idx), set())
+        for what, ok in (("0", 0 in got), ("at or past 2^63", any(n >= big for n in got)), ("2^64 - 1", U64 in got)):
+            if not ok:
+                fails.append(f"coverage: no {name} row with argument {idx + 1} (a usize) {what}")
+    if (bits(1.0), U64, 1) not in cd:
+        fails.append("coverage: no t_statistic_to_cohens_d(1.0, usize::MAX, 1) row (1.1.0's saturating_add test)")
+    if not any(n1 == 1 and n2 == 1 for _t, n1, n2 in cd):
+        fails.append("coverage: no t_statistic_to_cohens_d row with n1 = n2 = 1 (n1 + n2 < 3)")
+    edges = [(x, t) for x, t, _v in chain] + [bound]
+    for x, text in edges:
+        for w in (bits(x) - 1, bits(x), bits(x) + 1):
+            for s, sign in ((0, "+"), (SIGN, "-")):
+                if w | s not in ce_bits:
+                    d = {bits(x) - 1: "one ulp below ", bits(x): "", bits(x) + 1: "one ulp above "}[w]
+                    fails.append(f"coverage: no correlation_effect_size row at r = {sign}({d}{text})")
+    for what in ("NaN", "|r| > bound"):
+        if what not in ce_refused:
+            fails.append(f"coverage: correlation_effect_size refuses no row for {what}")
+    want_branches = {
+        "smoothing_alpha_to_stability": {"NaN", "<= 0", ">= 1", "formula"},
+        "posterior_to_odds": {">= 1", "<= 0", "formula", "a NaN"},
+        "variance_to_arousal": {"early: a non-positive reference", "early: a non-finite reference"},
+        "f_statistic_to_eta_squared": {"early: df_within == 0", "early: df_between == 0", "early: f is NaN",
+                                       "early: f <= 0.0", "+inf", "formula"},
+        "t_statistic_to_d_prime": {"n == 0", "formula"},
+        "t_statistic_to_cohens_d": {"early", "formula"},
+    }
+    for name, want in want_branches.items():
+        if want - branches.get(name, set()):
+            fails.append(f"coverage: {name} has no row for {sorted(want - branches.get(name, set()))}")
+    # The branch points at 0 and 1 (port plan §2 item 2): ±0, the least subnormal either side, 1 and an ulp around it.
+    one = bits(1.0)
+    for name in ("smoothing_alpha_to_stability", "posterior_to_odds"):
+        for w, what in ((0, "+0.0"), (SIGN, "-0.0"), (1, "+5e-324"), (SIGN | 1, "-5e-324"), (one - 1, "1 - 2^-53"),
+                        (one, "1.0"), (one + 1, "1 + 2^-52")):
+            if w not in edge_bits.get(name, set()):
+                fails.append(f"coverage: no {name} row at {what}")
+    if not eta_overflow:
+        fails.append("coverage: no f_statistic_to_eta_squared row whose f · df_between overflows to +inf")
+    overflow_result = sorted({"NaN" if x != x else repr(x) for x in eta_overflow})
+    fails += es.coverage()
+    read = (f"EffectSize's {len(variants)} variants, correlation_effect_size's `> {bound[1]}` and "
+            f"`< {' / '.join(t for _x, t, _v in chain)}`, eta squared's `< {floor[1]}` read independently; "
+            f"{es.reads} documents re-read by model 2, {es.mapped} of them bayan's whole-document refusals; "
+            f"f · df_between overflowing in {len(eta_overflow)} rows gives {', '.join(overflow_result) or '-'}; "
+            f"`denom < {floor[1]}` taken by {eta_floor} rows")
+    return fails, read
+
+
 def main(argv):
     root = Path(argv[1] if len(argv) > 1 else ".").resolve()
     gold = root / "tests" / "golden"
@@ -2511,6 +2901,11 @@ def main(argv):
             fails, reads, mapped, read = check_irt(root, rows, notes)
             detail = (f"{len(rows)} rows re-derived ({read}; {reads} documents re-read by model 2, {mapped} of them "
                       f"bayan's whole-document refusals)")
+        elif module == "bridge":
+            notes = {}
+            rows = read_corpus(gold / f"{module}.tsv", module, notes)
+            fails, read = check_bridge(root, rows, notes)
+            detail = f"{len(rows)} rows re-derived ({read})"
         elif module == "error":
             fails = check_error(root, rows)
             detail = f"{len(rows)} rows re-derived ({len(error_variants(root))} variants read independently)"

@@ -26,7 +26,7 @@ SRC = ROOT / "src"
 
 # The modules ported so far, in the plan's order. A milestone adds its modules here with their SURFACE entries.
 # math.rs has no public item (its shims are crate-private); it is listed so the table shows it.
-PORTED = ["error", "math", "psychophysics", "learning", "decision", "irt"]
+PORTED = ["error", "math", "psychophysics", "learning", "decision", "irt", "bridge"]
 # Modules in progress, part by part: an item without a SURFACE entry is listed as pending, not failed, until the
 # module moves to PORTED at its milestone's gate.
 PARTIAL = {}
@@ -93,6 +93,26 @@ SURFACE = {
     "irt::ItemParameters#PartialEq": "the tests compare fields (plan §4.2); `memeq` on the 24 bytes where no field is NaN",
     "irt::ItemParameters#Serialize": ["method BdhItemParameters.to_json"],
     "irt::ItemParameters#Deserialize": ["fn BdhItemParameters_from_json"],
+    # bridge.rs (M2 part 5; EffectSize generated into src/bridge_data.cyr)
+    "bridge::t_statistic_to_d_prime": ["fn bdh_t_statistic_to_d_prime"],
+    "bridge::t_statistic_to_cohens_d": ["fn bdh_t_statistic_to_cohens_d"],
+    "bridge::variance_explained_to_reliability": ["fn bdh_variance_explained_to_reliability"],
+    "bridge::correlation_to_determination": "plan D3, ADR 0002 row 12: not carried (it returned r² twice); "
+                                            "bdh_correlation_effect_size gives r² and the category",
+    "bridge::EffectSize": ["enum BdhEffectSize", "fn bdh_effect_size_name"],
+    "bridge::EffectSize#Debug": "plan D11: not carried; bdh_effect_size_name gives the name",
+    "bridge::EffectSize#Clone": "a member is a word: copying it clones it",
+    "bridge::EffectSize#PartialEq": "members compare as integers (`==`; Eq, and PartialOrd / Ord in declaration order)",
+    "bridge::EffectSize#Serialize": ["fn bdh_effect_size_to_json"],
+    "bridge::EffectSize#Deserialize": ["fn bdh_effect_size_from_json"],
+    "bridge::correlation_effect_size": ["fn bdh_correlation_effect_size"],
+    "bridge::loglog_regression_to_learning_rate": ["fn bdh_loglog_regression_to_learning_rate"],
+    "bridge::smoothing_alpha_to_stability": ["fn bdh_smoothing_alpha_to_stability"],
+    "bridge::posterior_to_odds": ["fn bdh_posterior_to_odds"],
+    "bridge::logistic_coeff_to_odds_ratio": ["fn bdh_logistic_coeff_to_odds_ratio"],
+    "bridge::variance_to_arousal": ["fn bdh_variance_to_arousal"],
+    "bridge::z_score_to_valence": ["fn bdh_z_score_to_valence"],
+    "bridge::f_statistic_to_eta_squared": ["fn bdh_f_statistic_to_eta_squared"],
 }
 
 DERIVES = {"Debug", "Clone", "PartialEq", "Serialize", "Deserialize", "Error"}

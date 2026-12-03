@@ -42,7 +42,9 @@
 # - `decision` rows (M2 part 3): src/decision.cyr, class C at 0 ulp (prospect theory, probability weighting), B at
 #   0 ulp (expected utility, anchoring, regret), A (satisfice: its index, or None for the port's Ok(−1));
 # - `irt` rows (M2 part 4): src/irt.cyr, class C at 0 ulp (ability_standard_error's B), and ItemParameters' methods and
-#   JSON codec (A), the struct built from the row's field tokens.
+#   JSON codec (A), the struct built from the row's field tokens;
+# - `bridge` rows (M2 part 5): src/bridge.cyr, class C at 0 ulp (exp, log1p, tanh), B at 0 ulp, A (the clamp, and
+#   EffectSize's JSON codec); the tuple results read from the port's `out`.
 
 include "tests/ulp.cyr"
 include "src/constants.cyr"
@@ -61,6 +63,8 @@ include "src/learning_data.cyr"
 include "src/learning.cyr"
 include "src/decision.cyr"
 include "src/irt.cyr"
+include "src/bridge_data.cyr"
+include "src/bridge.cyr"
 
 alloc_init();
 
@@ -786,6 +790,80 @@ fn _par_irt(fp, fl): i64 {
     return 0;
 }
 
+# ── bridge ──────────────────────────────────────────────────────────────────────────
+# `bridge` rows (M2 part 5): src/bridge.cyr against 1.1.0's bridge.rs.
+
+fn _par_bridge(fp, fl): i64 {
+    var er = _par_enum_rows(fp, fl, "bridge::EffectSize::", "EffectSize", &bdh_effect_size_name, _BDH_EFFECT_SIZE_COUNT,
+      0, "");
+    if (er != 0) { return er; }
+    var x: f64 = _par_in(0);
+    var out[16];
+    if (_par_eq(fp, fl, "bridge::correlation_effect_size") == 1) {
+        var e = bdh_correlation_effect_size(x, &out);
+        if (e != BDH_ERR_NONE) {
+            _par_got_err(e);
+            return 1;
+        }
+        _par_got_f(load64(&out));
+        _par_got_enum("EffectSize", bdh_effect_size_name(load64(&out + 8)));
+        return 1;
+    }
+    var r: f64 = 0.0;
+    var hit = 1;
+    if (_par_eq(fp, fl, "bridge::variance_explained_to_reliability") == 1) {
+        r = bdh_variance_explained_to_reliability(x);
+    } elif (_par_eq(fp, fl, "bridge::smoothing_alpha_to_stability") == 1) {
+        r = bdh_smoothing_alpha_to_stability(x);
+    } elif (_par_eq(fp, fl, "bridge::posterior_to_odds") == 1) {
+        r = bdh_posterior_to_odds(x);
+    } elif (_par_eq(fp, fl, "bridge::logistic_coeff_to_odds_ratio") == 1) {
+        r = bdh_logistic_coeff_to_odds_ratio(x);
+    } elif (_par_eq(fp, fl, "bridge::z_score_to_valence") == 1) {
+        r = bdh_z_score_to_valence(x);
+    } else {
+        hit = 0;
+    }
+    if (hit == 1) {
+        _par_got_f(r);
+        return 1;
+    }
+    if (_par_in_n < 2) { return 0; }
+    if (_par_eq(fp, fl, "bridge::t_statistic_to_d_prime") == 1) {
+        var d: f64 = bdh_t_statistic_to_d_prime(x, _par_in(1));
+        _par_got_f(d);
+        return 1;
+    }
+    var y: f64 = _par_in(1);
+    if (_par_eq(fp, fl, "bridge::loglog_regression_to_learning_rate") == 1) {
+        var el = bdh_loglog_regression_to_learning_rate(x, y, &out);
+        if (el != BDH_ERR_NONE) {
+            _par_got_err(el);
+            return 1;
+        }
+        _par_got_f(load64(&out));
+        _par_got_f(load64(&out + 8));
+        return 1;
+    }
+    if (_par_eq(fp, fl, "bridge::variance_to_arousal") == 1) {
+        var va: f64 = bdh_variance_to_arousal(x, y);
+        _par_got_f(va);
+        return 1;
+    }
+    if (_par_in_n < 3) { return 0; }
+    if (_par_eq(fp, fl, "bridge::t_statistic_to_cohens_d") == 1) {
+        var cd: f64 = bdh_t_statistic_to_cohens_d(x, _par_in(1), _par_in(2));
+        _par_got_f(cd);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "bridge::f_statistic_to_eta_squared") == 1) {
+        var eta: f64 = bdh_f_statistic_to_eta_squared(x, _par_in(1), _par_in(2));
+        _par_got_f(eta);
+        return 1;
+    }
+    return 0;
+}
+
 # ── routing and hooks ───────────────────────────────────────────────────────────────
 
 # Routes a row to its module's dispatcher. 0 (pending) for a module or function with no Cyrius code yet: the science
@@ -800,6 +878,7 @@ fn _par_dispatch(mp, ml, fp, fl): i64 {
     if (_par_eq(mp, ml, "learning") == 1) { return _par_learning(fp, fl); }
     if (_par_eq(mp, ml, "decision") == 1) { return _par_decision(fp, fl); }
     if (_par_eq(mp, ml, "irt") == 1) { return _par_irt(fp, fl); }
+    if (_par_eq(mp, ml, "bridge") == 1) { return _par_bridge(fp, fl); }
     return 0;
 }
 
@@ -942,6 +1021,7 @@ fn _par_c_bound(fp, fl): i64 {
     if (fl > 10 && memeq(fp, "learning::", 10) == 1) { return 0; }
     if (fl > 10 && memeq(fp, "decision::", 10) == 1) { return 0; }
     if (fl > 5 && memeq(fp, "irt::", 5) == 1) { return 0; }
+    if (fl > 8 && memeq(fp, "bridge::", 8) == 1) { return 0; }
     return 0 - 1;
 }
 

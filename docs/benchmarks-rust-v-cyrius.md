@@ -22,8 +22,8 @@ Rust.
 | `bayesian/bayes_posterior` | M4 | 6.19 | — | — |
 | `bayesian/conservative_updating` | M4 | 27.84 | — | — |
 | `bayesian/sequential_update` | M4 | 23.46 | — | — |
-| `bridge/t_statistic_to_d_prime` | M2 | 3.31 | — | — |
-| `bridge/z_score_to_valence` | M2 | 12.12 | — | — |
+| `bridge/t_statistic_to_d_prime` | M2 | 3.31 | 9 | 2.7× |
+| `bridge/z_score_to_valence` | M2 | 12.12 | 120 | 9.9× |
 | `cognition/attention_bottleneck` | M3 | 42.15 | — | — |
 | `cognition/cognitive_load` | M3 | 11.63 | — | — |
 | `cognition/nback_accuracy` | M3 | 7.30 | — | — |
@@ -96,3 +96,6 @@ Rust.
   177 ns.
 - **M2 part 4, irt** (2026-12-02): 5 of 5 twins, 6.6–10.7× Rust. `item_information_2pl(0, 0, 1.5)` is e⁰, the
   primitive's exact case (37 ns); `test_information_2pl` is five items' logistic each (419 ns).
+- **M2 part 5, bridge** (2026-12-02): 2 of 2 twins: t_statistic_to_d_prime (a sqrt and a division) 9 ns, 2.7×;
+  z_score_to_valence (one tanh) 120 ns, 9.9×. **M2 is complete: 18 of 48 twins, 2.7–23.1× Rust**, the ratio set by the
+  correctly rounded primitive each calls.

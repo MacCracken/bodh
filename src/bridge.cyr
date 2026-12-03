@@ -1,0 +1,193 @@
+# bridge.cyr — conversions between statistics outputs (pramana's, or any) and bodh's psychology parameters (port of
+# Rust 1.1.0's src/bridge.rs). Every input is a primitive; no statistics type crosses the boundary.
+#
+# Each function is 1.1.0's, in its operation order, on the correctly rounded exp, log1p and tanh (src/crmath.cyr;
+# ADR 0003) and the builtin sqrt: its golden rows are class C at 0 ulp for those three primitives, class B at 0 ulp for
+# arithmetic and sqrt, class A for the clamp. Most bridges are infallible and return a bare f64, as in 1.1.0: an invalid
+# input maps to the neutral value each documents, and NaN propagates unless stated. A usize count is read as the u64
+# its word holds, as Rust reads a usize, so a word at or past 2^63 is the count 1.1.0 would see (ADR 0002 row 19: an
+# infallible function has no Err to carry row 8's refusal). The two tuple results fill the caller's `out` and return a
+# code (ADR 0002 row 3).
+#
+# `correlation_to_determination`, deprecated in 1.1.0 (it returned r² twice), is not carried: use
+# bdh_correlation_effect_size (plan D3, ADR 0002 row 12). EffectSize's members and names are generated into
+# src/bridge_data.cyr; its JSON codec is here, and its derived Ord is the members' integer order.
+
+# Rust's `t_statistic_to_d_prime`: a one-sample (or paired) t statistic as the standardized effect `d_z = t / √n`, used
+# as an approximate d′. 0 for n = 0.
+#must_use
+#pure
+fn bdh_t_statistic_to_d_prime(t: f64, n): f64 {
+    if (n == 0) { return 0.0; }
+    var nf: f64 = _bdh_u64_to_f64(n);
+    var s: f64 = f64_sqrt(nf);
+    var d: f64 = t / s;
+    return d;
+}
+
+# Rust's `t_statistic_to_cohens_d`: an independent-samples t statistic as Cohen's d, `d = t · √(1/n1 + 1/n2)` (Lakens
+# 2013). 0 if a group is empty or there are fewer than 3 observations (n1 + n2 saturating at 2^64 − 1, as 1.1.0 adds).
+#must_use
+#pure
+fn bdh_t_statistic_to_cohens_d(t: f64, n1, n2): f64 {
+    if (n1 == 0 || n2 == 0) { return 0.0; }
+    var total = _bdh_usize_sat_add(n1, n2);
+    if (total >= 0 && total < 3) { return 0.0; }
+    var f1: f64 = _bdh_u64_to_f64(n1);
+    var f2: f64 = _bdh_u64_to_f64(n2);
+    var r1: f64 = 1.0 / f1;
+    var r2: f64 = 1.0 / f2;
+    var sum: f64 = r1 + r2;
+    var s: f64 = f64_sqrt(sum);
+    var d: f64 = t * s;
+    return d;
+}
+
+# Rust's `variance_explained_to_reliability`: a PCA or factor-analysis proportion of variance explained clamped to
+# [0, 1], as a rough reliability-like index (not a reliability coefficient). NaN stays NaN (Rust's clamp).
+#must_use
+#pure
+fn bdh_variance_explained_to_reliability(proportion_explained: f64): f64 {
+    var r: f64 = _bdh_clamp(proportion_explained, 0.0, 1.0);
+    return r;
+}
+
+# Rust's `correlation_effect_size`: r² and Cohen's (1988) category for a Pearson correlation r, into out (16 bytes: the
+# f64 r², then the BDH_EFFECT_SIZE_* member). BDH_ERR_NONE; BDH_ERR_INVALID_PARAMETER, writing nothing, for a null out,
+# a non-finite r or |r| > 1. The categories are |r| < 0.1 Negligible, < 0.3 Small, < 0.5 Medium, else Large.
+#must_use
+fn bdh_correlation_effect_size(r: f64, out): i64 {
+    if (out == 0) { return BDH_ERR_INVALID_PARAMETER; }
+    var e = _bdh_validate_finite(r);
+    if (e != BDH_ERR_NONE) { return e; }
+    var abs_r: f64 = f64_abs(r);
+    if (abs_r > 1.0) { return BDH_ERR_INVALID_PARAMETER; }
+    var cat = BDH_EFFECT_SIZE_LARGE;
+    if (abs_r < 0.1) {
+        cat = BDH_EFFECT_SIZE_NEGLIGIBLE;
+    } elif (abs_r < 0.3) {
+        cat = BDH_EFFECT_SIZE_SMALL;
+    } elif (abs_r < 0.5) {
+        cat = BDH_EFFECT_SIZE_MEDIUM;
+    }
+    var sq: f64 = r * r;
+    store64(out, load64(&sq));
+    store64(out + 8, cat);
+    return BDH_ERR_NONE;
+}
+
+# Rust's `loglog_regression_to_learning_rate`: from a log-log fit `ln(RT) = intercept + slope · ln(trial)`, the power
+# law of practice's `(a, b) = (e^intercept, −slope)`, into out (two f64s, 16 bytes). BDH_ERR_NONE, or
+# BDH_ERR_INVALID_PARAMETER for a null out (1.1.0's version can't fail).
+#must_use
+fn bdh_loglog_regression_to_learning_rate(intercept: f64, slope: f64, out): i64 {
+    if (out == 0) { return BDH_ERR_INVALID_PARAMETER; }
+    var a: f64 = _bdh_cr_exp(intercept);
+    var b: f64 = -slope;
+    store64(out, load64(&a));
+    store64(out + 8, load64(&b));
+    return BDH_ERR_NONE;
+}
+
+# Rust's `smoothing_alpha_to_stability`: an exponential smoothing parameter α as the forgetting curve's stability, the
+# EWMA time constant `S = −1 / ln(1 − α)` in smoothing steps. NaN for NaN, f64::MAX for α ≤ 0 (no forgetting), 0 for
+# α ≥ 1 (no memory); +∞ for an α so small (a subnormal) that 1/α overflows, as in 1.1.0.
+#must_use
+#pure
+fn bdh_smoothing_alpha_to_stability(alpha: f64): f64 {
+    if (alpha != alpha) {
+        var nan: f64 = _BDH_F64_NAN;
+        return nan;
+    }
+    if (alpha <= 0.0) {
+        var mx: f64 = _BDH_F64_MAX;
+        return mx;
+    }
+    if (alpha >= 1.0) { return 0.0; }
+    var na: f64 = -alpha;
+    var l: f64 = _bdh_cr_log1p(na);
+    var m1: f64 = -1.0;
+    var s: f64 = m1 / l;
+    return s;
+}
+
+# Rust's `posterior_to_odds`: a posterior probability as odds (not an odds ratio), `p / (1 − p)`. f64::MAX for p ≥ 1,
+# 0 for p ≤ 0; NaN propagates.
+#must_use
+#pure
+fn bdh_posterior_to_odds(posterior: f64): f64 {
+    if (posterior >= 1.0) {
+        var mx: f64 = _BDH_F64_MAX;
+        return mx;
+    }
+    if (posterior <= 0.0) { return 0.0; }
+    var q: f64 = 1.0 - posterior;
+    var odds: f64 = posterior / q;
+    return odds;
+}
+
+# Rust's `logistic_coeff_to_odds_ratio`: a logistic-regression coefficient β as the odds ratio per unit of the
+# predictor, `e^β`.
+#must_use
+#pure
+fn bdh_logistic_coeff_to_odds_ratio(beta: f64): f64 {
+    var r: f64 = _bdh_cr_exp(beta);
+    return r;
+}
+
+# Rust's `variance_to_arousal`: a behavioural variance, normalised by a reference variance, as an arousal estimate in
+# [0, 1] (math::clamp01, so NaN gives 0). 0 for a reference that is not positive and finite.
+#must_use
+#pure
+fn bdh_variance_to_arousal(variance: f64, reference_variance: f64): f64 {
+    if (reference_variance <= 0.0 || _bdh_is_finite(reference_variance) == 0) { return 0.0; }
+    var q: f64 = variance / reference_variance;
+    var a: f64 = _bdh_clamp01(q);
+    return a;
+}
+
+# Rust's `z_score_to_valence`: a z-score as a valence in [−1, 1], `tanh(z)`.
+#must_use
+#pure
+fn bdh_z_score_to_valence(z: f64): f64 {
+    var v: f64 = _bdh_cr_tanh(z);
+    return v;
+}
+
+# Rust's `f_statistic_to_eta_squared`: an ANOVA F statistic as η² (partial η² in a factorial design),
+# `η² = F · df_b / (F · df_b + df_w)`, clamped to [0, 1]. 0 for F ≤ 0, NaN F or a zero df; 1 for F = +∞. When F · df_b
+# overflows the quotient is ∞ / ∞ and the result NaN, as in 1.1.0. 1.1.0's `denom < 1e-15` test is kept, though
+# df_w ≥ 1 there makes it unreachable.
+#must_use
+#pure
+fn bdh_f_statistic_to_eta_squared(f: f64, df_between, df_within): f64 {
+    if (df_within == 0 || df_between == 0 || f != f || f <= 0.0) { return 0.0; }
+    if (_bdh_is_finite(f) == 0) { return 1.0; }
+    var dfb: f64 = _bdh_u64_to_f64(df_between);
+    var dfw: f64 = _bdh_u64_to_f64(df_within);
+    var num: f64 = f * dfb;
+    var denom: f64 = num + dfw;
+    if (denom < 0.000000000000001) { return 0.0; }
+    var q: f64 = num / denom;
+    var eta: f64 = _bdh_clamp(q, 0.0, 1.0);
+    return eta;
+}
+
+# ── EffectSize's JSON codec (ADR 0004) ──────────────────────────────────────────────────────────
+
+# Appends an EffectSize's serde_json text, its unit variant `"Medium"`. BDH_ERR_NONE, BDH_ERR_OUT_OF_MEMORY when sb
+# can't grow, BDH_ERR_INVALID_PARAMETER for a value that is no member or a null builder (ADR 0002 row 17).
+#must_use
+fn bdh_effect_size_to_json(v, sb): i64 {
+    return _bdh_json_w_enum(sb, bdh_effect_size_name(v));
+}
+
+# Reads an EffectSize document, buf[0, len): Ok(the member) for `"Name"` or `{"Name":null}`, Err(BDH_ERR_DESERIALIZE)
+# for any document serde_json refuses, Err(BDH_ERR_OUT_OF_MEMORY) when the tree can't be had,
+# Err(BDH_ERR_INVALID_PARAMETER) for a null buffer with len > 0 or a negative len.
+#must_use
+fn bdh_effect_size_from_json(buf, len): Result {
+    var t, v = _bdh_json_read_enum(buf, len, &bdh_effect_size_name, _BDH_EFFECT_SIZE_COUNT);
+    if (is_ok(t) == 0) { return Err(v); }
+    return Ok(v);
+}

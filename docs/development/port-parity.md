@@ -929,3 +929,124 @@ The study's range is θ in [−4, 4], b in [−3, 3], a in [0.2, 2.5], c in [0, 
   - once P rounds to 1, the information is 0 where the truth is a²e⁻ˣ: θ − b = 30 is 7.6·10¹² ulp off.
   - This is 1.1.0's formula, and the roadmap lists the 2.1 fix: Q = 1 − P as the logistic of −x, and P·Q as
     e⁻ˣ / (1 + e⁻ˣ)².
+
+### 5e. Part 5: bridge (2026-12-02)
+
+**What ports.** `src/bridge.cyr` holds 10 of 1.1.0's 11 bridges. `correlation_to_determination`, deprecated in 1.1.0
+because it returned r² twice, is not carried (plan D3, ADR 0002 row 12), and the ledger retires its test. The others:
+- `t_statistic_to_d_prime` and `t_statistic_to_cohens_d`;
+- `variance_explained_to_reliability`;
+- `correlation_effect_size`, with `EffectSize`, generated into `src/bridge_data.cyr` with its JSON codec;
+- `loglog_regression_to_learning_rate`;
+- `smoothing_alpha_to_stability`;
+- `posterior_to_odds` and `logistic_coeff_to_odds_ratio`;
+- `variance_to_arousal` and `z_score_to_valence`;
+- `f_statistic_to_eta_squared`.
+
+Most are infallible and keep 1.1.0's bare f64. The two tuple results fill the caller's `out` and return a code (ADR
+0002 row 3).
+
+**A decision: ADR 0002 row 19 (new).** Three infallible bridges take usize counts. Row 8 refuses a count at or past 2⁶³,
+but a bare f64 has no Err to carry the refusal, and 1.1.0's own test calls `t_statistic_to_cohens_d(1.0, usize::MAX, 1)`.
+So these read the word as the u64 it holds, as Rust reads a usize. Every 1.1.0 value is then reachable, and their golden
+rows hold counts at and past 2⁶³ with no note.
+
+Details the rows pin:
+- `n1.saturating_add(n2) < 3` on u64;
+- Rust's `clamp` keeps NaN, while `math::clamp01` maps it to 0;
+- f64::MAX for α ≤ 0 and for p ≥ 1; +∞ for a subnormal α, where 1/α overflows (1.1.0's doc doesn't say);
+- η²'s ∞/∞ = NaN when F · df_b overflows (1.1.0's value);
+- η²'s `denom < 1e-15` test is kept, though df_w ≥ 1 there makes it unreachable.
+
+**Golden rows**, `bridge.tsv`, 7,217 in all:
+
+| Function | Class | Rows |
+|---|---|---|
+| `t_statistic_to_d_prime` | B | 641 |
+| `t_statistic_to_cohens_d` | B | 1,319 |
+| `variance_explained_to_reliability` | A | 321 |
+| `correlation_effect_size` | B | 391 (365 Ok, 26 InvalidParameter) |
+| `loglog_regression_to_learning_rate` | C | 668 |
+| `smoothing_alpha_to_stability` | C | 424 |
+| `posterior_to_odds` | B | 413 |
+| `logistic_coeff_to_odds_ratio` | C | 439 |
+| `variance_to_arousal` | B | 661 |
+| `z_score_to_valence` | C | 423 |
+| `f_statistic_to_eta_squared` | B | 1,426 |
+| `EffectSize::to_json` / `from_json` | A | 4 / 87 |
+
+The counts run over 0, 1, 2, 3, the 2⁵³ edge, 2⁶³ and 2⁶⁴ − 1. The branch points are each at, one ulp below and one ulp
+above: EffectSize's 0.1, 0.3, 0.5 and |r| = 1, both signs; the smoothing and odds cut-offs; exp's and tanh's saturation.
+
+**Tamper tests on the port** (each restored):
+
+| Change | Rows that fail |
+|---|---|
+| correlation_effect_size's `|r| < 0.3` written `<=` | 2 (r = ±0.3) |
+| `n1.saturating_add(n2)` written as a wrapping add | 55 |
+
+**Two models.** Model 2, written by a separate agent from the Rust source alone, agrees on all 7,217 rows. It reads with
+its own lexer EffectSize's variants, the `< 0.1 / 0.3 / 0.5` chain with each arm's category, the `> 1.0` bound and
+η²'s `< 1e-15`. Its tamper tests each failed exactly the planted row or coverage item. It confirmed two things about
+1.1.0 that its docs leave out: the unreachable `denom < 1e-15`, and the NaN in 45 rows where F · df_b overflows. It also
+noted that the 14 `variance_to_arousal` rows with a −0 quotient rest on the project's `max` rule for zeros of opposite
+sign (the second operand, +0), as every module does.
+
+**Harness:** `9 modules, 0 failing | rows: 111233 ok, 0 failed, 0 measured, 0 pending, 458 accepted`, one line on
+ELF, `--bounds`, PE and aarch64. `scripts/gates.sh`: all steps exit 0 (152 s); execution coverage 54 of 54 public
+functions.
+
+**Tests:**
+- `tests/bridge.tcyr` has 56 checks:
+  - 19 of bridge.rs's 20 tests (the 20th is retired with its function);
+  - the tuples' `out`;
+  - a usize at 2⁶⁴ − 1;
+  - EffectSize's documents and order.
+- The ledger now carries 120 of 422 tests and retires 1; surface parity maps 74 items in 7 modules.
+- `tests/bodh.fcyr` reads 11 kinds: 33,000 documents a pass, 2,083 accepted and round-tripped.
+
+**Bench** (`tests/bridge.bcyr`, x86_64):
+
+| Twin | Rust | Cyrius | Ratio |
+|---|---|---|---|
+| `t_statistic_to_d_prime(3.2, 40)` | 3.31 ns | 9 ns | 2.7× |
+| `z_score_to_valence(1.3)` | 12.12 ns | 120 ns | 9.9× |
+
+**P7** (`p7_closed_forms.py bridge`, the composite bridges; exp, tanh and the clamps are a single correctly rounded
+primitive or exact). Inputs 1.1.0 answers with a fixed value (n = 0, F ≤ 0, α outside (0, 1)) are skipped.
+
+| Function | A study's range: max (≤ 1 ulp) | Golden rows: max |
+|---|---|---|
+| `posterior_to_odds` | 0.50 ulp (100 %) | 0.50 ulp |
+| `t_statistic_to_d_prime` | 1.33 ulp (98.9 %) | 1.13 ulp |
+| `smoothing_alpha_to_stability` | 1.45 ulp (97.9 %) | 1.30 ulp |
+| `t_statistic_to_cohens_d` | 1.74 ulp (96.7 %) | 1.39 ulp |
+| `f_statistic_to_eta_squared` | 1.86 ulp (97.1 %) | 2.00 ulp |
+
+The bridges are accurate: one or two roundings around a correctly rounded or exact primitive. 1.1.0's log1p form of the
+smoothing constant keeps α down to the subnormals.
+
+### 5f. M2 complete (2026-12-02)
+
+| Module | Golden rows | Rust tests carried | Twins (Cyrius ÷ Rust) |
+|---|---|---|---|
+| psychophysics | 21,679 | 24 / 24 | 5 (4.7–23.1×) |
+| learning | 11,269 | 18 / 18 | 3 (7.6–11.1×) |
+| decision | 8,510 | 24 / 24 | 3 (3.6–11.7×) |
+| irt | 22,759 | 23 / 23 | 5 (6.6–10.7×) |
+| bridge | 7,217 | 19 / 20 (1 retired, D3) | 2 (2.7–9.9×) |
+
+The corpus is 111,233 rows ok and 458 accepted (ADR 0002 rows 8 and 16) on ELF, `--bounds`, PE and aarch64. The ledger
+carries 120 of 422 Rust tests and surface parity maps 74 items.
+
+What M2 changed for every later milestone:
+- **Shared generators:** each module's enums, tables, structs and their JSON rows come from shared generators
+  (`emit/datafile.py`, `enumrows.py`, `structrows.py`, `model.py`).
+- **Model 2:** each part's was written by a separate agent from the Rust source alone. Across 71,434 rows in five
+  modules it found no misreading by model 1, and two thin spots in a grid.
+- **Class B:** gated at 0 ulp.
+- **The row loop:** it keeps signed zeros.
+- **The validators:** inlined.
+
+P7's 2.1 candidates are in the roadmap: the log forms near a zero result, the Ebbinghaus exp, the decision sums, the
+weighting function's EPSILON shortcut, and IRT information's tails.

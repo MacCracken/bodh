@@ -1,0 +1,219 @@
+# bridge.tcyr — Rust 1.1.0's src/bridge.rs tests, carried over (port plan M2 part 5), and the port's own checks of what
+# Cyrius adds: the tuple results' `out` (ADR 0002 row 3), a usize past 2^63 read as Rust's (row 19), and EffectSize's
+# documents. 1.1.0's `test_correlation_to_determination` is retired with the function it tests (plan D3, ADR 0002 row
+# 12; scripts/rust_test_ledger.py).
+#
+# Each 1.1.0 test is a group named `bridge::<its Rust name>`, with its own reference values and tolerances. The golden
+# rows (tests/golden/bridge.tsv) pin every result's bits.
+
+include "tests/lib.cyr"
+include "tests/ulp.cyr"
+
+# 1 if |a - b| < tol.
+#must_use
+fn _t_close(a: f64, b: f64, tol: f64): i64 {
+    var d: f64 = a - b;
+    var ad: f64 = f64_abs(d);
+    if (ad < tol) { return 1; }
+    return 0;
+}
+
+# The f64 with the given bits.
+#must_use
+fn _t_f(bits): f64 {
+    var x: f64 = 0.0;
+    store64(&x, bits);
+    return x;
+}
+
+# correlation_effect_size(r): 1 when it gives r² within 1e-15 of r · r and the category `want`.
+#must_use
+fn _t_effect(r: f64, want): i64 {
+    var out[16];
+    if (bdh_correlation_effect_size(r, &out) != BDH_ERR_NONE) { return 0; }
+    var sq: f64 = load64(&out);
+    var rr: f64 = r * r;
+    if (_t_close(sq, rr, 0.000000000000001) == 0) { return 0; }
+    if (load64(&out + 8) != want) { return 0; }
+    return 1;
+}
+
+# 1 when an EffectSize survives its JSON text: written, read back, the same member.
+#must_use
+fn _t_effect_roundtrip(m, sb): i64 {
+    store64(sb + 8, 0);
+    if (bdh_effect_size_to_json(m, sb) != BDH_ERR_NONE) { return 0; }
+    var t, v = bdh_effect_size_from_json(load64(sb), load64(sb + 8));
+    if (is_ok(t) == 1 && v == m) { return 1; }
+    return 0;
+}
+
+# Runs 1.1.0's bridge.rs tests on the port.
+fn main(): i64 {
+    alloc_init();
+    var t10: f64 = 0.0000000001;
+    var t12: f64 = 0.000000000001;
+    var nan: f64 = _BDH_F64_NAN;
+    var inf: f64 = _BDH_F64_INFINITY;
+    var maxf: f64 = _BDH_F64_MAX;
+    var umax = 0 - 1;                                   # usize::MAX, the word with every bit set
+    var bad = BDH_ERR_INVALID_PARAMETER;
+
+    test_group("bridge::test_t_to_d_prime");
+    var d1: f64 = bdh_t_statistic_to_d_prime(2.0, 100);
+    assert(_t_close(d1, 0.2, t10) == 1, "t = 2, n = 100: 2 / 10 = 0.2");
+
+    test_group("bridge::test_t_to_d_prime_zero_n");
+    var d2: f64 = bdh_t_statistic_to_d_prime(2.0, 0);
+    assert(_t_close(d2, 0.0, t10) == 1, "n = 0: 0");
+
+    test_group("bridge::test_t_to_cohens_d");
+    var c1: f64 = bdh_t_statistic_to_cohens_d(3.0, 30, 30);
+    assert(_t_close(c1, 0.7745966692414833, t12) == 1, "t = 3, n1 = n2 = 30: 3 · √(2/30)");
+
+    test_group("bridge::test_t_to_cohens_d_unequal_groups");
+    var c2: f64 = bdh_t_statistic_to_cohens_d(3.0, 10, 90);
+    assert(_t_close(c2, 1.0, t12) == 1, "t = 3, n = 10 vs 90: exactly 1 (2t/√df gave 0.606)");
+
+    test_group("bridge::test_t_to_cohens_d_degenerate_and_overflow");
+    var c3: f64 = bdh_t_statistic_to_cohens_d(3.0, 0, 50);
+    var c4: f64 = bdh_t_statistic_to_cohens_d(3.0, 1, 1);
+    assert(c3 == 0.0, "an empty group: 0");
+    assert(c4 == 0.0, "two observations, no df: 0");
+    var c5: f64 = bdh_t_statistic_to_cohens_d(1.0, umax, 1);
+    assert(_t_close(c5, 1.0, 0.000000001) == 1, "usize::MAX and 1: n1 + n2 saturates, d ≈ 1");
+
+    test_group("bridge::test_variance_explained_clamps");
+    var v1: f64 = bdh_variance_explained_to_reliability(0.85);
+    var v2: f64 = bdh_variance_explained_to_reliability(1.5);
+    var v3: f64 = bdh_variance_explained_to_reliability(-0.1);
+    assert(_t_close(v1, 0.85, t10) == 1, "0.85 stays");
+    assert(_t_close(v2, 1.0, t10) == 1, "1.5 clamps to 1");
+    assert(_t_close(v3, 0.0, t10) == 1, "−0.1 clamps to 0");
+
+    test_group("bridge::test_correlation_effect_size");
+    assert(_t_effect(0.05, BDH_EFFECT_SIZE_NEGLIGIBLE) == 1, "r = 0.05: Negligible");
+    assert(_t_effect(0.1, BDH_EFFECT_SIZE_SMALL) == 1, "r = 0.1: Small");
+    assert(_t_effect(-0.29, BDH_EFFECT_SIZE_SMALL) == 1, "r = −0.29: Small");
+    assert(_t_effect(0.3, BDH_EFFECT_SIZE_MEDIUM) == 1, "r = 0.3: Medium");
+    assert(_t_effect(0.5, BDH_EFFECT_SIZE_LARGE) == 1, "r = 0.5: Large");
+    assert(_t_effect(-1.0, BDH_EFFECT_SIZE_LARGE) == 1, "r = −1: Large");
+    var out[16];
+    assert_eq(bdh_correlation_effect_size(1.5, &out), bad, "r = 1.5: InvalidParameter");
+    assert_eq(bdh_correlation_effect_size(nan, &out), bad, "r = NaN: InvalidParameter");
+
+    test_group("bridge::test_effect_size_serde_roundtrip");
+    var sb = str_builder_new();
+    var all = 1;
+    for (var m = 0; m < _BDH_EFFECT_SIZE_COUNT; m = m + 1) {
+        if (_t_effect_roundtrip(m, sb) == 0) { all = 0; }
+    }
+    assert(all == 1, "every EffectSize survives to_string and from_str");
+
+    test_group("bridge::test_loglog_to_learning_rate");
+    var ln10: f64 = _bdh_cr_ln(10.0);
+    assert_eq(bdh_loglog_regression_to_learning_rate(ln10, -0.3, &out), BDH_ERR_NONE, "fills out");
+    var la: f64 = load64(&out);
+    var lb: f64 = load64(&out + 8);
+    assert(_t_close(la, 10.0, 0.000001) == 1, "intercept ln 10: a = 10");
+    assert(_t_close(lb, 0.3, t10) == 1, "slope −0.3: b = 0.3");
+
+    test_group("bridge::test_smoothing_to_stability");
+    var s1: f64 = bdh_smoothing_alpha_to_stability(0.1);
+    var s2: f64 = bdh_smoothing_alpha_to_stability(0.5);
+    var s3: f64 = bdh_smoothing_alpha_to_stability(1.0);
+    var s4: f64 = bdh_smoothing_alpha_to_stability(2.0);
+    var s5: f64 = bdh_smoothing_alpha_to_stability(nan);
+    assert(_t_close(s1, 9.491221581029905, t12) == 1, "α = 0.1: −1 / ln 0.9");
+    assert(_t_close(s2, 1.4426950408889634, t12) == 1, "α = 0.5: log2 e");
+    assert(s3 == 0.0, "α = 1: 0");
+    assert(s4 == 0.0, "α = 2: 0");
+    assert(s5 != s5, "α = NaN: NaN");
+    var tiny_a: f64 = _t_f(0x3EB0C6F7A0B5ED8D);      # 1e-6
+    var s6: f64 = bdh_smoothing_alpha_to_stability(tiny_a);
+    assert(_t_close(s6, 999999.5, 0.001) == 1, "small α: 1/α − 1/2");
+
+    test_group("bridge::test_smoothing_to_stability_zero");
+    var s7: f64 = bdh_smoothing_alpha_to_stability(0.0);
+    assert(s7 == maxf, "α = 0: f64::MAX");
+
+    test_group("bridge::test_posterior_to_odds");
+    var o1: f64 = bdh_posterior_to_odds(0.75);
+    assert(_t_close(o1, 3.0, t10) == 1, "p = 0.75: odds 3");
+
+    test_group("bridge::test_posterior_to_odds_extremes");
+    var o2: f64 = bdh_posterior_to_odds(0.0);
+    var o3: f64 = bdh_posterior_to_odds(1.0);
+    assert(_t_close(o2, 0.0, t10) == 1, "p = 0: 0");
+    assert(o3 == maxf, "p = 1: f64::MAX");
+
+    test_group("bridge::test_logistic_coeff_to_odds_ratio");
+    var e1: f64 = bdh_logistic_coeff_to_odds_ratio(0.0);
+    var ln2: f64 = _bdh_cr_ln(2.0);
+    var e2: f64 = bdh_logistic_coeff_to_odds_ratio(ln2);
+    assert(_t_close(e1, 1.0, t10) == 1, "β = 0: OR 1");
+    assert(_t_close(e2, 2.0, t10) == 1, "β = ln 2: OR 2");
+
+    test_group("bridge::test_variance_to_arousal");
+    var a1: f64 = bdh_variance_to_arousal(5.0, 10.0);
+    var a2: f64 = bdh_variance_to_arousal(20.0, 10.0);
+    assert(_t_close(a1, 0.5, t10) == 1, "5 / 10 = 0.5");
+    assert(_t_close(a2, 1.0, t10) == 1, "20 / 10 clamps to 1");
+
+    test_group("bridge::test_z_score_to_valence");
+    var z0: f64 = bdh_z_score_to_valence(0.0);
+    var z3: f64 = bdh_z_score_to_valence(3.0);
+    var zm: f64 = bdh_z_score_to_valence(-3.0);
+    assert(_t_close(z0, 0.0, t10) == 1, "z = 0: 0");
+    assert(z3 > 0.9, "z = 3: strongly positive");
+    assert(zm < -0.9, "z = −3: strongly negative");
+
+    test_group("bridge::test_f_to_eta_squared");
+    var h1: f64 = bdh_f_statistic_to_eta_squared(5.0, 2, 27);
+    var want: f64 = 10.0 / 37.0;
+    assert(_t_close(h1, want, t10) == 1, "F = 5, df 2 and 27: 10/37");
+
+    test_group("bridge::test_f_to_eta_squared_infinite_and_nan");
+    var h2: f64 = bdh_f_statistic_to_eta_squared(inf, 2, 30);
+    var h3: f64 = bdh_f_statistic_to_eta_squared(nan, 2, 30);
+    var h4: f64 = bdh_variance_to_arousal(nan, 1.0);
+    assert(h2 == 1.0, "F = +∞: 1");
+    assert(h3 == 0.0, "F = NaN: 0");
+    assert(_t_close(h4, 0.0, 0.000000000000001) == 1, "variance_to_arousal(NaN): 0");
+
+    test_group("bridge::test_f_to_eta_squared_zero");
+    var h5: f64 = bdh_f_statistic_to_eta_squared(0.0, 2, 27);
+    assert(_t_close(h5, 0.0, t10) == 1, "F = 0: 0");
+
+    # ── the port's own checks ──
+
+    test_group("bridge: the tuple results' out (ADR 0002 row 3)");
+    assert_eq(bdh_correlation_effect_size(0.5, 0), bad, "correlation_effect_size with a null out");
+    assert_eq(bdh_loglog_regression_to_learning_rate(1.0, 1.0, 0), bad, "loglog_regression with a null out");
+    var keep[16];
+    memcpy(&keep, &out, 16);
+    assert_eq(bdh_correlation_effect_size(2.0, &out), bad, "|r| > 1 refuses");
+    assert(memeq(&keep, &out, 16) == 1, "and leaves out untouched");
+
+    test_group("bridge: a usize at or past 2^63 is Rust's count (ADR 0002 row 19)");
+    var big: f64 = bdh_t_statistic_to_d_prime(1.0, umax);
+    assert(big > 0.0 && big < 0.0000000003, "n = 2^64 − 1: 1 / √(2^64), not a refusal");
+    var eh: f64 = bdh_f_statistic_to_eta_squared(1.0, umax, 1);
+    assert(eh == 1.0, "df_between = 2^64 − 1: η² rounds to 1");
+
+    test_group("bridge: EffectSize documents");
+    var r1, r2 = bdh_effect_size_from_json("{\"Medium\":null}", 15);
+    assert(is_ok(r1) == 1 && r2 == BDH_EFFECT_SIZE_MEDIUM, "{\"Medium\":null}");
+    var r3, r4 = bdh_effect_size_from_json("3", 1);
+    assert(is_ok(r3) == 0 && r4 == BDH_ERR_DESERIALIZE, "a variant index refuses");
+    assert(bdh_effect_size_name(4) == 0, "name(4) is no member (ADR 0002 row 17)");
+    assert_eq(bdh_effect_size_to_json(4, sb), bad, "to_json(4) refuses");
+    assert(BDH_EFFECT_SIZE_NEGLIGIBLE < BDH_EFFECT_SIZE_LARGE, "Ord is the declaration order");
+    assert_eq(_bdh_scratch_claimed(), 0, "no work-table slot left claimed");
+
+    return assert_summary();
+}
+
+var exit_code = main();
+if (exit_code > 0) { exit_code = 1; }
+sys_exit_group(exit_code);

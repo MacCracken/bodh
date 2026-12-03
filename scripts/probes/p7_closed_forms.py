@@ -10,7 +10,7 @@ worse than a few ulp is a 2.1 candidate.
 
     python3 -I -B scripts/probes/p7_closed_forms.py [module ...]     # default: every module listed below
 
-M2 part 1: psychophysics; part 2: learning; part 3: decision; part 4: irt. Each later part adds its module's truths."""
+M2 part 1: psychophysics; part 2: learning; part 3: decision; part 4: irt; part 5: bridge. Each later part adds its module's truths."""
 import ctypes
 import math
 import struct
@@ -21,7 +21,8 @@ sys.dont_write_bytecode = True
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts" / "golden"))
 import mpfr_ref  # noqa: E402
-from emit import m_decision as DEC  # noqa: E402  (the models: 1.1.0's order, MPFR primitives)
+from emit import m_bridge as BRG  # noqa: E402  (the models: 1.1.0's order, MPFR primitives)
+from emit import m_decision as DEC  # noqa: E402
 from emit import m_irt as IRT  # noqa: E402
 from emit import m_learning as LRN  # noqa: E402
 from emit import m_psychophysics as PSY  # noqa: E402
@@ -43,6 +44,8 @@ for name, args in (("log", [_P, _P, ctypes.c_int]), ("exp", [_P, _P, ctypes.c_in
                                                                                ctypes.c_int])):
     getattr(_m, "mpfr_" + name).argtypes = args
 _m.mpfr_sgn.argtypes = [_P]
+_m.mpfr_set_si.argtypes = [_P, ctypes.c_long, ctypes.c_int]
+_m.mpfr_log1p.argtypes = [_P, _P, ctypes.c_int]
 _m.mpfr_set.argtypes = [_P, _P, ctypes.c_int]
 _m.mpfr_sqrt.argtypes = [_P, _P, ctypes.c_int]
 _m.mpfr_clear.argtypes = [_P]
@@ -256,6 +259,46 @@ def t_se(x):                                     # 1 / √x
     W.op("div", 0, 0, 1)
 
 
+SKIP = object()          # a truth function returns it for an input 1.1.0 guards with a fixed value (no formula to measure)
+
+
+def t_d_prime(t, n):                             # t / √n
+    if n == 0:
+        return SKIP
+    W.d(1, t); W.u(2, n); _m.mpfr_sqrt(B(_REGS[2]), B(_REGS[2]), R); W.op("div", 0, 1, 2)
+
+
+def t_cohens_d(t, n1, n2):                       # t · √(1/n1 + 1/n2)
+    if n1 == 0 or n2 == 0 or n1 + n2 < 3:
+        return SKIP
+    _m.mpfr_set_ui(B(_REGS[3]), 1, R)
+    W.u(1, n1); W.op("div", 1, 3, 1)
+    W.u(2, n2); W.op("div", 2, 3, 2)
+    W.op("add", 1, 1, 2); _m.mpfr_sqrt(B(_REGS[1]), B(_REGS[1]), R)
+    W.d(2, t); W.op("mul", 0, 1, 2)
+
+
+def t_smoothing(a):                              # −1 / ln(1 − α), ln(1 − α) as MPFR's log1p(−α)
+    if not 0.0 < a < 1.0:
+        return SKIP
+    W.d(1, a); W.op("neg", 1, 1); _m.mpfr_log1p(B(_REGS[1]), B(_REGS[1]), R)
+    _m.mpfr_set_si(B(_REGS[2]), -1, R); W.op("div", 0, 2, 1)
+
+
+def t_odds(p):                                   # p / (1 − p)
+    if not 0.0 < p < 1.0:
+        return SKIP
+    _m.mpfr_set_ui(B(_REGS[1]), 1, R)
+    W.d(2, p); W.op("sub", 1, 1, 2); W.op("div", 0, 2, 1)
+
+
+def t_eta(fv, dfb, dfw):                         # F·df_b / (F·df_b + df_w)
+    if dfb == 0 or dfw == 0 or not 0.0 < fv < math.inf:
+        return SKIP
+    W.d(1, fv); W.u(2, dfb); W.op("mul", 1, 1, 2)
+    W.u(3, dfw); W.op("add", 3, 3, 1); W.op("div", 0, 1, 3)
+
+
 W = Wide()
 
 
@@ -375,7 +418,8 @@ def measure(name, cases, models=None):
                     continue
                 if not math.isfinite(y):
                     continue
-            truth(*args)
+            if truth(*args) is SKIP:
+                continue
             err, t = W.ulps(0, y)
             if err is None:
                 zero_truth += (t == 0.0 and y != 0.0)
@@ -523,7 +567,42 @@ def irt():
     report("item_information_2pl", "θ − b from −20 to 30", errs, zt)
 
 
-MODULES = {"psychophysics": psychophysics, "learning": learning, "decision": decision, "irt": irt}
+MODEL_BRIDGE = {
+    "t_statistic_to_d_prime": (BRG.t_statistic_to_d_prime, t_d_prime),
+    "t_statistic_to_cohens_d": (BRG.t_statistic_to_cohens_d, t_cohens_d),
+    "smoothing_alpha_to_stability": (BRG.smoothing_alpha_to_stability, t_smoothing),
+    "posterior_to_odds": (BRG.posterior_to_odds, t_odds),
+    "f_statistic_to_eta_squared": (BRG.f_statistic_to_eta_squared, t_eta),
+}
+
+
+def bridge():
+    """The composite bridges; exp (logistic_coeff_to_odds_ratio, loglog_regression's a), tanh and the clamps are one
+    correctly rounded primitive or exact."""
+    import random
+    g = random.Random(0x70C5)
+    n = 20000
+    study = {
+        "t_statistic_to_d_prime": [((g.uniform(-10.0, 10.0), g.randint(1, 10000)), None) for _ in range(n)],
+        "t_statistic_to_cohens_d": [((g.uniform(-6.0, 6.0), g.randint(1, 500), g.randint(1, 500)), None)
+                                    for _ in range(n)],
+        "smoothing_alpha_to_stability": [((g.random(),), None) for _ in range(n)],
+        "posterior_to_odds": [((g.random(),), None) for _ in range(n)],
+        "f_statistic_to_eta_squared": [((g.uniform(0.0, 20.0), g.randint(1, 10), g.randint(1, 200)), None)
+                                       for _ in range(n)],
+    }
+    rows = golden("bridge")
+    for name in MODEL_BRIDGE:
+        errs, zt = measure(name, study[name], MODEL_BRIDGE)
+        report(name, "a study's range", errs, zt)
+        errs, zt = measure(name, rows.get(name, []), MODEL_BRIDGE)
+        report(name, "golden rows (full range)", errs, zt)
+    near = [((1.0 - 2.0 ** -k,), None) for k in range(1, 54)]
+    errs, zt = measure("posterior_to_odds", near, MODEL_BRIDGE)
+    report("posterior_to_odds", "p = 1 − 2^-k (sweep)", errs, zt)
+
+
+MODULES = {"psychophysics": psychophysics, "learning": learning, "decision": decision, "irt": irt, "bridge": bridge}
 
 
 def main(argv):

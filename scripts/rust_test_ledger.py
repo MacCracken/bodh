@@ -22,7 +22,7 @@ RUST = ROOT / "rust-old"
 OUT = ROOT / "docs" / "development" / "rust-test-ledger.md"
 
 # The modules whose tests must be accounted for now; a milestone part adds its modules here.
-PORTED = ["error", "math", "psychophysics", "learning", "decision", "irt"]
+PORTED = ["error", "math", "psychophysics", "learning", "decision", "irt", "bridge"]
 # Every module's milestone (port plan §4.1).
 MILESTONE = {
     "error": "M1", "math": "M1", "lib": "M6",
@@ -32,7 +32,10 @@ MILESTONE = {
     "emotion": "M5", "stress": "M5", "motivation": "M5", "social": "M5", "development": "M5",
     "integration": "M6",
 }
-RETIRED = {}
+RETIRED = {
+    "bridge::test_correlation_to_determination": "plan D3, ADR 0002 row 12: correlation_to_determination is not carried; "
+                                                 "test_correlation_effect_size checks r² and the category",
+}
 DEFERRED = {}
 
 TEST = re.compile(r"#\[test\]\s*(?:#\[[^\]]*\]\s*)*fn\s+(\w+)")

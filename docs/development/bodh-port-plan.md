@@ -25,8 +25,8 @@
 > math check, [`port-parity.md`](port-parity.md) §0–2), and **part 3** (steps 8–10: `scripts/gates.sh` on three
 > targets, the correctly rounded primitives vendored and verified, the probes, the upstream drafts). **M0 is
 > complete.** **M1 is complete** (parts 1, 2, 3a and 3b: the error codes and validators, the Rust f64 surface, the
-> work-table pool, and serde_json's JSON written and read, [`state.md`](state.md)). **M2 parts 1–4 are done**
-> (psychophysics, learning, decision and irt, [`port-parity.md`](port-parity.md) §5a–5d); next is part 5, bridge.
+> work-table pool, and serde_json's JSON written and read, [`state.md`](state.md)). **M2 is complete** (psychophysics,
+> learning, decision, irt and bridge, [`port-parity.md`](port-parity.md) §5); next is M3 (cognition, memory, attention).
 
 | Thing | Value | Source |
 |---|---|---|
@@ -297,7 +297,7 @@ the bound (tanmatra's rule). These are the 1.1.0 tests' sources, carried and wid
 | M2 | `learning.rs` | 76 | 6 | 18 | exp, powf, powi | `src/learning_data.cyr` (generated), `src/learning.cyr` ✅ |
 | M2 | `decision.rs` | 95 | 6 | 24 | powf | `src/decision.cyr` ✅ |
 | M2 | `irt.rs` | 107 | 9 | 23 | exp, sqrt | `src/irt.cyr` ✅ |
-| M2 | `bridge.rs` | 128 | 11 (D3) | 20 | exp, ln_1p, sqrt, tanh | `src/bridge.cyr` |
+| M2 | `bridge.rs` | 128 | 11 (D3) | 20 | exp, ln_1p, sqrt, tanh | `src/bridge_data.cyr` (generated), `src/bridge.cyr` ✅ |
 | M3 | `cognition.rs` | 129 | 8 | 27 | exp | `src/cognition.cyr` |
 | M3 | `memory.rs` | 175 | 10 | 33 | exp, ln, powf | `src/memory.cyr` |
 | M3 | `attention.rs` | 138 | 7 | 26 | exp, powi(·, 2) | `src/attention.cyr` |
@@ -631,7 +631,7 @@ struct calls, and `f64_parse` dropping exponent digits.
 |---|---|---|---|---|---|
 | M0 Freeze, scaffold, oracle, probes | ✅ done 2026-12-02 (parts 1–3: steps 0–10; `scripts/gates.sh` green in 127 s) | constants 60, math 21,303: all 21,363 ok on ELF, `--bounds`, PE and aarch64, class C at 0 ulp on `src/crmath.cyr`; `cr_verify.py` 7,748,227 arguments per target, 0 mismatches | — | Rust column recorded: 48 rows on 1.1.0's sources (`rust-old/bench-history.csv`, `8a18564`) | D1–D13 accepted (ADR 0001); ADRs 0002–0004 written; the run was under load, so the record takes the faster of two runs of the same sources (`state.md`) |
 | M1 Foundation | ✅ done 2026-12-02: parts 1 (errors, validators, the f64 surface), 2 (the work-table pool), 3a (JSON writers) and 3b (JSON readers) | error 1,638 and json 17,256 (A; 9,831 documents read); corpus 40,248 ok and 9 accepted (ADR 0002 row 16) on three targets | 12 of 12 | Cyrius-only: the primitives 46–138 ns; JSON writes 0.09–4.4 µs, reads 0.52–4.0 µs | `scripts/rust_test_ledger.py`, `scripts/surface_parity.py` in the gates; the readers fuzzed (`tests/bodh.fcyr`) |
-| M2 Closed forms | 🟡 parts 1–4 of 5 done 2026-12-02 (psychophysics, learning, decision, irt) | psychophysics 21,679, learning 11,269, decision 8,510 and irt 22,759 (C, B, A), from two models, the second written by a separate agent per part; corpus 104,016 ok and 458 accepted (ADR 0002 rows 8 and 16) on three targets | 89 of 109 | 16 twins, 3.6–23.1× Rust (`docs/benchmarks-rust-v-cyrius.md`); the validators inlined (rescorla_wagner 47 → 22 ns) | enums, structs, tables and their rows shared (`emit/datafile.py`, `emit/enumrows.py`, `emit/structrows.py`, `emit/model.py`); the first struct (ItemParameters); class B gated at 0 ulp (§6); model 1's dedupe fixed to keep signed zeros; P7 for the closed forms (`scripts/probes/p7_closed_forms.py`): the log forms near a zero result, the Ebbinghaus curve, the decision sums and IRT information's tails are 2.1 candidates |
+| M2 Closed forms | ✅ done 2026-12-02: parts 1–5 (psychophysics, learning, decision, irt, bridge) | psychophysics 21,679, learning 11,269, decision 8,510, irt 22,759, bridge 7,217 (C, B, A), from two models, the second written by a separate agent per part; corpus 111,233 ok and 458 accepted (ADR 0002 rows 8 and 16) on three targets | 108 of 109 (1 retired, D3) | 18 twins, 2.7–23.1× Rust (`docs/benchmarks-rust-v-cyrius.md`); the validators inlined (rescorla_wagner 47 → 22 ns) | enums, structs, tables and their rows shared (`emit/datafile.py`, `enumrows.py`, `structrows.py`, `model.py`); the first struct (ItemParameters); class B gated at 0 ulp (§6); signed zeros kept in the grids; ADR 0002 rows 17–19; P7 for the closed forms (`scripts/probes/p7_closed_forms.py`, `port-parity.md` §5): 2.1 candidates in the roadmap |
 | M3 Cognition and memory | ⬜ planned | — | 86 | — | |
 | M4 Inference and measurement | ⬜ planned | — | 67 | — | |
 | M5 Affect, motivation, social | ⬜ planned | — | 116 | — | |

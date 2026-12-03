@@ -133,6 +133,18 @@ functional spec, frozen in `rust-old/`; the oracle is Python with MPFR, and no R
     included. The fuzz harness reads ItemParameters.
   - **P7:** the item information functions lose up to 1.1·10⁷ ulp where P nears 1. They take 1 − P from the rounded P,
     which is 1.1.0's formula and a 2.1 candidate in the roadmap.
+- M2 part 5: bridge. **M2 is complete.**
+  - **Module:** `src/bridge.cyr` ports 10 of the 11 bridges; `correlation_to_determination` is not carried (plan D3,
+    ADR 0002 row 12). `src/bridge_data.cyr` holds `BdhEffectSize`, generated, and its JSON codec is in
+    `src/bridge.cyr`.
+  - **Shapes:** `correlation_effect_size` and `loglog_regression_to_learning_rate` fill a caller's `out`.
+  - **New divergence row:** the three infallible bridges with a usize read it as the u64 Rust holds, keeping their
+    bare f64 ([ADR 0002](docs/adr/0002-port-api-divergences.md) row 19).
+  - **Golden rows:** `bridge.tsv`, 7,217 rows, and model 2 agrees on every one. The corpus is 111,233 rows ok and 458
+    accepted on three targets.
+  - **Tests:** 19 of bridge.rs's 20 tests are carried in `tests/bridge.tcyr`, and its deprecated function's test is
+    retired. The fuzz harness reads EffectSize.
+  - **P7:** every composite bridge is within 2 ulp of its formula.
 
 ### Fixed
 
