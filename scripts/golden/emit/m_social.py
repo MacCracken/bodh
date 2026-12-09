@@ -11,9 +11,9 @@ Rows, each fn with one class (port plan §6):
 - `social::social_comparison_shift` f:self f:other e:ComparisonDirection → f: or E: (B);
 - `social::CovariationInfo::to_json` / `::from_json` (A, emit/structrows.py), `social::AttributionType` and
   `social::ComparisonDirection` `to_json` / `from_json` (A, emit/enumrows.py).
-A usize at or past 2⁶³ keeps 1.1.0's value, noted ADR 0002 row 8 (the port refuses it before any work). bhava 2.0.0's
-`attribution_type` call (port plan §2 item 8) is noted `bhava: attribution_type`: its three scores clamped to [0, 1]
-into kelley_attribution.
+A usize at or past 2⁶³ keeps 1.1.0's value, noted ADR 0002 row 8 (the port refuses it before any work). bhava's
+`attribution_type` call (port plan §2 item 8; 2.0.0's, unchanged in 2.1.0) is noted `bhava: attribution_type`: its
+three scores clamped to [0, 1] into kelley_attribution.
 The grid: 1.1.0's own test cases and bench inputs; each argument's edges with the others typical, and crosses of the
 counts with k or the exponent (exp and pow at their underflow and at n = 0, 1, 2⁵³, 2⁶³ − 1); the [0, 1] and (0, 1]
 ranges at their ends; kelley_attribution and the comparison's direction checks at 0.5 and at equal abilities from both

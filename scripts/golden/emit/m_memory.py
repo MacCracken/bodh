@@ -17,7 +17,11 @@ Rows, each fn with one class (port plan §6):
   `memory::ProcessingLevel::to_json` / `::from_json` (A, emit/enumrows.py).
 The grid: every argument over the 16 edges, 1.1.0's own test cases, the branch points ±1 ulp (base_level_activation's
 direct sum at MIN_POSITIVE and at overflow, where it falls back to log-sum-exp; exp's saturation in the retrieval
-functions; the clamps' and the similarity range's ends), and seeded calls; lists run from empty to 64 items."""
+functions; the clamps' and the similarity range's ends), and seeded calls; lists run from empty to 64 items. And bhava
+2.1.0's calls (port plan §2 item 8), each row noted `bhava: <its fn>`: base_level_activation as bhava calls it, ages in
+seconds and decay 0.5 passed through untouched (its doc example, tests and bench, then seeded histories), and
+retrieval_probability with noise 0.4 and finite inputs (bhava answers a non-finite one itself). They come first, from
+their own seed, so the grid's seeded rows are unchanged."""
 import math
 
 import mpfr_ref
@@ -187,6 +191,26 @@ def retrieval_grid(r, latency):
     return g
 
 
+# ── bhava 2.1.0's calls (port plan §2 item 8) ──
+
+BHAVA_BASE = "bhava: base_level_activation"
+BHAVA_RETRIEVAL = "bhava: retrieval_probability"
+
+
+def bhava_rows():
+    """(base_level_activation's, retrieval_probability's) argument tuples as bhava 2.1.0 makes them: its
+    psychology.rs doc examples, tests and bench (`[1, 5, 20, 100, 500]` at 0.5), then seeded calls of the same shape."""
+    r = Rng(0xB4A7_A210)
+    base = [((1.0, 5.0, 20.0, 100.0, 500.0), 0.5), ((10.0, 100.0, 1000.0), 0.5), ((1.0, 10.0), 0.5),
+            ((100.0, 1000.0), 0.5), ((), 0.5)]
+    for _ in range(60):
+        base.append((tuple(r.log_uniform(0.0, 5.0) for _ in range(r.int(1, 12))), 0.5))
+    retrieval = [(1.0, 0.5, 0.4), (2.0, 0.5, 0.4), (-2.0, 0.5, 0.4)]
+    for _ in range(60):
+        retrieval.append((r.uniform(-3.0, 3.0), r.uniform(-1.0, 1.0), 0.4))
+    return base, retrieval
+
+
 SIMS = [0.0, -0.0, -1.0, prv(-1.0), nxt(-1.0), -0.5, TINY, -TINY, 0.5, NAN, INF, -INF, MIN_POSITIVE, -MIN_POSITIVE]
 
 
@@ -254,11 +278,14 @@ def emit():
         return [f(x) for x in args]
 
     r = Rng(0x3E30_0002)
-    model.rows(m, "memory::base_level_activation", "C", base_level_activation, base_level_grid(r),
-               lambda a: [v(len(a[0]))] + [f(x) for x in a[0]] + [f(a[1])])
+    bh_base, bh_retrieval = bhava_rows()
+    model.rows(m, "memory::base_level_activation", "C", base_level_activation, bh_base + base_level_grid(r),
+               lambda a: [v(len(a[0]))] + [f(x) for x in a[0]] + [f(a[1])],
+               lambda a: BHAVA_BASE if a in bh_base else None)
     model.rows(m, "memory::spreading_activation", "B", spreading_activation, spreading_grid(r),
                lambda a: [f(a[0]), v(len(a[1]))] + [f(x) for pr in a[1] for x in pr])
-    model.rows(m, "memory::retrieval_probability", "C", retrieval_probability, retrieval_grid(r, False), fl)
+    model.rows(m, "memory::retrieval_probability", "C", retrieval_probability, bh_retrieval + retrieval_grid(r, False),
+               fl, lambda a: BHAVA_RETRIEVAL if a in bh_retrieval else None)
     model.rows(m, "memory::retrieval_latency", "C", retrieval_latency, retrieval_grid(r, True), fl)
     model.rows(m, "memory::partial_matching", "B", lambda *prs: partial_matching(prs), partial_grid(r),
                lambda a: [v(len(a))] + [f(x) for pr in a for x in pr])

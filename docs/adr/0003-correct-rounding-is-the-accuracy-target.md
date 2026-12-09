@@ -1,7 +1,22 @@
 # 0003 — Correct rounding is the accuracy target
 
-**Status**: Accepted; amended 2026-12-02 (M0 part 3, below)
+**Status**: Accepted; amended 2026-12-02 (M0 part 3) and 2026-12-08 (2.0.2), below
 **Date**: 2026-12-02 (plan decisions D4 and D5)
+
+**Amendment, 2026-12-08 (2.0.2):**
+- The vendored set moves to kimiya 2.0.2, pramana 2.0.2 and ushma 2.0.1, together. kimiya 2.0.2's tables are `const`
+  string literals, copied byte for byte with only the name renamed, so a program holding another library's copy
+  stores the bytes once. Every vendored NaN branch quiets a signaling NaN, kimiya's, pramana's and ushma's alike. A
+  const has no address, so pramana and ushma dropped their `&` reads at their sources. `scripts/vendor_crmath.py`
+  gathers `const` items, refuses any copied `&` read of a const table and any ushma copy that differs from kimiya's
+  text, and patches no sibling's code. Every non-NaN result keeps its bits.
+- bodh has one correctly rounded function of its own, beside the vendored ones: `_bdh_cr_rsqrt`, t^(-1/2) for a
+  positive finite t (`src/mathx.cyr`), base_level_activation's term at decay 0.5. It is algebraic, not transcendental:
+  a candidate RN(1/RN(√u)), a filter on the residual 1 − y²u from error-free products, and an exact integer test of
+  the neighbouring midpoints where the filter can't decide. Its comment carries the argument. A correctly rounded
+  value is unique, so it gives `_bdh_cr_pow(t, -0.5)`'s bits for every such t. `cr_verify.py` checks it against MPFR
+  and against that pow on three targets (`rsqrt`), and `tests/mathx.tcyr` checks its integer product over the whole
+  domain.
 
 **Amendment, 2026-12-02 (M0 part 3):**
 - The vendored primitives are generated, not hand-merged. `scripts/vendor_crmath.py` writes `src/crmath.cyr` and

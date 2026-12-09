@@ -40,7 +40,7 @@
 | Rust's math | Through `src/math.rs`: std intrinsics (glibc) by default, `libm` without `std`. **exp** 14 call sites, **ln** 12, **powf** 11, **sqrt** 10, **powi** 5 (four are `powi(x, 2)`), **log2** 3, **tanh** 1, **ln_1p** 1, **atan2** 1. Rust f64 semantics that matter: `clamp` 24, `is_finite` 17, `max` 7, `abs` 6, `is_nan` 5, `sum` 4, `is_normal` 4, `min` 3, `clamp01` 2, `as f64` 31, `saturating_add` 2, one stable `sort_by`. **f32 arithmetic** in `psychometrics` and an f32 field in `cognition` | `grep` of non-test `src/` |
 | Cyrius toolchain | **6.7.18** (installed, current) | `cyrius --version` |
 | Correctly rounded primitives already written | exp, ln, pow, atan2: kimiya's two-phase set, also in pramana `src/crmath.cyr` and ushma `src/mathx.cyr`. log1p, log2: pramana `src/crmath_ext.cyr`. tanh: ushma `src/mathx.cyr`. sqrt: the builtin `f64_sqrt`, correctly rounded by IEEE 754. ganita 1.2.15 has no correctly rounded tier (open issue, six consumers) | sibling repos |
-| Dependents | **bhava 2.0.0**, Rust: `bodh = { version = "1", optional = true, default-features = false }`; it names 16 bodh items, 8 of them in `emotion`. **agnosai 2.6.1** is Cyrius but does not depend on bodh today. kiran and joshua have no local repo. **No Cyrius consumer yet** | `~/Repos/*/Cargo.toml`, `cyrius.cyml` |
+| Dependents | **bhava 2.0.0**, Rust: `bodh = { version = "1", optional = true, default-features = false }`; it names 16 bodh items, 8 of them in `emotion`. **agnosai 2.6.1** is Cyrius but does not depend on bodh today. kiran and joshua have no local repo. No Cyrius consumer when this plan was written; since 2.0.1, **bhava 3.0** (Cyrius, the port of bhava 2.1.0) pins bodh under its feature `psychology` (`state.md`) | `~/Repos/*/Cargo.toml`, `cyrius.cyml` |
 | Target | bodh **2.0.0**, Cyrius | this document |
 
 ---
@@ -211,7 +211,10 @@ covered the same surface. Every verdict is "port".
 8. **Consumers' call shapes.** bhava names 16 bodh items (`Affect`, `classify_emotion`, `appraise`,
    `mood_congruent_bias`, `yerkes_dodson`, `kelley_attribution`, `cronbachs_alpha`, `base_level_activation`,
    `retrieval_probability`, `cognitive_load` and their types). Its call patterns get dedicated golden rows, so
-   bhava's eventual port meets known values.
+   bhava's eventual port meets known values. *Done:* the emotion and social calls at M5 (`bhava: <call>` rows), the
+   memory, cognition and psychometrics calls at 2.0.2 (`base_level_activation`, `retrieval_probability`,
+   `cognitive_load`, `trait_reliability` → `cronbachs_alpha`), each required by `validate.py`. bhava 3.0, the port, pins
+   bodh 2.0.x.
 
 ---
 

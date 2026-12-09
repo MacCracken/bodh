@@ -20,7 +20,8 @@ The grid: 1.1.0's own test cases and bench inputs; the 16 edges per argument whe
 ±1 from both sides; classify_emotion on a dense grid of the circumplex, across every boundary between two canonical
 emotions (each found exactly, with rationals, then six ulps either way in each coordinate) and at the corners where
 three meet, past f64::MAX's distance and at NaN; blend's 0 · ∞; mood_congruent_bias's 2√2 cap from both sides and every
-check in its order. And bhava 2.0.0's calls (port plan §2 item 8), each row noted `bhava: <its fn>`: its f32 moods
+check in its order. And bhava's calls (port plan §2 item 8; 2.0.0's, unchanged in 2.1.0, the version bhava 3.0
+ports), each row noted `bhava: <its fn>`: its f32 moods
 widened and clamped into Affect::new, classify_emotion and mood_congruent_bias (weight 0.5, a memory at arousal 0); its
 OCC appraisals into appraise (coping 0.5 or −0.2); and yerkes_dodson on f32 arguments."""
 import math
@@ -349,7 +350,7 @@ def bias_grid(r):
     return g
 
 
-# ── bhava 2.0.0's calls (port plan §2 item 8) ──
+# ── bhava's calls (port plan §2 item 8; 2.0.0's, unchanged in 2.1.0) ──
 
 def f32(x):
     return S.to_f32(x)

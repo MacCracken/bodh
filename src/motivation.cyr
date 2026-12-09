@@ -265,7 +265,11 @@ fn _bdh_basic_needs_from_doc(doc, out): i64 {
 #must_use
 fn BdhBasicNeeds_from_json(out: *BdhBasicNeeds, buf, len): i64 {
     if (out == 0) { return BDH_ERR_INVALID_PARAMETER; }
-    return _bdh_json_decode(buf, len, &_bdh_basic_needs_from_doc, out);
+    var doc[_BDH_JSON_DOC_SIZE];
+    var e = _bdh_json_open(&doc, buf, len);
+    if (e == BDH_ERR_NONE) { e = _bdh_basic_needs_from_doc(&doc, out); }
+    _bdh_json_close(&doc);
+    return e;
 }
 
 # A TaskValue document's four f64 fields, by serde derive's struct rules, into out, written only when all read.
@@ -296,7 +300,11 @@ fn _bdh_task_value_from_doc(doc, out): i64 {
 #must_use
 fn BdhTaskValue_from_json(out: *BdhTaskValue, buf, len): i64 {
     if (out == 0) { return BDH_ERR_INVALID_PARAMETER; }
-    return _bdh_json_decode(buf, len, &_bdh_task_value_from_doc, out);
+    var doc[_BDH_JSON_DOC_SIZE];
+    var e = _bdh_json_open(&doc, buf, len);
+    if (e == BDH_ERR_NONE) { e = _bdh_task_value_from_doc(&doc, out); }
+    _bdh_json_close(&doc);
+    return e;
 }
 
 # Appends a NeedType's serde_json text, its unit variant `"Autonomy"`. BDH_ERR_NONE, BDH_ERR_OUT_OF_MEMORY, or
@@ -311,7 +319,11 @@ fn bdh_need_type_to_json(v, sb): i64 {
 # len > 0 or a negative len.
 #must_use
 fn bdh_need_type_from_json(buf, len): Result {
-    var t, v = _bdh_json_read_enum(buf, len, &bdh_need_type_name, _BDH_NEED_TYPE_COUNT);
+    var names[_BDH_JSON_ENUM_NAMES_SIZE];
+    for (var k = 0; k < _BDH_NEED_TYPE_COUNT; k = k + 1) {
+        store64(&names + k * 8, bdh_need_type_name(k));
+    }
+    var t, v = _bdh_json_read_unit(buf, len, &names, _BDH_NEED_TYPE_COUNT);
     if (is_ok(t) == 0) { return Err(v); }
     return Ok(v);
 }
@@ -328,7 +340,11 @@ fn bdh_motivation_type_to_json(v, sb): i64 {
 # Err(BDH_ERR_INVALID_PARAMETER) for a null buffer with len > 0 or a negative len.
 #must_use
 fn bdh_motivation_type_from_json(buf, len): Result {
-    var t, v = _bdh_json_read_enum(buf, len, &bdh_motivation_type_name, _BDH_MOTIVATION_TYPE_COUNT);
+    var names[_BDH_JSON_ENUM_NAMES_SIZE];
+    for (var k = 0; k < _BDH_MOTIVATION_TYPE_COUNT; k = k + 1) {
+        store64(&names + k * 8, bdh_motivation_type_name(k));
+    }
+    var t, v = _bdh_json_read_unit(buf, len, &names, _BDH_MOTIVATION_TYPE_COUNT);
     if (is_ok(t) == 0) { return Err(v); }
     return Ok(v);
 }
@@ -345,7 +361,11 @@ fn bdh_flow_channel_to_json(v, sb): i64 {
 # with len > 0 or a negative len.
 #must_use
 fn bdh_flow_channel_from_json(buf, len): Result {
-    var t, v = _bdh_json_read_enum(buf, len, &bdh_flow_channel_name, _BDH_FLOW_CHANNEL_COUNT);
+    var names[_BDH_JSON_ENUM_NAMES_SIZE];
+    for (var k = 0; k < _BDH_FLOW_CHANNEL_COUNT; k = k + 1) {
+        store64(&names + k * 8, bdh_flow_channel_name(k));
+    }
+    var t, v = _bdh_json_read_unit(buf, len, &names, _BDH_FLOW_CHANNEL_COUNT);
     if (is_ok(t) == 0) { return Err(v); }
     return Ok(v);
 }

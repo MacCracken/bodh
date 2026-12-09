@@ -52,7 +52,9 @@ fn _bdh_memory_log_space(ages, n, decay: f64): Result {
 # ages t_j, for a decay d (typically 0.5). The sum is direct; when it is not finite or below f64::MIN_POSITIVE it is
 # recomputed in log space, as 1.1.0 does. InvalidParameter for a null history, its null ages with n > 0 or a negative n
 # (ADR 0002 row 18), then for an empty history, a decay that is not positive and finite, or an age that is not positive
-# and finite (in that order); ComputationError if the log-space result is not finite.
+# and finite (in that order); ComputationError if the log-space result is not finite. At d = 0.5, ACT-R's default, each
+# term is the correctly rounded t^(-1/2) (_bdh_cr_rsqrt, src/mathx.cyr): the same bits as pow(t, -0.5) in under half
+# its time (2.0.2).
 #must_use
 fn bdh_base_level_activation(history: *BdhChunkHistory, decay: f64): Result {
     if (history == 0) { return Err(BDH_ERR_INVALID_PARAMETER); }
@@ -63,11 +65,18 @@ fn bdh_base_level_activation(history: *BdhChunkHistory, decay: f64): Result {
     var e = _bdh_validate_positive(decay);
     if (e != BDH_ERR_NONE) { return Err(e); }
     var nd: f64 = -decay;
+    var half = 0;
+    if (decay == 0.5) { half = 1; }
     var sum: f64 = 0.0;
     for (var k = 0; k < n; k = k + 1) {
         var t: f64 = load64(ages + k * 8);
         if (_bdh_is_finite(t) == 0 || t <= 0.0) { return Err(BDH_ERR_INVALID_PARAMETER); }
-        var p: f64 = _bdh_cr_pow(t, nd);
+        var p: f64 = 0.0;
+        if (half == 1) {
+            p = _bdh_cr_rsqrt(t);
+        } else {
+            p = _bdh_cr_pow(t, nd);
+        }
         sum = sum + p;
     }
     var min_positive: f64 = _BDH_F64_MIN_POSITIVE;
@@ -299,7 +308,11 @@ fn BdhChunkHistory_from_json(out: *BdhChunkHistory, buf, len, ages, cap): i64 {
     store64(&ctx, out);
     store64(&ctx + 8, ages);
     store64(&ctx + 16, cap);
-    return _bdh_json_decode(buf, len, &_bdh_chunk_history_from_doc, &ctx);
+    var doc[_BDH_JSON_DOC_SIZE];
+    var e = _bdh_json_open(&doc, buf, len);
+    if (e == BDH_ERR_NONE) { e = _bdh_chunk_history_from_doc(&doc, &ctx); }
+    _bdh_json_close(&doc);
+    return e;
 }
 
 # Appends a ProcessingLevel's serde_json text, its unit variant `"Semantic"`. BDH_ERR_NONE, BDH_ERR_OUT_OF_MEMORY, or
@@ -314,7 +327,11 @@ fn bdh_processing_level_to_json(v, sb): i64 {
 # Err(BDH_ERR_INVALID_PARAMETER) for a null buffer with len > 0 or a negative len.
 #must_use
 fn bdh_processing_level_from_json(buf, len): Result {
-    var t, v = _bdh_json_read_enum(buf, len, &bdh_processing_level_name, _BDH_PROCESSING_LEVEL_COUNT);
+    var names[_BDH_JSON_ENUM_NAMES_SIZE];
+    for (var k = 0; k < _BDH_PROCESSING_LEVEL_COUNT; k = k + 1) {
+        store64(&names + k * 8, bdh_processing_level_name(k));
+    }
+    var t, v = _bdh_json_read_unit(buf, len, &names, _BDH_PROCESSING_LEVEL_COUNT);
     if (is_ok(t) == 0) { return Err(v); }
     return Ok(v);
 }

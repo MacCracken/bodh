@@ -5,8 +5,11 @@
 
 ## Version
 
-**2.0.1** in `VERSION`, the P(-1) release after the port (2.0.0); `cyrius.cyml` reads it and `dist/bodh.cyr` carries
-it. Both tags, `2.0.0` and `2.0.1`, are the maintainer's to push. The Rust crate stays at **1.1.0** (tag `1.1.0`, `522b448`), frozen in `rust-old/` as the
+**2.0.2** in `VERSION`, a patch for bhava's re-pin (kimiya 2.0.2's `const` tables with pramana 2.0.2 and ushma 2.0.1,
+no function pointer keeping the JSON readers alive, a correctly rounded t^(-1/2) at ACT-R's d = 0.5, bhava's call
+shapes in the corpus); before it 2.0.1,
+the P(-1) release, and 2.0.0, the port. `cyrius.cyml` reads it and `dist/bodh.cyr` carries it. The tags are the
+maintainer's to push. The Rust crate stays at **1.1.0** (tag `1.1.0`, `522b448`), frozen in `rust-old/` as the
 functional spec (ADR 0001) until the maintainer retires it.
 
 ## Toolchain
@@ -106,12 +109,27 @@ retire `rust-old/` when the port no longer needs its text. The 2.1 candidates ar
 | Fixes | ✅ the JSON readers' own nesting bound (a crash at 64,000 levels once bayan's global is raised); the L3b and L4 markers and `scripts/upstream_ledger.py`; attributes, the bump allocator's guard, ADR 0002 rows 17 and 20; eight bit-identical speedups (twins 2.1–20.1× Rust, from 2.7–23.1×) |
 | Roadmap | ✅ reorganized into 2.0.x, 2.1 (accuracy, four waves), 2.2–2.4 (themed, additive) and 3.0 |
 
+## 2.0.2 — bhava's re-pin
+
+| Step | Status |
+|---|---|
+| Re-vendor | ✅ kimiya 2.0.2 (`a4e70e2`), pramana 2.0.2 (`1b34d37`) and ushma 2.0.1 (`34682f4`), together: 65 functions, 47 tables and constants, the six tables as `const` literals byte for byte kimiya's; every vendored NaN branch quiets a signaling NaN; against 2.0.1 only table reads and NaN branches change. `vendor_crmath.py` refuses a copied `&` read and any ushma copy that isn't kimiya's text (with pramana 2.0.1 and ushma 2.0.0 it stopped: "ushma 2.0.0's `_us_exp_core` differs from kimiya 2.0.2's `_km_exp_core`") |
+| Static data | ✅ ELF, a program including only `dist/bodh.cyr`: `.bss` 50,224 → 10,320 B; the tables 39,878 B of `.rodata`, stored once with any other vendor's byte-identical copy |
+| DCE | ✅ 38 function addresses → 4 (the bump allocator's): `.text` 60,656 → 27,360 B for a program calling nothing (stdlib alone 24,736); with bhava's two memory calls 101,208 → 71,944 |
+| d = 0.5 | ✅ `_bdh_cr_rsqrt`: `cr_verify.py` `rsqrt` 1,033,545 arguments a target, 0 mismatches against MPFR and 0 differences from pow on three targets; `memory/base_level_activation` 775 → 439 ns (interleaved, load average 5) |
+| Corpus | ✅ 213 `bhava:` rows in memory, cognition and psychometrics (210 new); 282,348 ok, 970 accepted; `validate.py` requires each call |
+| Ledger | ✅ L1, L3, L3b (bayan's half), L7 and bayan's Unicode tables closed upstream (ganita 1.3.0, bayan 1.11.2), not in the 6.7.18 pin; `upstream_ledger.py` holds them against `lib/` |
+| Gates | ✅ `scripts/gates.sh` green in 475 s: one parity summary on ELF, `--bounds`, PE and aarch64 (282,348 ok, 970 accepted); coverage 187 of 187; audit clean. `cr_verify.py` full: 8,781,772 arguments a target (the seven vendored functions and `rsqrt`), 0 mismatches on three targets |
+
 ## Consumers
 
 | Consumer | Language | Depends on |
 |---|---|---|
-| bhava 2.0.0 | Rust | `bodh = "1"` (optional, `default-features = false`); names 16 bodh items |
+| bhava 3.0 (port of 2.1.0, in progress) | Cyrius | `[deps.bodh]` by tag, `dist/bodh.cyr`, under its feature `psychology`: locked at 2.0.1 (`7ccc696`), re-pins 2.0.2; its psychology bridge (M10) calls 11 bodh items |
+| bhava 2.x (2.1.0) | Rust | `bodh = "1"` (optional, `default-features = false`); names 16 bodh items |
 | agnosai 2.6.1 | Cyrius | no bodh dependency yet |
 | kiran, joshua | — | no local repo |
 
-No Cyrius consumer of the port yet.
+bhava 3.0 is the first Cyrius consumer. Its call shapes are labelled in the corpus (`bhava: <call>` rows: emotion and
+social since 2.0.0, memory, cognition and psychometrics since 2.0.2), and the roadmap's consumer rule covers the
+changes that reach its calls.

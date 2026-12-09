@@ -243,5 +243,9 @@ fn _bdh_item_parameters_from_doc(doc, out): i64 {
 #must_use
 fn BdhItemParameters_from_json(out: *BdhItemParameters, buf, len): i64 {
     if (out == 0) { return BDH_ERR_INVALID_PARAMETER; }
-    return _bdh_json_decode(buf, len, &_bdh_item_parameters_from_doc, out);
+    var doc[_BDH_JSON_DOC_SIZE];
+    var e = _bdh_json_open(&doc, buf, len);
+    if (e == BDH_ERR_NONE) { e = _bdh_item_parameters_from_doc(&doc, out); }
+    _bdh_json_close(&doc);
+    return e;
 }

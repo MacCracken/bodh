@@ -12,8 +12,8 @@ same sources before the 1.1.0 commit (`state.md`, M0 step 0). criterion's point 
 
 **The Cyrius column** is `cyrius bench tests/<module>.bcyr` on the same machine: the mean of 10⁶ calls in one timed
 batch, x86_64 ELF, Cyrius 6.7.18. Each twin keeps its result live (the Rust bench's `black_box`). Ratios are Cyrius ÷
-Rust. The column is bodh **2.0.1**'s (2026-12-03, load average 4); each milestone's own numbers are in its note below,
-and 2.0.1's gains in the last.
+Rust. The column is bodh **2.0.1**'s (2026-12-03, load average 4) but for `base_level_activation`, 2.0.2's; each
+milestone's own numbers are in its note below, and 2.0.1's and 2.0.2's gains in the last two.
 
 | Benchmark | Milestone | Rust (ns) | Cyrius (ns) | Ratio |
 |---|---|---|---|---|
@@ -42,7 +42,7 @@ and 2.0.1's gains in the last.
 | `learning/ebbinghaus_forgetting` | M2 | 5.76 | 56 | 9.7× |
 | `learning/power_law_of_practice` | M2 | 14.19 | 148 | 10.4× |
 | `learning/rescorla_wagner` | M2 | 2.88 | 15 | 5.2× |
-| `memory/base_level_activation` | M3 | 76.35 | 785 | 10.3× |
+| `memory/base_level_activation` | M3 | 76.35 | 439 | 5.8× |
 | `memory/encoding_strength` | M3 | 2.23 | 22 | 9.9× |
 | `memory/retrieval_latency` | M3 | 6.67 | 59 | 8.8× |
 | `memory/retrieval_probability` | M3 | 7.57 | 61 | 8.1× |
@@ -183,3 +183,8 @@ and 2.0.1's gains in the last.
   | `memory/encoding_strength` | 2.23 | 25 | 22 | 9.9× |
   | `irt/item_information_2pl` | 5.37 | 37 | 33 | 6.1× |
   | `stress/stress_intensity` | 2.48 | 37 | 33 | 13.3× |
+
+- **2.0.2** (2026-12-08): `base_level_activation` at decay 0.5 takes each term as a correctly rounded t^(-1/2)
+  (`_bdh_cr_rsqrt`, 66 ns against pow's 152): 785 → 439 ns, 10.3× → 5.8× Rust (four runs interleaved with 2.0.1's
+  code, 775–786 → 439–449 ns, load average 5; the row above is 2.0.2's). The time left is the five t^(-1/2) and one ln.
+  The JSON readers' direct calls measured no change. Every other row is 2.0.1's.

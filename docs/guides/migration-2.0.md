@@ -35,8 +35,22 @@ include "lib/bodh.cyr"
 ```
 
 There is one bundle and no features (row 13). The Rust crate's `std` and `no_std` + `libm` builds, `full`, and the
-deprecated no-ops `logging`, `hisab` and `pramana` have no counterpart. Dead-code elimination keeps only what a program
-calls. Nothing needs initializing: the stdlib heap starts on first use, and the scratch pool needs no setup.
+deprecated no-ops `logging`, `hisab` and `pramana` have no counterpart. Nothing needs initializing: the stdlib heap
+starts on first use, and the scratch pool needs no setup.
+
+Dead-code elimination (`[build] dce = true`, or `CYRIUS_DCE=1`) drops the functions a program never calls, but at
+cyrius 6.7.18 not all of them, and only x86_64 ELF gets smaller:
+- **Globals stay**, called or not (cyrius issue `2026-12-07-dce-keeps-globals-only-dead-fns-use`). bodh's are the
+  scratch pool's three `i64[8]` arrays and 41 scalar constants of the correctly rounded primitives: 10,320 B of static
+  data with the stdlib leaves' 8,968 B (2.0.2). The primitives' six tables are `const` literals since 2.0.2, which
+  count as no static data; at 2.0.1 they were arrays, and the figure was 50,224 B.
+- **A function whose address is taken stays**, even when only a dead function takes it (cyrius issue
+  `2026-12-07-dce-roots-an-address-taken-in-a-dead-fn`). Since 2.0.2 bodh takes four addresses, its JSON arena's
+  allocator callbacks (1,000 B of `.text`). At 2.0.1 it took 38 and kept 33 KB of JSON code in every program.
+- **PE and aarch64** replace dead code with NOPs in place, so the file keeps its size.
+
+A program that includes `dist/bodh.cyr` and calls nothing in it has 2,624 B more `.text` than one without it on x86_64
+ELF (2.0.2).
 
 ## 2. Names (row 15)
 

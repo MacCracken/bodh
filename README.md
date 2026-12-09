@@ -100,7 +100,8 @@ bash scripts/gates.sh                         # every gate, on three targets
 
 ## Consumers
 
-- **bhava** — psychometric validation of personality measurements (on the Rust crate 1.x)
+- **bhava** — psychometric validation of personality measurements: bhava 3.0, its Cyrius port, pins this library under
+  its `psychology` feature; bhava 2.x stays on the Rust crate 1.x
 - **kiran/joshua** — NPC cognition, player modeling
 - **agnosai** — decision-making models for agents
 

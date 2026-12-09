@@ -181,7 +181,11 @@ fn bdh_cue_validity_to_json(v, sb): i64 {
 # with len > 0 or a negative len.
 #must_use
 fn bdh_cue_validity_from_json(buf, len): Result {
-    var t, v = _bdh_json_read_enum(buf, len, &bdh_cue_validity_name, _BDH_CUE_VALIDITY_COUNT);
+    var names[_BDH_JSON_ENUM_NAMES_SIZE];
+    for (var k = 0; k < _BDH_CUE_VALIDITY_COUNT; k = k + 1) {
+        store64(&names + k * 8, bdh_cue_validity_name(k));
+    }
+    var t, v = _bdh_json_read_unit(buf, len, &names, _BDH_CUE_VALIDITY_COUNT);
     if (is_ok(t) == 0) { return Err(v); }
     return Ok(v);
 }
@@ -198,7 +202,11 @@ fn bdh_search_type_to_json(v, sb): i64 {
 # with len > 0 or a negative len.
 #must_use
 fn bdh_search_type_from_json(buf, len): Result {
-    var t, v = _bdh_json_read_enum(buf, len, &bdh_search_type_name, _BDH_SEARCH_TYPE_COUNT);
+    var names[_BDH_JSON_ENUM_NAMES_SIZE];
+    for (var k = 0; k < _BDH_SEARCH_TYPE_COUNT; k = k + 1) {
+        store64(&names + k * 8, bdh_search_type_name(k));
+    }
+    var t, v = _bdh_json_read_unit(buf, len, &names, _BDH_SEARCH_TYPE_COUNT);
     if (is_ok(t) == 0) { return Err(v); }
     return Ok(v);
 }

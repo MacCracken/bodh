@@ -20,7 +20,9 @@ updating_cost's n_updates) a word at or past 2⁶³ keeps 1.1.0's result and its
 port refuses it; the structs' usize fields, read by infallible methods, are Rust's u64 (ADR 0002 row 19).
 The grid: the 16 edges per argument, the counts' edges (0, 1, 2⁵³, 2⁶³, 2⁶⁴ − 1), f32 edges for the executive load,
 1.1.0's own test cases, branch points (the saturating add, capacity / n = 1, the clamps' ends, exp's underflow), ties
-and both zeros in the saliences, and seeded calls; lists run from empty to 64 items (saliences to 200)."""
+and both zeros in the saliences, and seeded calls; lists run from empty to 64 items (saliences to 200). And bhava
+2.1.0's cognitive_load call (port plan §2 item 8), noted `bhava: cognitive_load`: its task loads and capacity passed
+through untouched (its doc example and test, then seeded task lists), first and from their own seed."""
 import math
 from pathlib import Path
 
@@ -126,6 +128,22 @@ def dp_grid(r):
     g += [(200.0, 2000.0), (0.0, 2000.0), (-0.0, 1.0)]
     for _ in range(300):
         g.append((r.uniform(50.0, 500.0), r.uniform(500.0, 5000.0)))
+    return g
+
+
+# ── bhava 2.1.0's call (port plan §2 item 8) ──
+
+BHAVA_LOAD = "bhava: cognitive_load"
+
+
+def bhava_loads():
+    """cognitive_load's arguments as bhava 2.1.0 passes them, untouched: its psychology.rs doc example and test
+    (`[(0.3, 0.1), (0.2, 0.1)]` at capacity 7), then seeded task lists (load pairs in [0, 1), capacity 5 to 9). Their
+    own seed, so the grid's seeded rows are unchanged."""
+    r = Rng(0xB4A7_C210)
+    g = [(((0.3, 0.1), (0.2, 0.1)), 7.0)]
+    for _ in range(40):
+        g.append((tuple((r.unit(), r.unit()) for _ in range(r.int(1, 8))), float(r.int(5, 9))))
     return g
 
 
@@ -273,7 +291,9 @@ def emit():
         pairs, c = args
         return [v(len(pairs))] + [f(x) for pr in pairs for x in pr] + [f(c)]
 
-    model.rows(m, "cognition::cognitive_load", "B", cognitive_load, load_grid(r), loads)
+    bh_load = bhava_loads()
+    model.rows(m, "cognition::cognitive_load", "B", cognitive_load, bh_load + load_grid(r), loads,
+               lambda a: BHAVA_LOAD if a in bh_load else None)
     seen = set()
     for keys, cap in bottleneck_grid(r):
         ins = [v(len(keys))] + [f(x) for x in keys] + [i(cap)]

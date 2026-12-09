@@ -1872,8 +1872,9 @@ The classifier's grid: a 49 × 49 lattice of [-1.2, 1.2]²; every boundary betwe
 on it found exactly in rationals where those two are the nearest, then six ulps either way in each coordinate; the five
 corners where three meet; past f64::MAX's distance (Happiness) and NaN (Happiness); the origin (Disgust).
 
-**bhava's call shapes** (port plan §2 item 8). 1,217 rows carry a `bhava: <fn>` note: bhava 2.0.0's
-`src/psychology.rs` calls, on its own f32 arithmetic widened and clamped:
+**bhava's call shapes** (port plan §2 item 8). 1,217 rows carry a `bhava: <fn>` note: bhava's
+`src/psychology.rs` calls (2.0.0's, unchanged in 2.1.0, the version bhava 3.0 ports), on its own f32 arithmetic widened
+and clamped:
 
 | bhava's fn | Rows | The call |
 |---|---|---|
@@ -2237,8 +2238,8 @@ fields give (row 20). No ADR 0002 row is new. `src/social_data.cyr` holds Attrib
 | the two enums' `to_json` / `from_json` | A | 6 / 140 | 6 texts, 32 read | 108 `Deserialize` |
 
 88 rows hold a count at or past 2⁶³ with 1.1.0's own value, noted ADR 0002 row 8; where 1.1.0 computes a value
-there, the harness accepts the port's refusal (44 rows). 184 rows are noted `bhava: attribution_type`: bhava 2.0.0's
-call, each score clamped to [0, 1] before `kelley_attribution`.
+there, the harness accepts the port's refusal (44 rows). 184 rows are noted `bhava: attribution_type`: bhava's call
+(2.0.0's, unchanged in 2.1.0), each score clamped to [0, 1] before `kelley_attribution`.
 
 **Two models.** Model 2 was written by a separate agent from the Rust source alone. It compares every social.rs
 function, the private exponent check, error.rs's validators and `finite_result`, and math.rs's `exp` and `powf`
@@ -2405,8 +2406,8 @@ What M5 changed for every later milestone:
   of three in [0, 1], or `1 − c`, never rounds. Two stress tampers passed until each grid added full 53-bit
   significands, from motivation on from the start. The shared generator now gives every module's seeded values full
   significands (§8g).
-- **bhava's call shapes:** 1,401 rows across emotion and social carry a `bhava: <fn>` note, bhava 2.0.0's own calls on
-  its own f32 arithmetic.
+- **bhava's call shapes:** 1,401 rows across emotion and social carry a `bhava: <fn>` note, bhava's own calls on its
+  own f32 arithmetic (2.0.0's, unchanged in 2.1.0, the version bhava 3.0 ports).
 - **Model 2:** each part's was written by a separate agent from the Rust source alone. Across 56,752 rows in five
   modules it found no misreading by model 1, and every part's gaps (19, 8, 26, 14, 2) are now in the grids. It
   independently found the two stress reorderings the tampers had exposed, and proved that the needs' mean cannot equal
@@ -2699,3 +2700,63 @@ line on ELF, `--bounds`, PE and aarch64, as at 2.0.0. `scripts/gates.sh`: all st
 of 15), with the new conversion-ledger step (12 rows, 14 notes). A first run, made while two other repositories' gates
 ran wine at the same time, lost six PE test files to the known flake: exit 0 with no output, as at M5 (§8a). All six
 passed alone (392 checks), and the full rerun on a machine free of other gates was clean.
+
+## 11. 2.0.2, bhava's re-pin (2026-12-08)
+
+A patch from a survey of what bhava 3.0 (the Cyrius port of bhava 2.1.0, which pins bodh under its feature
+`psychology`) needs from its siblings, each finding re-checked by an independent verifier. Every figure below was
+measured here on cyrius 6.7.18. "The bundle-only program" includes `dist/bodh.cyr` and calls nothing in it, built with
+`CYRIUS_DCE=1` on x86_64 ELF (`build/sizes/`, not committed); "bhava's program" also calls `base_level_activation` on
+ages (10, 100, 1000) at 0.5 and `retrieval_probability(1, 0.5, 0.4)` and checks both results' bits.
+
+**Static data: kimiya 2.0.2's `const` tables.** Re-vendored by `scripts/vendor_crmath.py` from kimiya `2.0.2`
+(`a4e70e2`), pramana `2.0.2` (`1b34d37`) and ushma `2.0.1` (`34682f4`), together. The six tables bodh reads are kimiya's
+lines byte for byte but the name, word-identical to 2.0.1's arrays (checked word by word), with the 41 scalars
+unchanged. Against 2.0.1's vendored code only the table reads and the NaN branches change (checked line by line). A
+first, trial re-vendor on kimiya 2.0.2 alone had to strip pramana 2.0.1's and ushma 2.0.0's `&` reads in the script: a
+downstream workaround, so it was held back until both siblings fixed them at their sources. Today's script refuses a
+copied `&` read and any ushma copy that isn't kimiya's text. The stdlib leaves alone hold 8,968 B of `.bss` and
+365,230 B of `.rodata` (bayan's Unicode tables, ledger row —).
+
+| Bundle-only program | 2.0.1 | 2.0.2 |
+|---|---|---|
+| `.bss` (static data) | 50,224 | 10,320 |
+| `.rodata` | 367,149 | 407,027 |
+| `.text` | 60,656 | 27,360 |
+| file | 479,168 | 446,376 |
+
+With a second vendor's renamed copy of kimiya 2.0.2's `src/mathx_data.cyr` in the same program, `_BDH_CR_EXP_T`,
+`_LN_ACC` and `_ATAN_T` equal their copies' addresses, and `.rodata` grows by 13,476 B (to 420,503): the four tables
+bodh doesn't read (SC_T, TWOPI, EXPUX_C, EXP10UX_C), not the six it does.
+
+**DCE: no function pointer to a reader.** cycc 6.7.18 seeds every `&f` as a root wherever it sits, so 2.0.1's 38 (14
+readers, 19 name functions, `_bdh_json_enum_doc`, the bump allocator's 4) kept the JSON readers and bayan's parser in
+every program. Three forms measured, bundle-only `.text`:
+- 2.0.1, `&f` at all 38 sites: 60,656 B;
+- the cyrius issue's workaround, a closure `|d, c| f(d, c)` at each: 36,904 B. DCE lists the same 2,163 functions dead
+  as with the sites zeroed, but cycc does not compact a function that holds a closure literal, so the 38 hosts stay
+  (zeroing the 4 bump closures, the 19 name closures or the 15 reader closures takes 656, 5,536 and 4,360 B off);
+- direct calls (2.0.2): each reader opens, reads and closes itself, and an enum fills its name table itself:
+  27,360 B. The bump allocator's 4 `&f` stay, bayan's Allocator interface needs them: 1,000 B over zeroing them too.
+
+bhava's program: `.text` 101,208 → 71,944 B (with the t^(-1/2) path's code), `.bss` 50,224 → 10,320 B, file 520,128 →
+491,432.
+
+**base_level_activation at d = 0.5.** `_bdh_cr_rsqrt` (`src/mathx.cyr`, ADR 0003's 2.0.2 amendment). `cr_verify.py`'s
+`rsqrt` sections, 1,033,545 arguments a target: every binade with the subnormals (700,000 + 30,000), the powers of 2,
+u within 3,000 ulps of 1, 2 and 4 and those scaled across the range, the 137,428 arguments (of 300,000 drawn in
+[1, 4), and those scaled) whose candidate RN(1/RN(√u)) is not the correctly rounded value, exact squares' reciprocals,
+and ACT-R ages in seconds. On x86_64 ELF, PE and aarch64: 0 mismatches against MPFR, 0 differences from
+`_bdh_cr_pow(t, -0.5)`, 0 mismatches on the exact path forced on 100,015, and the same bits on all three. Tamper checks: a carry dropped from the integer product passes `cr_verify`
+(it decides only within about 2^-106 of a midpoint) and fails `tests/mathx.tcyr`'s modular check (199,981 of 200,000
+products); the filter's tolerance widened fails 8,221 arguments; the upper midpoint moved fails 1,265 on the forced
+exact path. One more mutant, the lower midpoint's half gap at y = 1/2, is equivalent: r > 1/2 never steps below it.
+
+Timing (`build/rsq/`, 10⁶ calls, load average about 10): pow(20, −0.5) 152 ns, `_bdh_cr_rsqrt(20)` 66 ns, one exact
+comparison 29 ns, ln 59 ns. `memory/base_level_activation` (5 ages at 0.5), four interleaved runs against 2.0.1 at load
+average 5: 775–786 → 439–449 ns.
+
+**The corpus.** bhava's memory, cognition and psychometrics calls are noted rows, each family on its own seed so the
+grids' seeded rows don't move: 2.0.1's rows are all still there, inputs and outputs identical (keyed by fn and
+inputs), and 210 are new; 3 of the 213 noted rows were already in the grids and gain the note. The replay: 282,348
+ok, 0 failed, 970 accepted.

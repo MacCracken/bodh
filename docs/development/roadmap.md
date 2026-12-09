@@ -4,15 +4,25 @@
 > [`CHANGELOG.md`](../../CHANGELOG.md) and the port's record in [`bodh-port-plan.md`](bodh-port-plan.md) and
 > [`port-parity.md`](port-parity.md).
 
-**Released.** 2.0.0 (2026-12-03), the Cyrius port of the Rust crate 1.1.0, and 2.0.1 (2026-12-03), its P(-1)
+**Released.** 2.0.0 (2026-12-03), the Cyrius port of the Rust crate 1.1.0; 2.0.1 (2026-12-03), its P(-1)
 hardening: the JSON readers' own nesting bound, the conversion-ledger check, eight bit-identical speedups and the
-upstream addenda filed. The Rust line ended at 1.1.0 (2026-12-01) and gets no further releases.
+upstream addenda filed; and 2.0.2 (2026-12-08), for bhava's re-pin: kimiya 2.0.2's tables as `const` literals (with
+pramana 2.0.2 and ushma 2.0.1), no function pointer left to keep the JSON readers alive, a correctly rounded t^(-1/2)
+for ACT-R's d = 0.5, and bhava's call shapes labelled in the corpus. The Rust line ended at 1.1.0 (2026-12-01) and gets no further releases.
 
 **The release lines.** A 2.0.x patch changes no API and no output. A minor (2.1, 2.2, …) may add API, and 2.1 alone
 changes outputs, in the last bits only, where an accuracy fix brings a result closer to the exact value. A model that
 replaces an existing one ships as a new function in a themed minor, beside the old one, which is deprecated there and
 removed at 3.0 (CLAUDE.md: no break without a major). Every change goes through both oracle models, the golden rows
 and the gates on three targets.
+
+**bhava 3.0**, the Cyrius port of bhava 2.1.0, pins bodh by tag under its `psychology` feature (2.0.1, then 2.0.2)
+and calls 11 items through its psychology bridge: `Affect::new`, `classify_emotion`, `appraise`,
+`RegulationStrategy::effectiveness`, `yerkes_dodson`, `mood_congruent_bias`, `kelley_attribution`, `cronbachs_alpha`,
+`base_level_activation`, `retrieval_probability` and `cognitive_load`. Its builds must be warning-free and its golden
+rows follow bodh's bits. So a change below that moves one of those outputs or deprecates one of those functions is
+announced to bhava before its tag, and ships opt-in (a new function, or a new name for the new behaviour) unless bhava
+agrees to take it in place at its next re-pin. The corpus's `bhava: <call>` rows show which rows such a change moves.
 
 The plan below takes 2.0.1's external review (2026-12-03, `port-parity.md` §10). Its measured findings, against MPFR at
 320–600 bits, are quoted as measured; a proposal not yet measured or sourced is marked *proposed*.
@@ -23,7 +33,9 @@ The plan below takes 2.0.1's external review (2026-12-03, `port-parity.md` §10)
   today: their records, `surface-parity.md` and `rust-test-ledger.md`, stay as the port's history, and the scripts go
   with the folder. The golden models (`scripts/golden/`) read `rust-old/src` too, so each must first keep the text it
   transcribes.
-- **Consumers.** Help bhava move from the Rust crate 1.x (16 bodh items, 8 of them in emotion) to 2.0's API.
+- **Consumers.** bhava 3.0 (Cyrius) pins 2.0.1, and re-pins 2.0.2; bhava 2.x (Rust) stays on the crate 1.x. The corpus
+  labels bhava's call shapes (`bhava: <call>`, as 2.1.0 makes them): its emotion and social calls since 2.0.0, its
+  memory, cognition and psychometrics calls since 2.0.2.
 - **Upstream stand-ins.** Convert each as its owning issue ships ([`issues/README.md`](issues/README.md), L1–L9),
   with the parity check its `UPSTREAM` note names.
 - **Upstream requests** for 2.1 (each a sibling tag, then a vendoring and a `cr_verify.py` sweep):
@@ -47,7 +59,9 @@ The plan below takes 2.0.1's external review (2026-12-03, `port-parity.md` §10)
     doi:10.1037/a0027600; its subtypes 0.23, 0.36 and 0.45);
   - Hick's law: name the log₂ n and log₂(n + 1) forms.
 - **Performance**, bit-identical: 2.0.1 took the review's eight measured changes; the bit-select `_bdh_max0` /
-  `_bdh_min1` measured mixed and wait for a better form.
+  `_bdh_min1` measured mixed and wait for a better form. 2.0.2 took base_level_activation's d = 0.5 path (a correctly
+  rounded t^(-1/2), 1.8× on its bench twin). Its remaining time is the one correctly rounded ln (59 ns) and the five
+  t^(-1/2) (66 ns each against pow's 152); a faster pow upstream would help every other decay.
 
 ## 2.1 — accuracy (outputs change in the last bits)
 
@@ -60,7 +74,9 @@ to the exact value, through both models. Validated constructors for the public-f
   (r = t − q·S; Boldo & Daumas 2002):
   - Ebbinghaus, `exp(−t / S)` and its `_full` form: up to 502 ulp now, 0.99 ulp with the helper (measured, t / S in
     [0, 700]);
-  - `resource_depletion` (rate · stress · duration as TwoProducts), `retrieval_probability`, `retrieval_latency`;
+  - `resource_depletion` (rate · stress · duration as TwoProducts), `retrieval_probability`, `retrieval_latency`.
+    **bhava 3.0 calls `retrieval_probability`** (noise 0.4): its 63 `bhava: retrieval_probability` rows move. Ship it
+    opt-in or announce it to bhava first (the consumer rule above);
   - IRT: Q = σ(−x) and P·Q = e^−|x| / (1 + e^−|x|)² remove the cancellation, and an exact x = a(θ − b) (TwoSum,
     TwoProduct, the helper) removes the argument's rounding. `item_information_2pl` / `_3pl` near P = 1: 6.5·10⁷ ulp
     now, 15.4 with the cancellation removed alone, 4.6 with both (measured). The 3PL as a²(1 − c)·P\*²Q\*/P, with P\*
@@ -80,7 +96,10 @@ to the exact value, through both models. Validated constructors for the public-f
 - **ACT-R base level near B = 0** is ill-conditioned (cond ≈ d / |B|; Blanchard, Higham & Higham 2021). Keep the power
   sum; a compensated (Neumaier) sum and log1p(S − 1) near S = 1 reach forward stability: 7.0·10⁹ ulp now, 8.6·10⁸ after
   (≈ cond·u), against 1.1·10¹⁰ for a shifted log-sum-exp, which makes it worse (measured, 6,000 histories). Gate at
-  k·cond·u; keep log-sum-exp for the overflow and underflow fallback only.
+  k·cond·u; keep log-sum-exp for the overflow and underflow fallback only. **bhava 3.0 calls `base_level_activation`**
+  (d = 0.5, ages in seconds): an in-place change moves its golden rows when it re-pins, so ship it opt-in or announce
+  it to bhava first. The d = 0.5 terms are already correctly rounded (2.0.2's t^(-1/2)); only the sum and the ln
+  change.
 - **Bayesian updating** keeps the odds form `O · LR^c`; long chains take Graillat's compensated product (IEEE TC 58(7),
   2009), and the product a mantissa and a binary exponent instead of the log-odds fallback, which carries the
   logistic's condition |x| (823 ulp at a prior of 10⁻²⁶⁶; 164 ulp on 1.1.0's there-and-back chains).
@@ -136,7 +155,10 @@ For agnosai's agents and kiran's NPCs. The Beta-Binomial needs lgamma.
 ## 2.4 — affect and social (additive; replaces the known model limitations)
 
 Each replacement is a new function beside the old, which is deprecated here and removed at 3.0. OU dynamics need
-2.1 wave b's expm1.
+2.1 wave b's expm1. **A deprecation reaches bhava 3.0**: cyrius warns at every call of a `#deprecated` function, and
+bhava's builds must be warning-free. The PAD affect would likely supersede `classify_emotion` and `Affect::new`, and
+regulation by channel `RegulationStrategy::effectiveness`, all three bhava calls. Announce each to bhava before its
+tag, and deprecate only once bhava has moved, or keep the old name undeprecated until 3.0.
 - **Affect in PAD with a neutral state** (Russell & Mehrabian 1977, via Gebhard 2005's ALMA): dominance separates
   anger (−0.51, 0.59, +0.25) from fear (−0.64, 0.60, −0.43), which today differ only in intensity; a neutral
   threshold as a parameter (Becker-Asano & Wachsmuth 2010; no published standard). Source the placements from Russell

@@ -30,7 +30,34 @@ fn _t_close8(a: f64, b: f64): i64 {
     return 0;
 }
 
-# Runs 1.1.0's math.rs tests on 2.0's primitives and helpers.
+# (a·b) mod p for 0 ≤ a, b < p < 2^31.
+#must_use
+fn _t_mulmod(a, b, p): i64 {
+    return (a * b) % p;
+}
+
+# 1 if the six limbs at q are M²·U modulo p (p < 2^31): Σ q_i·2^(28·i) against (M mod p)²·(U mod p).
+#must_use
+fn _t_limbs_mod(q, m, u, p): i64 {
+    var want = _t_mulmod(_t_mulmod(m % p, m % p, p), u % p, p);
+    var b = 268435456 % p;
+    var w = 1;
+    var got = 0;
+    for (var i = 0; i < 6; i = i + 1) {
+        got = (got + _t_mulmod(load64(q + 8 * i) % p, w, p)) % p;
+        w = _t_mulmod(w, b, p);
+    }
+    if (got == want) { return 1; }
+    return 0;
+}
+
+# The next of a 64-bit LCG (Knuth's MMIX constants), wrapping.
+#must_use
+fn _t_lcg(s): i64 {
+    return s * 6364136223846793005 + 1442695040888963407;
+}
+
+# Runs 1.1.0's math.rs tests on 2.0's primitives and helpers, then bodh's own t^(-1/2) (2.0.2).
 fn main(): i64 {
     alloc_init();
     var nan: f64 = _BDH_F64_NAN;
@@ -120,6 +147,60 @@ fn main(): i64 {
     assert(_bdh_is_nan(z3) == 1, "sqrt(-1) is NaN");
     assert(z4 == 0.0, "exp(-inf) is 0");
     assert(_bdh_is_finite(z5) == 0, "exp(1000) is infinite");
+
+    # bodh's own: t^(-1/2) correctly rounded for base_level_activation's d = 0.5 (2.0.2). Its exact test rests on
+    # _bdh_rsqrt_mul's M²·U, whose low limbs decide only within about 2^-106 of a midpoint: no random argument of
+    # _bdh_cr_rsqrt gets there, so the product is checked here over its whole domain (scripts/golden/cr_verify.py's
+    # `rsqrt` checks the function against MPFR).
+    test_group("mathx: _bdh_rsqrt_mul, M²·U exactly (2.0.2)");
+    var q[48];
+    _bdh_rsqrt_mul(36028797018963968, 4503599627370496, &q);     # 2^55, 2^52: exactly 2^162
+    assert(load64(&q + 40) == 4194304 && (load64(&q) | load64(&q + 8) | load64(&q + 16) | load64(&q + 24)
+        | load64(&q + 32)) == 0, "(2^55)²·2^52 is 2^162: 2^22 at limb 5");
+    assert(_bdh_rsqrt_cmp(36028797018963968, 4503599627370496) == 0, "m = 1, u = 1: m²·u − 1 = 0");
+    assert(_bdh_rsqrt_cmp(36028797018963969, 4503599627370496) == 1, "m one unit above 1: positive");
+    assert(_bdh_rsqrt_cmp(36028797018963968, 4503599627370495) == 0 - 1, "u one unit below 1: negative");
+    _bdh_rsqrt_mul(36028797018963976, 18014398509481983, &q);    # the largest arguments
+    assert(load64(&q + 40) < 68719476736, "the top limb stays below 2^36");
+    var s = 0x2545F4914F6CDD1D;
+    var bad_mod = 0;
+    var bad_range = 0;
+    for (var k = 0; k < 200000; k = k + 1) {
+        s = _t_lcg(s);
+        var m = 1 + ((s >> 1) & 0x3FFFFFFFFFFFFFFF) % 36028797018963976;   # 1 … 2^55 + 8
+        s = _t_lcg(s);
+        var u = 1 + ((s >> 1) & 0x3FFFFFFFFFFFFFFF) % 18014398509481983;   # 1 … 2^54 − 1
+        if (k % 2 == 0) {                                                # half of them in _bdh_cr_rsqrt's range
+            m = 18014398509481982 + m % 18014398509481995;
+            u = 4503599627370496 + u % 13510798882111487;
+        }
+        _bdh_rsqrt_mul(m, u, &q);
+        if (_t_limbs_mod(&q, m, u, 2147483647) == 0 || _t_limbs_mod(&q, m, u, 1000000007) == 0
+          || _t_limbs_mod(&q, m, u, 998244353) == 0) {
+            bad_mod = bad_mod + 1;
+        }
+        for (var i = 0; i < 5; i = i + 1) {
+            if (load64(&q + 8 * i) < 0 || load64(&q + 8 * i) >= 268435456) { bad_range = bad_range + 1; }
+        }
+        if (load64(&q + 40) < 0 || load64(&q + 40) >= 68719476736) { bad_range = bad_range + 1; }
+    }
+    assert_eq(bad_mod, 0, "200,000 products, each M²·U modulo 2^31 − 1, 10^9 + 7 and 998,244,353");
+    assert_eq(bad_range, 0, "every limb in its range");
+    var t1: f64 = _bdh_cr_rsqrt(4.0);
+    var t2: f64 = _bdh_cr_rsqrt(0.25);
+    var t3: f64 = _bdh_cr_rsqrt(2.0);
+    var mh: f64 = -0.5;
+    var p3: f64 = _bdh_cr_pow(2.0, mh);
+    var tb = 1;                                                  # 2^-1074's bits
+    var tiny: f64 = tb;
+    var t4: f64 = _bdh_cr_rsqrt(tiny);
+    var big: f64 = 0x7FEFFFFFFFFFFFFF;
+    var t5: f64 = _bdh_cr_rsqrt(big);
+    var p5: f64 = _bdh_cr_pow(big, mh);
+    assert(t1 == 0.5 && t2 == 2.0, "4^(-1/2) = 1/2 and 0.25^(-1/2) = 2, exactly");
+    assert(load64(&t3) == load64(&p3), "2^(-1/2) is pow(2, -0.5)'s bits");
+    assert(load64(&t4) == 0x6180000000000000, "(2^-1074)^(-1/2) = 2^537");
+    assert(load64(&t5) == load64(&p5), "the largest double: pow's bits");
 
     return assert_summary();
 }

@@ -187,7 +187,11 @@ fn bdh_effect_size_to_json(v, sb): i64 {
 # Err(BDH_ERR_INVALID_PARAMETER) for a null buffer with len > 0 or a negative len.
 #must_use
 fn bdh_effect_size_from_json(buf, len): Result {
-    var t, v = _bdh_json_read_enum(buf, len, &bdh_effect_size_name, _BDH_EFFECT_SIZE_COUNT);
+    var names[_BDH_JSON_ENUM_NAMES_SIZE];
+    for (var k = 0; k < _BDH_EFFECT_SIZE_COUNT; k = k + 1) {
+        store64(&names + k * 8, bdh_effect_size_name(k));
+    }
+    var t, v = _bdh_json_read_unit(buf, len, &names, _BDH_EFFECT_SIZE_COUNT);
     if (is_ok(t) == 0) { return Err(v); }
     return Ok(v);
 }

@@ -7,6 +7,121 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [2.0.2] - 2026-12-08 — for bhava's re-pin
+
+A patch for bhava 3.0, the Cyrius port of bhava 2.1.0, which pins bodh under its `psychology` feature and re-pins this
+release. No public API changes, and every 2.0.1 golden row keeps its bits: the corpus is 282,348 rows ok (210 of them
+new) and 970 accepted on x86_64 ELF, PE and aarch64. What bhava does at its re-pin is under **For bhava's re-pin**, at
+the end.
+
+### Changed
+
+- **The correctly rounded primitives come from kimiya 2.0.2, pramana 2.0.2 and ushma 2.0.1** (`src/crmath.cyr`,
+  `src/crmath_data.cyr`; ADR 0003's 2026-12-08 amendment). The three tags move together: `scripts/vendor_crmath.py`
+  copies from kimiya's tag `2.0.2` (`a4e70e2`), pramana's `2.0.2` (`1b34d37`) and ushma's `2.0.1` (`34682f4`), and
+  gathers kimiya's `const` items with its `var`s. Each fix is the sibling's own, from its tag: the script patches no
+  sibling's code. It refuses any copied `&` read of a const table, and any ushma copy of a kimiya helper or table that
+  differs from kimiya's text. Against today's tags both checks pass with nothing to refuse: 65 functions, 47 tables
+  and constants.
+  - **The tables are `const` string literals.** The six tables bodh reads (exp's and ln's, and atan2's for
+    `BdhAffect_angle`: 39,872 B) are each kimiya's line byte for byte, with only the name renamed; the 41 scalars stay
+    `var`s. A const has no storage. The compiler counts no string literal as static data and stores identical literals
+    once, so a program that also holds bhava's or another sibling's copy of kimiya 2.0.2's tables stores the bytes
+    once. Measured on cyrius 6.7.18, x86_64 ELF, with a program that includes only `dist/bodh.cyr` and its stdlib
+    leaves: static data (`.bss`) **50,224 → 10,320 B**, with the tables as 39,878 B of `.rodata`. With a second
+    vendor's renamed copy of kimiya 2.0.2's tables in the same program, the six tables bodh shares resolve to the same
+    addresses, and `.rodata` grows only by the four that bodh lacks (13,476 B). The words are 2.0.1's arrays', checked
+    word by word.
+  - **A signaling NaN gives a quiet NaN.** Every NaN branch bodh vendors now returns `x + x` (`x + y` for pow and
+    atan2), as glibc does, keeping the NaN's sign and payload: kimiya's exp, ln, pow and atan2, pramana's log1p and
+    log2, and ushma's tanh. `pow(sNaN, ±0)` and `pow(+1, sNaN)` are a quiet NaN, no longer 1, and atan2 of two NaNs
+    keeps the hardware's pick. No golden row passes a signaling NaN to a primitive, the harness matches any NaN, and
+    nothing in bodh relied on the old bits. Against 2.0.1's vendored code, nothing changes but the table reads and
+    these NaN branches (checked line by line), so every non-NaN result keeps its bits. `cr_verify.py`'s full run
+    agrees: 7,748,227 arguments a target over the seven vendored functions, 0 mismatches against MPFR on x86_64 ELF,
+    PE and aarch64, the same bits on all three.
+- **No function pointer keeps the JSON readers alive.** This touches `src/json.cyr` and the twelve modules with a
+  reader. Dead-code elimination in cyrius 6.7.18 keeps every function whose address is taken, even when only a dead
+  function takes it (cyrius issue `2026-12-07-dce-roots-an-address-taken-in-a-dead-fn`, open). 2.0.1 took 38: 14
+  readers, 19 name functions, the enum reader and the bump allocator's 4. So every program that included bodh kept
+  about 33 KB of JSON code. Now each `Bdh<Type>_from_json` and `bdh_<enum>_from_json` opens the document, calls its
+  reader and closes it directly. An enum fills its name table from its name function and calls the new
+  `_bdh_json_read_unit`. `_bdh_json_decode` and `_bdh_json_read_enum` keep their pointer forms for the tests and the
+  fuzzer. Every document reads as before (the corpus's JSON rows, `tests/json.tcyr`, the fuzzer).
+  - Measured on x86_64 ELF, with a program that includes `dist/bodh.cyr` and calls nothing in it: `.text` **60,656 →
+    27,360 B**; the stdlib leaves alone are 24,736. Of the 2,624 B that stay, 1,000 B are the bump allocator's four
+    callbacks, whose addresses bayan's Allocator interface needs. PE and aarch64 replace dead code with NOPs, so their
+    files keep their size.
+  - The issue's workaround, a closure in place of `&f`, measured 36,904 B: cycc keeps any function that holds a
+    closure literal uncompacted, so the 38 functions holding one stayed. Direct calls need neither the workaround nor
+    a ledger row.
+- **bhava's call shapes in the corpus** (port plan §2 item 8, now closed). 213 rows carry a `bhava: <call>` note, 210
+  of them new: bhava 2.1.0's doc examples, tests and bench, then seeded calls of the same shape, each on its own seed
+  so the grids' seeded rows are unchanged. By call:
+  - `base_level_activation`, 65: ages in seconds, decay 0.5;
+  - `retrieval_probability`, 63: noise 0.4, finite inputs;
+  - `cognitive_load`, 41;
+  - `trait_reliability`, 44: `cronbachs_alpha` on f32 matrices.
+
+  bhava applies no arithmetic before these calls. Every 2.0.1 row is still there with its outputs: memory 21,192 →
+  21,318 rows, cognition 15,018 → 15,059, psychometrics 11,027 → 11,070. `validate.py` checks each note's call and
+  shape and requires every call. The emotion and social rows, from 2.0.0, now name the calls as bhava 2.1.0 makes
+  them, unchanged since 2.0.0.
+
+### Performance
+
+- **`base_level_activation` at decay 0.5**, ACT-R's default and bhava's every call, computes each term as a correctly
+  rounded t^(-1/2), `_bdh_cr_rsqrt` (`src/mathx.cyr`), where it called `pow(t, -0.5)`. A correctly rounded value is
+  unique, so the bits are pow's. The function's comment gives the argument:
+  - a candidate RN(1/RN(√u)) on the exponent-reduced u in [1, 4);
+  - a filter on the residual 1 − y²u, computed from error-free products to within 2^-46 ulps;
+  - an exact integer test of the neighbouring midpoints wherever the filter can't decide.
+
+  Checked:
+  - `cr_verify.py`'s `rsqrt`, full: 1,033,545 arguments a target against MPFR and against `_bdh_cr_pow(t, -0.5)`, 0
+    mismatches and 0 differences on x86_64 ELF, PE and aarch64, with the same bits on all three. The arguments include every binade, the subnormals, the
+    137,428 whose candidate is wrong, and the exact path forced on 100,015.
+  - The corpus's 92 rows at decay 0.5, at 0 ulp.
+  - `tests/mathx.tcyr`: the integer product over its whole domain, modulo three primes. A dropped carry fails it,
+    which `cr_verify.py` can't see (a low limb decides only within about 2^-106 of a midpoint); a widened filter or a
+    moved midpoint fails `cr_verify.py`.
+
+  `memory/base_level_activation` (5 ages): **775–786 → 439–449 ns** (1.76×; four interleaved runs against 2.0.1,
+  load average 5), from 10.3× Rust 1.1.0's 76.35 ns to 5.8×. One t^(-1/2) takes 66 ns, against 152 ns for pow.
+- **The JSON readers** call their reader directly, one indirect call fewer: no measurable change. Medians of four
+  interleaved runs against 2.0.1 (load average 10–24): `BdhAffect_from_json` 4.49 → 4.54 µs,
+  `bdh_basic_emotion_from_json` 1.12 → 1.13 µs.
+
+### Fixed
+
+- **The upstream ledger's gate** (`scripts/upstream_ledger.py --check`) failed on 2.0.1's tree. On 2026-12-07 ganita
+  1.3.0 and bayan 1.11.2 closed and archived five of bodh's issues: L1, L3, L3b's bayan half, L7, and bayan's Unicode
+  tables. Neither release is in the cyrius 6.7.18 pin, which carries ganita 1.2.15 and bayan 1.11.1, so the stand-ins
+  stay. `docs/development/issues/README.md` lists the five under "Closed upstream, not in the pin". The script checks
+  each row against `lib/<repo>.cyr`'s version and fails once the pin carries the fix. L1's note in the vendored files
+  says so.
+- **Docs.**
+  - The migration guide said "Dead-code elimination keeps only what a program calls", which is false at 6.7.18. It
+    now says what stays (globals, and any function whose address is taken), with 2.0.2's numbers.
+  - CLAUDE.md, the README and `state.md` name bhava 3.0 as a consumer: it pins this port under its `psychology`
+    feature.
+  - The roadmap notes that two of its changes reach bhava's calls: 2.1 wave a (`retrieval_probability`, and the base
+    level near B = 0, 7.0·10⁹ → 8.6·10⁸ ulp) and 2.4's deprecations. Its new consumer rule asks that such changes
+    ship opt-in or be announced to bhava first.
+
+### For bhava's re-pin
+
+- Re-pin bodh to tag `2.0.2` and re-vendor `lib/bodh.cyr`. Nothing at the call sites changes: the names, signatures
+  and check order are the same, and so is every non-NaN result's bits.
+- bodh's static data in a psychology build falls by 39,904 B (50,224 → 10,320 B, ELF). The saving across the two
+  libraries needs bhava's own kimiya tables in kimiya 2.0.2's `const` form, copied byte for byte. Then exp's and ln's
+  four tables (33,512 B) are stored once between bhava and bodh. atan2's two (6,360 B, read only by
+  `BdhAffect_angle`) are shared with any sibling that vendors kimiya's atan2.
+- bhava's own NaN handling around bodh's calls is unaffected: bodh's primitives now quiet a signaling NaN, as glibc
+  does.
+- bhava's `psychology/base_level_activation` twin (5 ages, decay 0.5) should drop as bodh's own twin does
+  (bodh's: 775 → 439 ns).
+
 ## [2.0.1] - 2026-12-03 — P(-1) hardening
 
 A P(-1) pass over 2.0.0 (CLAUDE.md): a security review, a review of every path the golden corpus can't reach, a
@@ -324,7 +439,8 @@ The Rust crate stays at 1.1.0 and gets no further releases.
   - **Divergence rows:** none new. Row 20 now covers an Affect passed by pointer where 1.1.0 passes it by value; a
     null one gives NaN, and Happiness from the classifier, as a NaN affect does. Row 17 names `regulate` and
     `canonical_affect`.
-  - **Golden rows:** `emotion.tsv`, 21,632 rows, with bhava 2.0.0's six call shapes as noted rows. The corpus is
+  - **Golden rows:** `emotion.tsv`, 21,632 rows, with bhava's six call shapes as noted rows (2.0.0's, which 2.1.0,
+    the version bhava 3.0 ports, makes unchanged). The corpus is
     247,106 rows ok and 888 accepted on three targets.
   - **Tests:** all 30 of emotion.rs's tests are carried in `tests/emotion.tcyr`, and the fuzz harness reads Affect,
     AppraisalDimensions, BasicEmotion and RegulationStrategy.
@@ -364,7 +480,8 @@ The Rust crate stays at 1.1.0 and gets no further releases.
     `BdhComparisonDirection`, generated, with their JSON codecs and the comparison weights.
   - **Divergence rows:** none new. [ADR 0002](docs/adr/0002-port-api-divergences.md) row 8 refuses a count at or past
     2⁶³; rows 2, 17 and 20 name the attribution error, the direction and the info.
-  - **Golden rows:** `social.tsv`, 6,363 rows, with bhava 2.0.0's `attribution_type` call as noted rows. The corpus
+  - **Golden rows:** `social.tsv`, 6,363 rows, with bhava's `attribution_type` call as noted rows (2.0.0's, unchanged
+    in 2.1.0, the version bhava 3.0 ports). The corpus
     is 280,508 rows ok and 968 accepted on three targets.
   - **Tests:** all 23 of social.rs's tests are carried in `tests/social.tcyr`, and the fuzz harness reads
     CovariationInfo, AttributionType and ComparisonDirection.

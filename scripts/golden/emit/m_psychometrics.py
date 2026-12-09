@@ -19,7 +19,9 @@ bisection over f32 bit patterns, six patterns either way) for the total and each
 rounds to just above, at and just below −1 (the Spearman-Brown refusal); reverse keys at the range's edge, duplicated
 and past 2⁶³; f32's reverse-keying at its rounding and overflow edges; profile_similarity's 1e-15 cut-off from both
 sides; matrices of 64 to 1,000 respondents, on both sides of the port's move from frame scratch to the work-table pool;
-and seeded calls."""
+and seeded calls. And bhava 2.1.0's trait_reliability call (port plan §2 item 8), noted `bhava: trait_reliability`: its
+f32 item matrices passed to cronbachs_alpha untouched (its doc example and tests, then seeded Likert and [-1, 1]
+matrices), first and from their own seed."""
 import math
 import struct
 from pathlib import Path
@@ -467,6 +469,27 @@ def json_item_grid(r):
 
 # ── the module ──
 
+# ── bhava 2.1.0's call (port plan §2 item 8) ──
+
+BHAVA_ALPHA = "bhava: trait_reliability"
+
+
+def bhava_matrices():
+    """cronbachs_alpha's item matrices as bhava 2.1.0's trait_reliability passes them, its f32 scores untouched: its
+    psychology.rs doc example and tests (identical items, a NaN score, no items), then seeded f32 matrices of Likert
+    and [-1, 1] trait scores (2 to 6 items, 2 to 12 respondents), from their own seed."""
+    r = Rng(0xB4A7_B210)
+    g = [mat([[3.0, 4.0, 5.0, 3.0, 4.0], [2.0, 3.0, 4.0, 3.0, 3.0], [4.0, 5.0, 5.0, 4.0, 5.0]]),
+         mat([[3.0, 4.0, 5.0, 3.0, 4.0]] * 3), [f32s([1.0, NAN, 3.0]), f32s([2.0, 3.0, 4.0])], []]
+    for kind in range(40):
+        k, n = r.int(2, 6), r.int(2, 12)
+        if kind % 2 == 0:
+            g.append([[float(r.int(1, 5)) for _ in range(n)] for _ in range(k)])
+        else:
+            g.append([[S.to_f32(r.uniform(-1.0, 1.0)) for _ in range(n)] for _ in range(k)])
+    return g
+
+
 def matrix_tokens(items):
     out = [v(len(items))]
     for item in items:
@@ -478,9 +501,9 @@ def emit():
     m = Module(MOD)
     r = Rng(0x9E2C_0403)
 
-    def rows(fn, fun, grid, tokens):
+    def rows(fn, fun, grid, tokens, noted=()):
         seen = set()
-        for args in grid:
+        for args, note in [(a, BHAVA_ALPHA) for a in noted] + [(a, None) for a in grid]:
             ins = tokens(args)
             key = wire_list(ins)
             if key in seen:
@@ -490,10 +513,11 @@ def emit():
                 outs = [f(fun(*args))]
             except Refusal as x:
                 outs = [err(x.variant)]
-            m.row(fn, "B", ins, outs)
+            m.row(fn, "B", ins, outs, note)
 
     mg = matrix_grid(r)
-    rows("psychometrics::cronbachs_alpha", cronbachs_alpha, [(x,) for x in mg], lambda a: matrix_tokens(a[0]))
+    rows("psychometrics::cronbachs_alpha", cronbachs_alpha, [(x,) for x in mg], lambda a: matrix_tokens(a[0]),
+         [(x,) for x in bhava_matrices()])
     rows("psychometrics::split_half_reliability", split_half_reliability, [(x,) for x in mg],
          lambda a: matrix_tokens(a[0]))
     rows("psychometrics::score_dimension", score_dimension, score_grid(r),

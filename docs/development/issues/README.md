@@ -30,3 +30,19 @@ carries an `UPSTREAM(Ln)` marker naming its issue, and goes when the issue is fi
 
 The L1–L4 and L7–L9 addenda were drafted at M0 step 10 and M1 part 3b, and their wording was brought to 2.0.0 before
 filing. L5 and L6, stand-ins bodh carried from pramana without a draft of its own, got theirs at filing.
+
+## Closed upstream, not in the pin (2026-12-08, bodh 2.0.2)
+
+ganita 1.3.0 and bayan 1.11.2 (both 2026-12-07) closed and archived five of the issues above. Neither release is in the
+cyrius 6.7.18 pin, whose stdlib carries ganita 1.2.15 and bayan 1.11.1 (`lib/ganita.cyr`, `lib/bayan.cyr`), and the pin
+moves only with a toolchain update, scheduled separately. So each stand-in stays, with its `UPSTREAM` note, until the pin
+carries the fix; that release retires it and drops its row here. `scripts/upstream_ledger.py --check` holds each row
+against `lib/`: once `lib/<repo>.cyr` reaches the version in "Closed in", the row fails until the stand-in goes.
+
+| Ledger | Closed in | The pin carries | What retiring the stand-in takes |
+|---|---|---|---|
+| L1 | ganita 1.3.0 | ganita 1.2.15 | `ganita_f64_<f>_cr` for exp, ln, pow, atan2, tanh, log1p and log2 (ganita ADR 0006, opt-in): every class C row at 0 ulp. ganita's tier vendors the same kimiya, pramana and ushma code, so the bits are the same by construction |
+| L3 | bayan 1.11.2 | bayan 1.11.1 | bayan's f32 shortest printer in `src/dtoa.cyr`, for `src/fmtf32.cyr`: every JSON f32 row byte for byte |
+| L3b (bayan's half) | bayan 1.11.2 | bayan 1.11.1 | the number node's span, for `_bdh_json_num_text`; L3b's cyrius half (the f32 decimal parse) is still open |
+| L7 | bayan 1.11.2 | bayan 1.11.1 | `JTAG_UINT` and the serde_json number rules (bayan ADR 0015), for the pre-pass `_bdh_json_lift`; bayan now refuses raw control bytes itself |
+| — | bayan 1.11.2 | bayan 1.11.1 | nothing in `src/`: bayan generates its own Unicode tables (bayan ADR 0016), so the measured cost (`port-parity.md` §4d) goes with the pin |

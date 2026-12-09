@@ -157,3 +157,156 @@ fn _bdh_powi(x: f64, n): f64 {
     var r: f64 = _bdh_cr_pow(x, nf);
     return r;
 }
+
+# ── t^(-1/2), correctly rounded (2.0.2) ──
+# base_level_activation's terms at ACT-R's default decay 0.5 (bhava's every call): RN(t^(-1/2)) for a positive finite
+# t, the value _bdh_cr_pow(t, -0.5) gives, in under half its time. Both are correctly rounded, and a correctly
+# rounded value is unique, so the bits are the same for every such t. The argument:
+# 1. t = 2^(2k)·u with u in [1, 4): only the exponent changes, so it is exact (a subnormal t is scaled by 2^54 first,
+#    exactly). t^(-1/2) = 2^-k·r with r = u^(-1/2) in (1/2, 1].
+# 2. y = RN(1/RN(√u)) lies in [1/2, 1], within 2 ulps of r: each rounding is within 2^-53 relative.
+# 3. The filter, for y more than 4 ulps inside (1/2, 1), where the spacing is 2^-53 throughout. With e = 1 − y²·u,
+#    r − y = y·((1 − e)^(-1/2) − 1) = y·e/2 + ρ, |ρ| ≤ (3/8)·y·e²·(1 + 2^-49) < 2^-101.4, since |e| ≤ 2^-50 by step 2.
+#    y² = a + β and a·u = c + δ exactly (Dekker's products: no underflow, |β| ≤ 2^-54, |δ| ≤ 2^-53); 1 − c is exact
+#    (Sterbenz, c in [1/2, 2]); e is (1 − c) − δ − β·u in three roundings, each below 2^-101 (β·u's below 2^-105), so it
+#    is within 2^-99.5 of the true e, and h = RN(y·e)/2 within 2^-99 of r − y: 2^-46 ulps. So when h is more than 2^-40
+#    ulps from every odd multiple of half an ulp, RN(r) is y plus h rounded to a whole number of ulps, 0 or ±1 here.
+#    Otherwise (about 2^-39 of arguments, and every y within 4 ulps of 1/2 or 1) step 4 decides.
+# 4. For m > 0, r < m exactly when m²·u > 1. _bdh_rsqrt_cmp decides that in integers, exactly, for the midpoints on
+#    either side of y; y steps toward r until r lies strictly between them, at most twice. Then y = RN(r). r is never a
+#    midpoint, so there is no tie: m²·u = 1 would make u = 1/m², and a midpoint's significand is odd with 54 bits.
+# 5. 2^-k·y is normal for every t (2^-512 < t^(-1/2) ≤ 2^537), so the result is built from y's bits with no rounding.
+# scripts/golden/cr_verify.py checks it against MPFR (`rsqrt`) on three targets, with _bdh_cr_rsqrt_acc (steps 1, 2,
+# 4 and 5 alone) forced on 100,000 arguments, and against _bdh_cr_pow(t, -0.5) bit for bit.
+
+# M²·U for positive integers M ≤ 2^55 + 8 and U < 2^54, exactly: six base-2^28 limbs at out (6 words, least
+# significant first; limbs 0 to 4 below 2^28, limb 5 below 2^36). Every partial product and carried sum is below 2^57,
+# so no step overflows. tests/mathx.tcyr checks it over the whole domain, modulo three primes and on exact powers of 2:
+# only an argument within about 2^-106 of a midpoint reaches the low limbs, which no random argument does.
+fn _bdh_rsqrt_mul(m, u, out): i64 {
+    var mask = 268435455;
+    var m0 = m & mask;
+    var m1 = m >> 28;
+    var c0 = m0 * m0;
+    var c1 = 2 * m1 * m0 + (c0 >> 28);
+    var c2 = m1 * m1 + (c1 >> 28);
+    var d0 = c0 & mask;
+    var d1 = c1 & mask;
+    var d2 = c2 & mask;
+    var d3 = c2 >> 28;
+    var e0 = u & mask;
+    var e1 = u >> 28;
+    var p0 = d0 * e0;
+    var p1 = d1 * e0 + d0 * e1 + (p0 >> 28);
+    var p2 = d2 * e0 + d1 * e1 + (p1 >> 28);
+    var p3 = d3 * e0 + d2 * e1 + (p2 >> 28);
+    var p4 = d3 * e1 + (p3 >> 28);
+    store64(out, p0 & mask);
+    store64(out + 8, p1 & mask);
+    store64(out + 16, p2 & mask);
+    store64(out + 24, p3 & mask);
+    store64(out + 32, p4 & mask);
+    store64(out + 40, p4 >> 28);
+    return 0;
+}
+
+# The sign of m²·u − 1 for m = M·2^-55 and u = U·2^-52 (M and U as _bdh_rsqrt_mul takes them): 1, 0 or −1, from M²·U
+# against 2^162, which is 2^22 at limb 5.
+#must_use
+fn _bdh_rsqrt_cmp(m, u): i64 {
+    var q[48];
+    _bdh_rsqrt_mul(m, u, &q);
+    var q5 = load64(&q + 40);
+    if (q5 > 4194304) { return 1; }
+    if (q5 < 4194304) { return 0 - 1; }
+    if ((load64(&q) | load64(&q + 8) | load64(&q + 16) | load64(&q + 24) | load64(&q + 32)) != 0) { return 1; }
+    return 0;
+}
+
+# RN(t^(-1/2)) for a positive finite t (subnormals included), with the argument above; filter 1 tries step 3, 0 goes
+# straight to step 4. A caller passes only such a t.
+#must_use
+#pure
+fn _bdh_rsqrt_core(t: f64, filter): f64 {
+    var b = load64(&t);
+    var adj = 0;
+    if ((b >> 52) == 0) {
+        var p54: f64 = 0x4350000000000000;          # 2^54
+        var ts: f64 = t * p54;
+        b = load64(&ts);
+        adj = 54;
+    }
+    var frac = b & 0x000FFFFFFFFFFFFF;
+    var ex = (b >> 52) - 1023 - adj;
+    var j = ex & 1;
+    var k = (ex - j) / 2;
+    var ub = ((1023 + j) << 52) | frac;
+    var u: f64 = ub;
+    var s: f64 = f64_sqrt(u);
+    var y: f64 = 1.0 / s;
+    var yb = load64(&y);
+    # y in units of 2^-55: below 1 its significand times 4 (ulp 2^-53), and 1 itself 2^55.
+    var yy = 36028797018963968;
+    if (yb != 0x3FF0000000000000) { yy = ((yb & 0x000FFFFFFFFFFFFF) | 0x0010000000000000) * 4; }
+    var uu = (frac | 0x0010000000000000) << j;
+    var step = 0;
+    if (filter == 1 && yy > 18014398509481984 + 16 && yy < 36028797018963968 - 16) {
+        var a, beta = _bdh_two_prod(y, y);
+        var c, delta = _bdh_two_prod(a, u);
+        var g: f64 = beta * u;
+        var e0: f64 = 1.0 - c;
+        var e1: f64 = e0 - delta;
+        var e: f64 = e1 - g;
+        var ye: f64 = y * e;
+        var p52: f64 = 0x4330000000000000;          # 2^52: h = ye/2, in ulps of 2^-53
+        var hu: f64 = ye * p52;
+        var ahu: f64 = f64_abs(hu);
+        var lo: f64 = 0x3FDFFFFFFFFFC000;           # 1/2 − 2^-40
+        var hi: f64 = 0x3FE0000000002000;           # 1/2 + 2^-40
+        var top: f64 = 0x3FF7FFFFFFFFF000;          # 3/2 − 2^-40
+        if (ahu < lo) {
+            step = 4;
+        } else {
+            if (ahu > hi && ahu < top) {
+                step = 4;
+                if (hu > 0.0) { yy = yy + 4; } else { yy = yy - 4; }
+            }
+        }
+    }
+    while (step < 4) {
+        var up = 2;                                  # half the gap to the next double, in 2^-55 units
+        if (yy == 36028797018963968) { up = 4; }
+        var down = 2;                                # half the gap to the previous one
+        if (yy == 18014398509481984) { down = 1; }
+        if (_bdh_rsqrt_cmp(yy + up, uu) <= 0) {
+            yy = yy + 2 * up;
+        } else {
+            if (_bdh_rsqrt_cmp(yy - down, uu) >= 0) {
+                yy = yy - 2 * down;
+            } else {
+                step = 4;
+            }
+        }
+        step = step + 1;
+    }
+    var rb = (1023 - k) << 52;
+    if (yy != 36028797018963968) { rb = ((1022 - k) << 52) | ((yy / 4) & 0x000FFFFFFFFFFFFF); }
+    var r: f64 = rb;
+    return r;
+}
+
+# RN(t^(-1/2)) for a positive finite t: base_level_activation's d = 0.5 term.
+#must_use
+#pure
+#inline
+fn _bdh_cr_rsqrt(t: f64): f64 {
+    return _bdh_rsqrt_core(t, 1);
+}
+
+# The same value by the exact test alone (steps 1, 2, 4 and 5): scripts/golden/cr_verify.py's accurate path.
+#must_use
+#pure
+#inline
+fn _bdh_cr_rsqrt_acc(t: f64): f64 {
+    return _bdh_rsqrt_core(t, 0);
+}

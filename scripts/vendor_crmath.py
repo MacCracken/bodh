@@ -4,9 +4,9 @@ plan §8.1, ledger L1).
 bodh 1.1.0 calls exp, ln, ln_1p, log2, powf, tanh and atan2 (sqrt is the correctly rounded builtin). Every one already
 exists, correctly rounded, in a finished sibling port, all from kimiya's two-phase (Ziv) method on MPFR-generated
 tables, using only + − × ÷, `f64_sqrt` and integer bit operations:
-- exp, ln, pow, atan2: kimiya 2.0.1's src/mathx.cyr (the originals);
-- log1p, log2: pramana 2.0.1's src/crmath_ext.cyr, built on kimiya's ln core and triple-double helpers;
-- tanh: ushma 2.0.0's src/mathx.cyr, built on kimiya's exp core and helpers.
+- exp, ln, pow, atan2: kimiya 2.0.2's src/mathx.cyr (the originals);
+- log1p, log2: pramana 2.0.2's src/crmath_ext.cyr, built on kimiya's ln core and triple-double helpers;
+- tanh: ushma 2.0.1's src/mathx.cyr, built on kimiya's exp core and helpers.
 
 After pramana's scripts/vendor_crmath.py: this copies the dependency closure (functions with their doc comments, the
 tables and constants they read) from each sibling's **git tag**, never a working tree, and renames every prefix to
@@ -14,6 +14,13 @@ bodh's (`_km_`, `_pmn_km_`, `_pmn_`, `_us_` → `_bdh_`; `_KM_`, `_PMN_KM_`, `_P
 or pramana's code calls one of kimiya's helpers or reads one of its tables through its own copy, the script asserts the
 copy is kimiya's, text for text (after renaming), and then uses kimiya's once. The output order is kimiya's closure in
 kimiya's order, then pramana's functions, then ushma's.
+
+From kimiya 2.0.2 on, kimiya's tables are `const` string literals (its docs/architecture/001-vendored-mathx.md): the
+script gathers `const` items with the `var`s and copies each line byte for byte, renaming only its name, so a program
+that holds several vendors' copies stores the bytes once. A const has no storage and cyrius refuses `&` on one, so the
+three tags move together: the script refuses any copied read `&T` of a const table T, and any ushma copy of a kimiya
+helper or table that differs from kimiya's text, rather than patching a sibling's code (bodh carries no downstream
+workaround; a fix goes to the sibling's tag). Where a table's words agree but its form differs, it says so.
 
     python3 -I -B scripts/vendor_crmath.py .            # write src/crmath_data.cyr and src/crmath.cyr
     python3 -I -B scripts/vendor_crmath.py . --check    # exit 1 when either differs from what the tags give
@@ -29,9 +36,9 @@ import sys
 ROOT = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 and not sys.argv[1].startswith("-") else ".")
 CHECK = "--check" in sys.argv
 REPOS = os.path.dirname(ROOT)
-KIMIYA = ("kimiya", "2.0.1")
-PRAMANA = ("pramana", "2.0.1")
-USHMA = ("ushma", "2.0.0")
+KIMIYA = ("kimiya", "2.0.2")
+PRAMANA = ("pramana", "2.0.2")
+USHMA = ("ushma", "2.0.1")
 
 K_ROOTS = [
     "_km_cr_exp", "_km_cr_exp_fast", "_km_cr_exp_acc",
@@ -79,6 +86,18 @@ def bare(text, start, end):
     body = text[start:end]
     m = re.search(r"^(fn|var|const) ", body, re.M)
     return body[m.start():] if m else body
+
+
+def words(text, start, end):
+    """The 64-bit words a data item holds: a `const` literal's little-endian bytes, an array's initializer, a scalar."""
+    body = bare(text, start, end)
+    lit = re.match(r'const \w+ = "((?:\\x[0-9A-Fa-f]{2})*)";', body)
+    if lit:
+        b = bytes(int(h, 16) for h in re.findall(r"\\x([0-9A-Fa-f]{2})", lit.group(1)))
+        assert len(b) % 8 == 0, "a table literal is not whole 64-bit words"
+        return [int.from_bytes(b[i:i + 8], "little") for i in range(0, len(b), 8)]
+    init = body[body.index("=") + 1:body.rindex(";")]
+    return [int(v, 0) & (2 ** 64 - 1) for v in re.findall(r"-?0[xX][0-9A-Fa-f]+|-?\d+", init)]
 
 
 def git_show(repo, path):
@@ -142,9 +161,11 @@ def generate():
     p_src = git_show(PRAMANA, "src/crmath_ext.cyr")
     u_src = git_show(USHMA, "src/mathx.cyr")
     u_data = git_show(USHMA, "src/mathx_data.cyr")
-    k_fns, k_vars, k_consts = items(k_src, "fn"), items(k_data, "var"), items(k_src, "const")
+    # The data items: scalars are vars; from kimiya 2.0.2 on, the tables are consts.
+    k_tables = items(k_data, "const")
+    k_fns, k_vars, k_consts = items(k_src, "fn"), {**items(k_data, "var"), **k_tables}, items(k_src, "const")
     p_fns, p_vars, p_consts = items(p_src, "fn"), items(p_src, "var"), items(p_src, "const")
-    u_fns, u_vars = items(u_src, "fn"), items(u_data, "var")
+    u_fns, u_vars = items(u_src, "fn"), {**items(u_data, "var"), **items(u_data, "const")}
     for name in K_ROOTS:
         assert name in k_fns, f"kimiya {KIMIYA[1]} has no {name}"
     for name in P_FNS:
@@ -181,13 +202,15 @@ def generate():
                 km = "_km_" + ref[len("_us_"):]
                 assert km in k_fns, f"ushma's {ref} has no kimiya {km}"
                 assert to_bdh(bare(u_src, *u_fns[ref])) == to_bdh(bare(k_src, *k_fns[km])), \
-                    f"ushma's {ref} differs from kimiya's {km}"
+                    f"ushma {USHMA[1]}'s {ref} differs from kimiya {KIMIYA[1]}'s {km}"
                 k_extra.add(km)
             elif ref in u_vars:
                 km = "_KM_" + ref[len("_US_"):]
                 if km in k_vars:
-                    assert to_bdh(bare(u_data, *u_vars[ref])) == to_bdh(bare(k_data, *k_vars[km])), \
-                        f"ushma's {ref} differs from kimiya's {km}"
+                    if to_bdh(bare(u_data, *u_vars[ref])) != to_bdh(bare(k_data, *k_vars[km])):
+                        same = words(u_data, *u_vars[ref]) == words(k_data, *k_vars[km])
+                        raise AssertionError(f"ushma {USHMA[1]}'s {ref} differs from kimiya {KIMIYA[1]}'s {km}"
+                                             + (" in form only: the same words" if same else ""))
                     k_extra.add(km)
                 else:
                     u_own_vars.add(ref)
@@ -200,6 +223,19 @@ def generate():
     cneed |= {n for n in k_extra if n in k_consts}
     order_fns = sorted(seen, key=lambda n: k_fns[n][0])
     order_vars = sorted(need, key=lambda n: k_vars[n][0])
+    tables_used = [n for n in order_vars if n in k_tables]
+    consts_head = [] if not tables_used else [
+        "#",
+        f"# The {len(tables_used)} tables are `const` string literals, as kimiya {KIMIYA[1]} writes them: each "
+        "table's 64-bit words",
+        "# little-endian, word i = load64(NAME + 8·i). A const has no storage, so it is read without `&` "
+        "(the compiler",
+        "# refuses one), nothing writes it, and it counts as no static data. Each line is kimiya's byte for byte "
+        "but its",
+        "# name, so the compiler stores identical literals once: a program that also holds another library's copy of",
+        "# kimiya's tables stores the bytes once (kimiya docs/architecture/001-vendored-mathx.md). The scalars are i64",
+        "# globals holding binary64 bit patterns.",
+    ]
     order_consts = sorted(cneed, key=lambda n: k_consts[n][0])
 
     # Every vendored name, after renaming, must be distinct.
@@ -211,7 +247,9 @@ def generate():
     origins = {r[0]: f"{r[0]} {r[1]} (tag {r[1]}, {git_commit(r)})" for r in (KIMIYA, PRAMANA, USHMA)}
     common = [
         "# UPSTREAM(L1): ganita:docs/development/issues/2026-11-09-correctly-rounded-exp-sin-cos-hypot.md",
-        "#   replace with ganita's correctly rounded tier once it has one; parity: every class C row at 0 ulp",
+        "#   ganita 1.3.0 closed it with its correctly rounded tier, which the cyrius 6.7.18 pin (ganita 1.2.15) "
+        "lacks;",
+        "#   replace with that tier when the pin carries it. parity: every class C row at 0 ulp",
     ]
     data_head = [
         "# crmath_data.cyr — the tables of bodh's correctly rounded primitives (ADR 0003), vendored from",
@@ -219,8 +257,10 @@ def generate():
         f"# with {origins['ushma']}'s tanh threshold.",
         "# GENERATED by scripts/vendor_crmath.py: do not edit. Regenerate: python3 -I -B scripts/vendor_crmath.py .",
         "#",
-        f"# The {len(order_vars) + len(u_own_vars)} tables src/crmath.cyr reads, renamed to `_BDH_`. kimiya and ushma "
-        "are GPL-3.0-only, as bodh is.",
+        f"# The {len(order_vars) + len(u_own_vars)} tables and constants src/crmath.cyr reads, renamed to `_BDH_`. "
+        "kimiya "
+        "and ushma are GPL-3.0-only, as bodh is.",
+        *consts_head,
         *common, "", "",
     ]
     fns_head = [
@@ -245,6 +285,13 @@ def generate():
         "".join(p_src[p_vars[n][0]:p_vars[n][1]] + "\n" for n in sorted(p_own_vars, key=lambda n: p_vars[n][0])) + \
         "".join(p_src[p_fns[n][0]:p_fns[n][1]] + "\n" for n in P_FNS)
     u_part = "".join(u_src[u_fns[n][0]:u_fns[n][1]] + "\n" for n in U_FNS)
+    # No copied code may take the address of a const table: cyrius refuses it, and the fix belongs in that sibling's
+    # tag, not here.
+    for who, part in ((f"kimiya {KIMIYA[1]}", k_part), (f"pramana {PRAMANA[1]}", p_part), (f"ushma {USHMA[1]}", u_part)):
+        for t in k_tables:
+            bad = re.findall(r"&" + to_bdh(t) + r"\b", to_bdh(part))
+            assert not bad, (f"{who}'s code reads kimiya {KIMIYA[1]}'s const table {t} through `&` ({len(bad)} reads): "
+                             f"its tag predates kimiya's const tables, so wait for one that doesn't")
     data_part = "".join(k_data[k_vars[n][0]:k_vars[n][1]] + "\n" for n in order_vars) + \
         "".join(u_data[u_vars[n][0]:u_vars[n][1]] + "\n" for n in sorted(u_own_vars, key=lambda n: u_vars[n][0]))
     fns_text = "\n".join(fns_head) + wrap(to_bdh(

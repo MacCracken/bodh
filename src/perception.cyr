@@ -274,7 +274,11 @@ fn _bdh_signal_detection_from_doc(doc, out): i64 {
 #must_use
 fn BdhSignalDetection_from_json(out: *BdhSignalDetection, buf, len): i64 {
     if (out == 0) { return BDH_ERR_INVALID_PARAMETER; }
-    return _bdh_json_decode(buf, len, &_bdh_signal_detection_from_doc, out);
+    var doc[_BDH_JSON_DOC_SIZE];
+    var e = _bdh_json_open(&doc, buf, len);
+    if (e == BDH_ERR_NONE) { e = _bdh_signal_detection_from_doc(&doc, out); }
+    _bdh_json_close(&doc);
+    return e;
 }
 
 # Appends a GestaltPrinciple's serde_json text, its unit variant `"CommonFate"`. BDH_ERR_NONE, BDH_ERR_OUT_OF_MEMORY, or
@@ -289,7 +293,11 @@ fn bdh_gestalt_principle_to_json(v, sb): i64 {
 # Err(BDH_ERR_INVALID_PARAMETER) for a null buffer with len > 0 or a negative len.
 #must_use
 fn bdh_gestalt_principle_from_json(buf, len): Result {
-    var t, v = _bdh_json_read_enum(buf, len, &bdh_gestalt_principle_name, _BDH_GESTALT_PRINCIPLE_COUNT);
+    var names[_BDH_JSON_ENUM_NAMES_SIZE];
+    for (var k = 0; k < _BDH_GESTALT_PRINCIPLE_COUNT; k = k + 1) {
+        store64(&names + k * 8, bdh_gestalt_principle_name(k));
+    }
+    var t, v = _bdh_json_read_unit(buf, len, &names, _BDH_GESTALT_PRINCIPLE_COUNT);
     if (is_ok(t) == 0) { return Err(v); }
     return Ok(v);
 }

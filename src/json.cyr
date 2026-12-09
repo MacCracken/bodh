@@ -18,7 +18,10 @@
 #    and refuses a raw control byte in a string, as serde_json does anywhere (ledgers L7 and L9).
 # 2. **The tree.** bayan parses the rewritten text into an arena: a bump allocator over a work-table pool claim. The
 #    claim starts at 24 times the text and doubles while bayan runs out. The document keeps the rewritten text too,
-#    for the f32 reader. Nothing of a document outlives `_bdh_json_close`, and `_bdh_json_decode` closes on every path.
+#    for the f32 reader. Nothing of a document outlives `_bdh_json_close`, and every reader closes on every path.
+#    A type's reader opens the document, calls its own `_bdh_<type>_from_doc` and closes it, with no function pointer
+#    between them: cyrius 6.7.18's dead-code elimination keeps every function whose address is taken, even inside a
+#    dead function, so a pointer would carry the readers and bayan's parser into every program (2.0.2).
 # 3. **The readers** take values from the tree with serde's rules for each Rust type bodh 1.1.0's types hold:
 #    - an f64: any JSON number, correctly rounded, refusing one past f64's range (serde_json's "number out of range");
 #    - an f32: any JSON number rounded to f32 once, refusing one past f32's range (ledger L3b);
@@ -29,7 +32,8 @@
 #    - a struct: serde derive's rules (`_bdh_json_struct`);
 #    - an enum: externally tagged, a unit variant (`_bdh_json_unit_variant`) or a newtype variant
 #      (`_bdh_json_newtype_variant`), the only two forms 1.1.0's enums take. A fieldless enum's whole document reads
-#      through `_bdh_json_read_enum` with its generated name function, and writes through `_bdh_json_w_enum` (M2).
+#      through `_bdh_json_read_unit` with the names its generated name function gives, and writes through
+#      `_bdh_json_w_enum` (M2).
 # Every serde_json refusal is BDH_ERR_DESERIALIZE. Memory that can't be had is BDH_ERR_OUT_OF_MEMORY, and a caller's
 # own bad argument (a null buffer, one too small) is BDH_ERR_INVALID_PARAMETER. Where bayan refuses a whole document
 # that serde_json reads (a duplicate key, nesting past 128 levels, a lone surrogate escape, in a member serde_json
@@ -531,8 +535,10 @@ fn _bdh_json_close(doc): i64 {
     return 0;
 }
 
-# Decodes text[0, n): opens it, calls `fp(doc, ctx)` (a type's reader, returning an error code; it takes the tree from
-# `_bdh_json_root(doc)`), and closes it on every path. Returns the open's error or the reader's.
+# Decodes text[0, n): opens it, calls `fp(doc, ctx)` (a reader, returning an error code; it takes the tree from
+# `_bdh_json_root(doc)`), and closes it on every path. Returns the open's error or the reader's. The tests' and the
+# fuzzer's generic form: each of bodh's own readers opens, reads and closes directly, because cyrius 6.7.18's dead-code
+# elimination keeps a function whose address is taken even in a dead function (2.0.2).
 #must_use
 fn _bdh_json_decode(text, n, fp, ctx): i64 {
     if (fp == 0) { return BDH_ERR_INVALID_PARAMETER; }
@@ -774,32 +780,37 @@ fn _bdh_json_newtype_variant(v, names, n, out): i64 {
 # The most members a unit enum may have for `_bdh_json_read_enum` (bodh 1.1.0's largest has 8).
 const _BDH_JSON_ENUM_MAX = 32;
 
-# A unit enum's document, read through `_bdh_json_decode`: ctx holds the enum's name function and its member count,
-# and gets the member at +16.
+# The bytes of a name table for `_bdh_json_read_unit`: _BDH_JSON_ENUM_MAX C-string pointers.
+const _BDH_JSON_ENUM_NAMES_SIZE = 256;
+
+# Reads a fieldless enum's document, buf[0, len), against its member names: names[0 … count − 1], C strings in member
+# order, which the enum's reader fills from its generated name function (`bdh_<enum>_name`) with `_BDH_<ENUM>_COUNT`.
+# Ok(the member, 0 … count − 1) for serde's unit variant, `"Name"` or `{"Name":null}`; Err(BDH_ERR_DESERIALIZE) for any
+# document serde_json refuses (ADR 0002 row 16 for bayan's whole-document refusals), Err(BDH_ERR_OUT_OF_MEMORY) when
+# the tree can't be had, Err(BDH_ERR_INVALID_PARAMETER) for a null table or a count outside [1, _BDH_JSON_ENUM_MAX],
+# then for a null buffer with len > 0 or a negative len. Each reader calls its name function and this directly, never
+# through a function pointer: cyrius 6.7.18's dead-code elimination keeps every function whose address is taken, even
+# in a dead function, so a pointer would keep the JSON machinery in every program (2.0.2).
 #must_use
-fn _bdh_json_enum_doc(doc, ctx): i64 {
-    var names[256];
-    var fp = load64(ctx);
-    var n = load64(ctx + 8);
-    for (var k = 0; k < n; k = k + 1) { store64(&names + k * 8, fncall1(fp, k)); }
-    return _bdh_json_unit_variant(_bdh_json_root(doc), &names, n, ctx + 16);
+fn _bdh_json_read_unit(buf, len, names, count): Result {
+    if (names == 0 || count < 1 || count > _BDH_JSON_ENUM_MAX) { return Err(BDH_ERR_INVALID_PARAMETER); }
+    var doc[_BDH_JSON_DOC_SIZE];
+    var m = 0;
+    var e = _bdh_json_open(&doc, buf, len);
+    if (e == BDH_ERR_NONE) { e = _bdh_json_unit_variant(_bdh_json_root(&doc), names, count, &m); }
+    _bdh_json_close(&doc);
+    if (e != BDH_ERR_NONE) { return Err(e); }
+    return Ok(m);
 }
 
-# Reads a fieldless enum's document, buf[0, len), by the enum's generated name function (`&bdh_<enum>_name`) and member
-# count (`_BDH_<ENUM>_COUNT`): Ok(the member, 0 … count − 1) for serde's unit variant, `"Name"` or `{"Name":null}`;
-# Err(BDH_ERR_DESERIALIZE) for any document serde_json refuses (ADR 0002 row 16 for bayan's whole-document refusals),
-# Err(BDH_ERR_OUT_OF_MEMORY) when the tree can't be had, Err(BDH_ERR_INVALID_PARAMETER) for a null buffer with len > 0,
-# a negative len, a null name function or a count outside [1, _BDH_JSON_ENUM_MAX].
+# `_bdh_json_read_unit` by the enum's name function, called through a pointer: the tests' generic form. bodh's own
+# readers fill their table directly, so no function's address is taken (2.0.2).
 #must_use
 fn _bdh_json_read_enum(buf, len, name_fn, count): Result {
     if (name_fn == 0 || count < 1 || count > _BDH_JSON_ENUM_MAX) { return Err(BDH_ERR_INVALID_PARAMETER); }
-    var ctx[24];
-    store64(&ctx, name_fn);
-    store64(&ctx + 8, count);
-    store64(&ctx + 16, 0);
-    var e = _bdh_json_decode(buf, len, &_bdh_json_enum_doc, &ctx);
-    if (e != BDH_ERR_NONE) { return Err(e); }
-    return Ok(load64(&ctx + 16));
+    var names[_BDH_JSON_ENUM_NAMES_SIZE];
+    for (var k = 0; k < count; k = k + 1) { store64(&names + k * 8, fncall1(name_fn, k)); }
+    return _bdh_json_read_unit(buf, len, &names, count);
 }
 
 # ── reading: an f32 (ledger L3b) ────────────────────────────────────────────────────────────────
@@ -1182,7 +1193,7 @@ fn bdh_err_to_json(code, sb): i64 {
     return e;
 }
 
-# A 1.x BodhError document's code, read through `_bdh_json_decode` into out: the externally tagged newtype variant
+# A 1.x BodhError document's code, read from an open document into out: the externally tagged newtype variant
 # {"Name": "message"}, the message a string of UTF-8, then dropped.
 #must_use
 fn _bdh_err_from_doc(doc, out): i64 {
@@ -1209,7 +1220,10 @@ fn _bdh_err_from_doc(doc, out): i64 {
 #must_use
 fn bdh_err_from_json(buf, len): Result {
     var code[8];
-    var e = _bdh_json_decode(buf, len, &_bdh_err_from_doc, &code);
+    var doc[_BDH_JSON_DOC_SIZE];
+    var e = _bdh_json_open(&doc, buf, len);
+    if (e == BDH_ERR_NONE) { e = _bdh_err_from_doc(&doc, &code); }
+    _bdh_json_close(&doc);
     if (e != BDH_ERR_NONE) { return Err(e); }
     return Ok(load64(&code));
 }

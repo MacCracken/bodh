@@ -115,7 +115,11 @@ fn _bdh_working_memory_from_doc(doc, out): i64 {
 #must_use
 fn BdhWorkingMemory_from_json(out: *BdhWorkingMemory, buf, len): i64 {
     if (out == 0) { return BDH_ERR_INVALID_PARAMETER; }
-    return _bdh_json_decode(buf, len, &_bdh_working_memory_from_doc, out);
+    var doc[_BDH_JSON_DOC_SIZE];
+    var e = _bdh_json_open(&doc, buf, len);
+    if (e == BDH_ERR_NONE) { e = _bdh_working_memory_from_doc(&doc, out); }
+    _bdh_json_close(&doc);
+    return e;
 }
 
 impl BdhDualProcess {
@@ -187,7 +191,11 @@ fn _bdh_dual_process_from_doc(doc, out): i64 {
 #must_use
 fn BdhDualProcess_from_json(out: *BdhDualProcess, buf, len): i64 {
     if (out == 0) { return BDH_ERR_INVALID_PARAMETER; }
-    return _bdh_json_decode(buf, len, &_bdh_dual_process_from_doc, out);
+    var doc[_BDH_JSON_DOC_SIZE];
+    var e = _bdh_json_open(&doc, buf, len);
+    if (e == BDH_ERR_NONE) { e = _bdh_dual_process_from_doc(&doc, out); }
+    _bdh_json_close(&doc);
+    return e;
 }
 
 # Rust's `cognitive_load`: `Σ (intrinsic + extraneous) / capacity` over n tasks at `task_loads`, 16-byte (intrinsic,

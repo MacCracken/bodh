@@ -3221,6 +3221,57 @@ def cg_same(want, got):
     return len(want) == len(got) and all(dc_same(a, b) for a, b in zip(want, got))
 
 
+# bhava 2.1.0's pass-through calls (port plan §2 item 8): a `bhava: <call>; ` note sits on the bodh fn bhava's call
+# reaches, with the inputs as bhava gives them (it applies no arithmetic before these four). The emotion and social
+# shapes are checked in their modules (EM_BHAVA; kelley_attribution).
+PASS_BHAVA = {
+    "base_level_activation": "memory::base_level_activation",   # ages in seconds, decay 0.5
+    "retrieval_probability": "memory::retrieval_probability",   # noise 0.4, activation and threshold finite
+    "cognitive_load": "cognition::cognitive_load",
+    "trait_reliability": "psychometrics::cronbachs_alpha",      # f32 scores
+}
+
+
+def is_f32(x):
+    """x is a binary32 value widened (NaN included)."""
+    if x != x:
+        return True
+    try:
+        return struct.unpack("<f", struct.pack("<f", x))[0] == x
+    except OverflowError:
+        return False
+
+
+def bhava_pass(k, fn, ins, note, counts):
+    """The fails of a `bhava: <call>; <description>` note on fn's row; counts[call] goes up by one."""
+    if "; " not in note:
+        return [f"line {k}: the bhava note {note[:50]!r} has no description of its call"]
+    call, rest = note[len("bhava: "):].split("; ", 1)
+    if PASS_BHAVA.get(call) != fn:
+        return [f"line {k}: the note's bhava call {call!r} does not reach {fn}"]
+    if not rest.startswith(fn + "("):
+        return [f"line {k}: the bhava note's description {rest[:40]!r} is not of the {fn} call"]
+    counts[call] = counts.get(call, 0) + 1
+    floats = [x for x in ins if isinstance(x, float)]
+    if call == "base_level_activation" and (not floats or bits(floats[-1]) != bits(0.5)
+                                             or any(not (is_finite_b(bits(t)) and t > 0.0) for t in floats[:-1])):
+        return [f"line {k}: a bhava base_level_activation row whose ages are not positive and finite, or decay not "
+                f"0.5: {ins}"]
+    if call == "retrieval_probability" and (len(floats) != 3 or bits(floats[2]) != bits(0.4)
+                                             or not all(is_finite_b(bits(x)) for x in floats[:2])):
+        return [f"line {k}: a bhava retrieval_probability row with a non-finite input or noise not 0.4: {ins}"]
+    if call == "trait_reliability" and not all(is_f32(x) for x in floats):
+        return [f"line {k}: a bhava trait_reliability row with a score that is no f32: {ins}"]
+    return []
+
+
+def bhava_coverage(module, counts):
+    """(the coverage fails, a description) of the pass-through calls whose fn is in module."""
+    calls = [c for c, fn in PASS_BHAVA.items() if fn.startswith(module + "::")]
+    fails = [f"coverage: no `bhava: {c}` row" for c in calls if not counts.get(c)]
+    return fails, ", ".join(f"{counts.get(c, 0)} bhava {c}" for c in calls)
+
+
 def check_cognition(root, rows, notes):
     """Every cognition row re-derived, the ADR 0002 row 8 and row 16 notes placed exactly, and the grid's coverage.
     Returns (fails, the source values read and the edges reached: a description)."""
@@ -3251,8 +3302,11 @@ def check_cognition(root, rows, notes):
     nb_q = set()                      # nback_accuracy's capacity / n, bits, in Ok rows
     edges = set()                     # other edges: (fn, what)
     nonfinite_json, sequence_json = set(), set()
+    bhava = {}
     for k, fn, cls, ins, outs in rows:
         note = notes[k]
+        if note.startswith("bhava: "):
+            fails += bhava_pass(k, fn, ins, note, bhava)
         if fn in COG_FNS:
             want_cls = COG_FNS[fn][0]
         elif fn in COG_JSON:
@@ -3404,8 +3458,10 @@ def check_cognition(root, rows, notes):
             fails.append(f"coverage: {s}::from_json accepts no sequence form")
     shown = "; ".join(f"{s} {', '.join(f'{n}: {t}' for n, t in fields[s])} default "
                       f"({', '.join(repr(v) for v in defaults[s])})" for s in COG_STRUCTS)
+    bfails, bread = bhava_coverage("cognition", bhava)
+    fails += bfails
     read = (f"the pub fns, {shown} read independently; {reads} documents re-read by model 2, {mapped} of them bayan's "
-            f"whole-document refusals; {adr8} usize rows past 2^63 noted as ADR 0002 row 8")
+            f"whole-document refusals; {adr8} usize rows past 2^63 noted as ADR 0002 row 8; {bread}")
     return fails, read
 
 
@@ -3676,8 +3732,11 @@ def check_memory(root, rows, notes):
     ch_to, ch_from = set(), set()     # ChunkHistory's JSON edges
     reads = mapped = 0
     min_w = bits(MEM["min_positive"])
+    bhava = {}
     for k, fn, cls, ins, outs in rows:
         note = notes[k]
+        if note.startswith("bhava: "):
+            fails += bhava_pass(k, fn, ins, note, bhava)
         if fn in MEM_FNS:
             want_cls = MEM_FNS[fn][0]
         elif fn in MM_JSON:
@@ -3838,7 +3897,9 @@ def check_memory(root, rows, notes):
             f"independently; base_level_activation's sum at MIN_POSITIVE and an ulp either side, the log space "
             f"from below and from +inf; {pl.reads + reads} documents re-read by model 2, {pl.mapped + mapped} of them "
             f"bayan's whole-document refusals")
-    return fails, read
+    bfails, bread = bhava_coverage("memory", bhava)
+    fails += bfails
+    return fails, read + "; " + bread
 
 
 # attention.rs, one fn each, in the same manner: comparisons by f_cmp, `-x` by neg (−0.0 for +0.0), every `+ − × ÷`
@@ -6152,10 +6213,13 @@ def check_psychometrics(root, rows, notes):
     edges = {}                        # fn's short name → the PM_EDGES names reached
     nonfinite_json, sequence_json, f32_range = set(), set(), set()
     reads = mapped = 0
+    bhava = {}
     for k, fn, cls, ins, outs in rows:
         note = notes[k]
         if "ADR 0002 row 8" in note:
             fails.append(f"line {k}: an ADR 0002 row 8 note: {note[:50]!r}")
+        if note.startswith("bhava: "):
+            fails += bhava_pass(k, fn, ins, note, bhava)
         if fn in PM_FNS:
             want_cls = PM_FNS[fn][0]
         elif fn in PM_JSON or fn in dim.kind:
@@ -6165,7 +6229,7 @@ def check_psychometrics(root, rows, notes):
             continue
         if cls != want_cls:
             fails.append(f"line {k}: {fn} is class {cls}, must be {want_cls}")
-        if not (note.startswith(fn + "(") or note.startswith("ADR 0002 row 16: ")):
+        if not (note.startswith(fn + "(") or note.startswith("ADR 0002 row 16: ") or note.startswith("bhava: ")):
             fails.append(f"line {k}: the note {note[:50]!r} is not a description of the {fn} call")
         seen.setdefault(fn, set())
         if fn in dim.kind:
@@ -6270,7 +6334,9 @@ def check_psychometrics(root, rows, notes):
             + (f", {len(gaps)} known gaps not yet ({'; '.join(gaps)})" if gaps else "")
             + f"; {reads + dim.reads} documents re-read by model 2, {mapped + dim.mapped} of them bayan's "
               f"whole-document refusals")
-    return fails, read
+    bfails, bread = bhava_coverage("psychometrics", bhava)
+    fails += bfails
+    return fails, read + "; " + bread
 
 
 # emotion.rs, one fn each: comparisons by f_cmp on the bit patterns, every `+ − × ÷` exact and rounded once (no fused

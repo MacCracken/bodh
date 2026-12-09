@@ -24,7 +24,8 @@ decision-making
 ## Consumers
 
 bhava (psychometric validation), kiran/joshua (NPC cognition, player modeling), agnosai (decision-making models).
-bhava uses the Rust crate; none consumes the Cyrius port yet. The current list is in `state.md`.
+bhava 3.0, its Cyrius port, consumes the port under its `psychology` feature; its 2.x line uses the Rust crate. The
+current list, with the pinned versions, is in `state.md`.
 
 ## Quick Start
 
