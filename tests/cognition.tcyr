@@ -30,7 +30,7 @@ fn _t_err(t, v, code): i64 {
 #must_use
 fn _t_val(t, v): f64 {
     if (is_ok(t) == 0) {
-        var nan: f64 = _BDH_F64_NAN;
+        var nan: f64 = F64_NAN;
         return nan;
     }
     var x: f64 = v;
@@ -163,7 +163,7 @@ fn main(): i64 {
     w3.central_executive_load = under;
     var o2: f64 = w3.available_capacity();
     assert(o2 == 11.0, "load −0.5 clamps to 0: 11 available");
-    var nan64: f64 = _BDH_F64_NAN;
+    var nan64: f64 = F64_NAN;
     var nan32: f32 = nan64;
     w3.central_executive_load = nan32;
     var o3: f64 = w3.available_capacity();
@@ -292,6 +292,32 @@ fn main(): i64 {
     assert(is_ok(z1) == 1 && z2 == 5, "all five");
     assert(load64(ix) == 0 && load64(ix + 8) == 2, "the two 0.5s in index order");
     assert(load64(ix + 16) == 1 && load64(ix + 24) == 3 && load64(ix + 32) == 4, "+0, −0, +0 in index order");
+    # Both sorts, on lists around the switch at 32 and past it: keys from {−0, 0, 0.25, 0.5} by a small generator, so
+    # most are ties. The order is right exactly when each index follows its predecessor, by a smaller key or, the keys
+    # equal, by a greater index (and then every index is there once).
+    var ls = alloc(1000 * 8);
+    var li = alloc(1000 * 8);
+    var bad_order = 0;
+    var seed = 12345;
+    for (var ln = 30; ln <= 1000; ln = ln + 1 + (ln / 40) * 61) {
+        for (var k = 0; k < ln; k = k + 1) {
+            seed = (seed * 1103515245 + 12345) & 0x7FFFFFFF;
+            var pick = (seed >> 16) & 3;
+            var kv: f64 = f64_from(pick) * 0.25 - 0.25;
+            if (pick == 0) { kv = negz; }
+            _t_put(ls, k, kv);
+        }
+        var l1, l2 = bdh_attention_bottleneck(ls, ln, ln, li, ln);
+        if (is_ok(l1) == 0 || l2 != ln) { bad_order = bad_order + 1; }
+        for (var k = 1; k < ln; k = k + 1) {
+            var pi = load64(li + (k - 1) * 8);
+            var ci = load64(li + k * 8);
+            var pk: f64 = load64(ls + pi * 8);
+            var ck: f64 = load64(ls + ci * 8);
+            if (pk < ck || (pk == ck && pi >= ci)) { bad_order = bad_order + 1; }
+        }
+    }
+    assert_eq(bad_order, 0, "lists of 30 to 1,000, heavy with ties: descending, ties in index order");
     assert_eq(_bdh_scratch_claimed(), 0, "no work-table slot left claimed");
 
     test_group("cognition: a null struct (ADR 0002 row 20) and JSON edges");

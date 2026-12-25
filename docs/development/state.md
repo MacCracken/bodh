@@ -5,16 +5,18 @@
 
 ## Version
 
-**2.0.2** in `VERSION`, a patch for bhava's re-pin (kimiya 2.0.2's `const` tables with pramana 2.0.2 and ushma 2.0.1,
-no function pointer keeping the JSON readers alive, a correctly rounded t^(-1/2) at ACT-R's d = 0.5, bhava's call
-shapes in the corpus); before it 2.0.1,
-the P(-1) release, and 2.0.0, the port. `cyrius.cyml` reads it and `dist/bodh.cyr` carries it. The tags are the
-maintainer's to push. The Rust crate stays at **1.1.0** (tag `1.1.0`, `522b448`), frozen in `rust-old/` as the
-functional spec (ADR 0001) until the maintainer retires it.
+**2.1.0** in `VERSION`: the move to cyrius 6.7.24, every upstream stand-in retired (ledger L1–L9), and the first
+accuracy change of the 2.1 line (`burnout_risk` and `asch_conformity` on expm1, ADR 0005). Before it 2.0.2, a patch for
+bhava's re-pin (kimiya 2.0.2's `const` tables with pramana 2.0.2 and ushma 2.0.1, no function pointer keeping the JSON
+readers alive, a correctly rounded t^(-1/2) at ACT-R's d = 0.5, bhava's call shapes in the corpus); 2.0.1, the P(-1)
+release; and 2.0.0, the port. `cyrius.cyml` reads it and `dist/bodh.cyr` carries it. The tags are the maintainer's to
+push. The Rust crate stays at **1.1.0** (tag `1.1.0`, `522b448`), frozen in `rust-old/` as the functional spec (ADR
+0001) until the maintainer retires it.
 
 ## Toolchain
 
-Cyrius **6.7.18** (`cyrius.cyml` `[package].cyrius`). The oracle needs Python 3 and libmpfr (MPFR 4.x).
+Cyrius **6.7.24** (`cyrius.cyml` `[package].cyrius`), with ganita 1.5.1 and bayan 1.11.7 in its stdlib. The oracle
+needs Python 3 and libmpfr (MPFR 4.x).
 
 ## Port progress
 
@@ -121,11 +123,25 @@ retire `rust-old/` when the port no longer needs its text. The 2.1 candidates ar
 | Ledger | ✅ L1, L3, L3b (bayan's half), L7 and bayan's Unicode tables closed upstream (ganita 1.3.0, bayan 1.11.2), not in the 6.7.18 pin; `upstream_ledger.py` holds them against `lib/` |
 | Gates | ✅ `scripts/gates.sh` green in 475 s: one parity summary on ELF, `--bounds`, PE and aarch64 (282,348 ok, 970 accepted); coverage 187 of 187; audit clean. `cr_verify.py` full: 8,781,772 arguments a target (the seven vendored functions and `rsqrt`), 0 mismatches on three targets |
 
+## 2.1.0 — cyrius 6.7.24, and `1 − e^(−x)`
+
+Details in `port-parity.md` §12.
+
+| Step | Status |
+|---|---|
+| Stand-ins | ✅ L1–L9 and bayan's Unicode tables retired: 4 source files and 2 vendoring scripts gone; no value moved |
+| Ledger | ✅ none open; `issues/README.md` lists the twelve retired, their addenda in `issues/archived/`; `upstream_ledger.py` holds each fix against the pin |
+| JSON | ✅ a repeated key in a skipped member reads, as in serde_json (ADR 0002 row 16); a string that is not UTF-8 there still does, by a second parse from a marked copy, as bayan 1.11.2 and later refuse it |
+| Accuracy | ✅ ADR 0005; `burnout_risk` 2.66·10⁴ → 1.70 ulp and `asch_conformity` 2.29 → 1.71 ulp over a study's range, no bit lost near 0 (ADR 0002 row 23) |
+| Corpus | ✅ 286,298 rows: 285,370 ok, 928 accepted (rows 8 and 16) |
+| `cr_verify.py` full | ✅ ganita's eight functions, expm1 among them, and `_bdh_cr_rsqrt`: 10,052,824 arguments a target, 0 mismatches on three targets |
+| Gates | ✅ every CI step on 6.7.24: one parity summary on ELF, `--bounds`, PE and aarch64; 24 test files; coverage 187 of 187; the probes on three targets |
+
 ## Consumers
 
 | Consumer | Language | Depends on |
 |---|---|---|
-| bhava 3.0 (port of 2.1.0, in progress) | Cyrius | `[deps.bodh]` by tag, `dist/bodh.cyr`, under its feature `psychology`: locked at 2.0.1 (`7ccc696`), re-pins 2.0.2; its psychology bridge (M10) calls 11 bodh items |
+| bhava 3.0 (port of 2.1.0, in progress) | Cyrius | `[deps.bodh]` by tag, `dist/bodh.cyr`, under its feature `psychology`: locked at 2.0.2 (`0605e74`); its psychology bridge (M10) calls 11 bodh items |
 | bhava 2.x (2.1.0) | Rust | `bodh = "1"` (optional, `default-features = false`); names 16 bodh items |
 | agnosai 2.6.1 | Cyrius | no bodh dependency yet |
 | kiran, joshua | — | no local repo |

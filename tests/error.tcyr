@@ -18,8 +18,8 @@ fn _t_streq(a, b): i64 {
 # Runs 1.1.0's error.rs tests and the codes' own checks.
 fn main(): i64 {
     alloc_init();
-    var nan: f64 = _BDH_F64_NAN;
-    var inf: f64 = _BDH_F64_INFINITY;
+    var nan: f64 = F64_NAN;
+    var inf: f64 = F64_INFINITY;
 
     test_group("error::test_validation_messages");
     # "x must be finite, got NaN" and the rest: the variant (and Display's fixed part) is what 2.0 keeps.

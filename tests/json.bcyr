@@ -1,8 +1,8 @@
-# json.bcyr — the cost of serde_json's text and of reading it (M1 parts 3a and 3b). Writing: an f64 through
-# src/fmtf.cyr's printer, an f32 through src/fmtf32.cyr's, a usize, and a two-field struct; one cleared builder serves
-# every write, so the loops measure the printers, not the heap. Reading: a whole document each time (the pre-pass,
-# bayan's tree in a pool arena, the reader, the close): an f64, an f32 by the plain path and by the midpoint step,
-# BodhError's document, and a four-field struct. Cyrius only: 1.1.0 benched no serde path.
+# json.bcyr — the cost of serde_json's text and of reading it (M1 parts 3a and 3b). Writing: an f64 and
+# an f32 through bayan's printers, a usize, and a two-field struct; one cleared builder serves every write, so the
+# loops measure the printers, not the heap. Reading: a whole document each time (bayan's tree in a pool arena, the
+# reader, the close): an f64, an f32, one whose decimal is just past an f32 midpoint, BodhError's document, and a
+# four-field struct. Cyrius only: 1.1.0 benched no serde path.
 
 include "tests/lib.cyr"
 
@@ -23,7 +23,7 @@ fn bj_cb_struct(doc, out): i64 {
     store64(&names + 16, "n");
     store64(&names + 24, "v");
     var sl[32];
-    var e = _bdh_json_struct(_bdh_json_root(doc), &names, 4, &sl);
+    var e = _bdh_json_struct(doc, &names, 4, &sl);
     if (e != BDH_ERR_NONE) { return e; }
     e = _bdh_json_f64(load64(&sl), out);
     if (e == BDH_ERR_NONE) { e = _bdh_json_f32(doc, load64(&sl + 8), out + 8); }

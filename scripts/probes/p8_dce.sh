@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Probe P8 (port plan §5 step 9, D13): dead-code elimination for a consumer of the bundle. Two consumers include
-# dist/bodh.cyr (as a dependent's vendored copy would) with [build] dce on: one calls a single primitive (exp), the
-# other all seven. Both must build from the bundle alone and run on every target; on x86_64 ELF the one-call consumer
-# must also be smaller, carrying only exp's closure (elsewhere dead code is NOPed in place). Prints `p8: ok` when every
-# check holds.
+# dist/bodh.cyr (as a dependent's vendored copy would) with [build] dce on: one calls a single function, on one
+# correctly rounded primitive (exp), the other eight, on all eight primitives the library uses. Both must build from the
+# bundle alone and run on every target; on x86_64 ELF the one-call consumer must also be smaller, carrying only its own
+# call's closure (elsewhere dead code is NOPed in place). Prints `p8: ok` when every check holds.
 #
 #   bash scripts/probes/p8_dce.sh [elf,pe,aarch64]
 set -u
@@ -15,10 +15,11 @@ TARGETS="${1:-elf,pe,aarch64}"
 
 cat > "$W/one.cyr" <<'EOF'
 include "dist/bodh.cyr"
-# One primitive: exp(1).
+# One function: the Rasch probability at ability = difficulty, exactly 1/2.
 fn main(): i64 {
-    var x: f64 = _bdh_cr_exp(1.0);
-    if (load64(&x) == 0x4005BF0A8B145769) { return 0; }
+    alloc_init();
+    var t, v = bdh_rasch_probability(0.75, 0.75);
+    if (is_ok(t) == 1 && v == 0x3FE0000000000000) { return 0; }
     return 1;
 }
 var r = main();
@@ -26,18 +27,22 @@ sys_exit_group(r);
 EOF
 cat > "$W/all.cyr" <<'EOF'
 include "dist/bodh.cyr"
-# All seven primitives.
+# Eight functions, on exp, expm1, pow, log2, ln, log1p, tanh and atan2.
 fn main(): i64 {
-    var a: f64 = _bdh_cr_exp(1.0);
-    var b: f64 = _bdh_cr_ln(2.0);
-    var c: f64 = _bdh_cr_pow(2.0, 0.5);
-    var d: f64 = _bdh_cr_atan2(1.0, 1.0);
-    var e: f64 = _bdh_cr_tanh(0.5);
-    var f: f64 = _bdh_cr_log1p(0.25);
-    var g: f64 = _bdh_cr_log2(3.0);
-    var s: f64 = a + b + c + d + e + f + g;
-    if (s > 0.0) { return 0; }
-    return 1;
+    alloc_init();
+    var t1, v1 = bdh_rasch_probability(1.0, 0.5);
+    var t2, v2 = bdh_burnout_risk(0.7, 5.0, 1.0);
+    var t3, v3 = bdh_power_law_of_practice(10, 2.0, 0.4);
+    var t4, v4 = bdh_hicks_law(8, 0.15);
+    var t5, v5 = bdh_d_prime(0.8, 0.2);
+    var s6: f64 = bdh_smoothing_alpha_to_stability(0.25);
+    var s7: f64 = bdh_z_score_to_valence(1.5);
+    var a: BdhAffect = BdhAffect { 0.5, 0.5 };
+    var s8: f64 = BdhAffect_angle(&a);
+    if (is_ok(t1) + is_ok(t2) + is_ok(t3) + is_ok(t4) + is_ok(t5) != 5) { return 1; }
+    var s: f64 = s6 + s7 + s8;
+    if (s > 0.0 && (v1 & v2 & v3 & v4 & v5) != 0) { return 0; }
+    return 2;
 }
 var r = main();
 sys_exit_group(r);
@@ -62,8 +67,10 @@ for t in ${TARGETS//,/ }; do
     all_size=$(stat -c %s "$W/all$sfx" 2>/dev/null || echo 0)
     (cd "$W" && $run "./one$sfx" > /dev/null 2>&1)
     rc=$?
-    echo "p8 $t: one primitive $one_size bytes, all seven $all_size bytes; one-call run exit $rc"
-    [ "$rc" -eq 0 ] || fails=$((fails + 1))
+    (cd "$W" && $run "./all$sfx" > /dev/null 2>&1)
+    arc=$?
+    echo "p8 $t: one function $one_size bytes, eight $all_size bytes; runs exit $rc and $arc"
+    [ "$rc" -eq 0 ] && [ "$arc" -eq 0 ] || fails=$((fails + 1))
     # Dead code is removed (compacted) on x86_64 ELF only; PE and aarch64 NOP it in place, a cyrius limitation the
     # build reports ("compaction declined"), so there the binaries stay the same size (pramana's probe P8 found the same).
     if [ "$t" = elf ]; then

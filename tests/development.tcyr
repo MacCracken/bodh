@@ -71,7 +71,7 @@ fn main(): i64 {
     var t10: f64 = _t_f(0x3DDB7CDFD9D7BDBB);         # 1e-10
     var bad = BDH_ERR_INVALID_PARAMETER;
     var sb = str_builder_new();
-    var nan: f64 = _BDH_F64_NAN;
+    var nan: f64 = F64_NAN;
     var r[16];
 
     test_group("development::test_piaget_from_age");
@@ -148,9 +148,9 @@ fn main(): i64 {
     assert_eq(bdh_piaget_stage_from_age(mz), BDH_PIAGET_STAGE_SENSORIMOTOR, "−0 is age 0");
     var tiny: f64 = _t_f(0x8000000000000001);        # −2^-1074
     assert_eq(bdh_erikson_stage_from_age(tiny), 0 - 1, "the least negative subnormal: None");
-    var inf: f64 = _BDH_F64_INFINITY;
+    var inf: f64 = F64_INFINITY;
     assert_eq(bdh_piaget_stage_from_age(inf), 0 - 1, "+∞: None");
-    var mx: f64 = _BDH_F64_MAX;
+    var mx: f64 = F64_MAX;
     assert_eq(bdh_erikson_stage_from_age(mx), BDH_ERIKSON_STAGE_INTEGRITY_VS_DESPAIR, "f64::MAX: the last stage");
     var below: f64 = _t_f(0x401BFFFFFFFFFFFF);       # 7 − 2^-50
     assert_eq(bdh_piaget_stage_from_age(below), BDH_PIAGET_STAGE_PREOPERATIONAL, "an ulp below 7: preoperational");

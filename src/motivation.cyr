@@ -44,7 +44,7 @@ impl BdhBasicNeeds {
     #must_use
     fn satisfaction(self): f64 {
         if (self == 0) {
-            var nan: f64 = _BDH_F64_NAN;
+            var nan: f64 = F64_NAN;
             return nan;
         }
         var a: f64 = self.autonomy;
@@ -139,7 +139,7 @@ impl BdhTaskValue {
     #must_use
     fn net_value(self): f64 {
         if (self == 0) {
-            var nan: f64 = _BDH_F64_NAN;
+            var nan: f64 = F64_NAN;
             return nan;
         }
         var i: f64 = self.intrinsic_value;
@@ -246,14 +246,14 @@ fn _bdh_basic_needs_from_doc(doc, out): i64 {
     store64(&names + 8, "competence");
     store64(&names + 16, "relatedness");
     var slots[24];
-    var e = _bdh_json_struct(_bdh_json_root(doc), &names, 3, &slots);
+    var e = _bdh_json_struct(doc, &names, 3, &slots);
     if (e != BDH_ERR_NONE) { return e; }
     var vals[24];
     for (var k = 0; k < 3; k = k + 1) {
         if (e == BDH_ERR_NONE) { e = _bdh_json_f64(load64(&slots + k * 8), &vals + k * 8); }
     }
     if (e != BDH_ERR_NONE) { return e; }
-    _bdh_copy_words(out, &vals, 3);
+    memcpy(out, &vals, 24);
     return BDH_ERR_NONE;
 }
 
@@ -281,14 +281,14 @@ fn _bdh_task_value_from_doc(doc, out): i64 {
     store64(&names + 16, "utility_value");
     store64(&names + 24, "cost");
     var slots[32];
-    var e = _bdh_json_struct(_bdh_json_root(doc), &names, 4, &slots);
+    var e = _bdh_json_struct(doc, &names, 4, &slots);
     if (e != BDH_ERR_NONE) { return e; }
     var vals[32];
     for (var k = 0; k < 4; k = k + 1) {
         if (e == BDH_ERR_NONE) { e = _bdh_json_f64(load64(&slots + k * 8), &vals + k * 8); }
     }
     if (e != BDH_ERR_NONE) { return e; }
-    _bdh_copy_words(out, &vals, 4);
+    memcpy(out, &vals, 32);
     return BDH_ERR_NONE;
 }
 

@@ -23,16 +23,6 @@
 # four racing threads; the parity harness fails a module that leaves a slot claimed.
 
 const _BDH_POOL_SLOTS = 8;
-
-# Copies n 8-byte words from src to dst, forward (dst may equal src, or sit below it in an overlap). Every f64 array
-# the library copies goes through here.
-# UPSTREAM(L5): cyrius:docs/development/issues/2026-11-02-memcpy-memset-byte-loops-dominate-frame-copies.md
-#   the stdlib's `memcpy` moves one byte per iteration (pramana measured 80 KB at 134 µs against 17 µs here).
-#   Replace with `memcpy` once it moves words; parity: none (a copy moves bits).
-fn _bdh_copy_words(dst, src, n): i64 {
-    for (var i = 0; i < n; i = i + 1) { store64(dst + i * 8, load64(src + i * 8)); }
-    return dst;
-}
 const _BDH_POOL_OVERFLOW = -2;
 const _BDH_POOL_SLOT_MAX = 1048576;
 const _BDH_BUMP_ALLOCATOR_SIZE = 40;

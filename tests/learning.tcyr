@@ -45,7 +45,7 @@ fn _t_err(t, v, code): i64 {
 #must_use
 fn _t_val(t, v): f64 {
     if (is_ok(t) == 0) {
-        var nan: f64 = _BDH_F64_NAN;
+        var nan: f64 = F64_NAN;
         return nan;
     }
     var x: f64 = v;
@@ -89,7 +89,7 @@ fn main(): i64 {
 
     test_group("learning::test_ebbinghaus_decay");
     var a2, b2 = bdh_ebbinghaus_forgetting(1.0, 1.0);
-    var em1: f64 = _bdh_cr_exp(-1.0);
+    var em1: f64 = ganita_f64_exp_cr(-1.0);
     assert(_t_ok_near(a2, b2, em1, t10) == 1, "t = S: e^-1");
 
     test_group("learning::test_ebbinghaus_full_with_strength");

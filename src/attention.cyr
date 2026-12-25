@@ -2,7 +2,7 @@
 # and its orienting effect, inhibition of return, Feature Integration Theory's visual search and its slope, the
 # attentional blink, and Broadbent's capacity throughput.
 #
-# Each function is 1.1.0's, in its operation order and check order, on the correctly rounded exp (src/crmath.cyr; ADR
+# Each function is 1.1.0's, in its operation order and check order, on the correctly rounded exp (ganita's; ADR
 # 0003): the transcendental ones' golden rows are class C at 0 ulp, the arithmetic ones class B at 0 ulp. A fallible
 # function returns a value-form Result (ADR 0002 row 1). A usize parameter at or past 2^63 is refused with
 # InvalidParameter before any work (ADR 0002 row 8), as is an enum value that is no member (row 17). A bool is a word:
@@ -61,7 +61,7 @@ fn bdh_inhibition_of_return(soa_ms: f64, benefit: f64, crossover_ms: f64, scale:
     var d: f64 = soa_ms - crossover_ms;
     var q: f64 = d / scale;
     var x: f64 = -q;
-    var ex: f64 = _bdh_cr_exp(x);
+    var ex: f64 = ganita_f64_exp_cr(x);
     var den: f64 = 1.0 + ex;
     var sigmoid: f64 = 1.0 / den;
     var two: f64 = 2.0 * sigmoid;
@@ -146,10 +146,10 @@ fn bdh_attentional_blink(lag, baseline_accuracy: f64, depth: f64, blink_center: 
     var sq: f64 = z * z;
     var half: f64 = -0.5;
     var x: f64 = half * sq;
-    var curve: f64 = _bdh_cr_exp(x);
+    var curve: f64 = ganita_f64_exp_cr(x);
     var dip: f64 = depth * curve;
     var acc: f64 = baseline_accuracy - dip;
-    var r: f64 = _bdh_max(acc, 0.0);
+    var r: f64 = f64_max(acc, 0.0);
     return Ok(r);
 }
 
@@ -163,7 +163,7 @@ fn bdh_capacity_throughput(demand: f64, capacity: f64): Result {
     e = _bdh_validate_positive(capacity);
     if (e != BDH_ERR_NONE) { return Err(e); }
     var q: f64 = capacity / demand;
-    var r: f64 = _bdh_min(q, 1.0);
+    var r: f64 = f64_min(q, 1.0);
     return Ok(r);
 }
 

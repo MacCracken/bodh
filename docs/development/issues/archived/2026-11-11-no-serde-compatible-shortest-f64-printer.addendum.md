@@ -1,5 +1,9 @@
 <!-- Filed 2026-12-03: appended to bayan/docs/development/issues/2026-11-11-no-serde-compatible-shortest-f64-printer.md -->
 
+> **Closed in bayan 1.11.2; retired in bodh 2.1.0 (2026-12-24, cyrius 6.7.24).** bayan 1.11.2 has both printers,
+> `bayan_f64_to_json_serde` and `bayan_f32_to_json_serde`; the pin carries 1.11.7. bodh's writers call them. Every JSON
+> f64 and f32 text row holds byte for byte.
+
 ## Also needed: bodh, and the f32 form (2026-12-02, cyrius 6.7.18)
 
 bodh's JSON writes serde_json's text byte for byte (bodh ADR 0004), and three of its serialized fields are **f32**:

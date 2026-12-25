@@ -2,7 +2,7 @@
 # likelihood ratio and the odds form, base-rate neglect, Edwards' conservatism, and sequential updating through a chain
 # of evidence.
 #
-# Each function is 1.1.0's, in its operation order and check order, on the correctly rounded exp and ln (src/crmath.cyr;
+# Each function is 1.1.0's, in its operation order and check order, on the correctly rounded exp and ln (ganita's;
 # ADR 0003): the log-odds functions' golden rows are class C at 0 ulp, the arithmetic ones class B at 0 ulp. A fallible
 # function returns a value-form Result (ADR 0002 row 1). An evidence list is a pointer and a count of 16-byte
 # (likelihood, likelihood_complement) records, checked first (row 18).
@@ -17,7 +17,7 @@
 fn _bdh_bayesian_logit(p: f64): f64 {
     var q: f64 = 1.0 - p;
     var o: f64 = p / q;
-    var r: f64 = _bdh_cr_ln(o);
+    var r: f64 = ganita_f64_ln_cr(o);
     return r;
 }
 
@@ -26,7 +26,7 @@ fn _bdh_bayesian_logit(p: f64): f64 {
 #pure
 fn _bdh_bayesian_logistic(x: f64): f64 {
     var nx: f64 = -x;
-    var ex: f64 = _bdh_cr_exp(nx);
+    var ex: f64 = ganita_f64_exp_cr(nx);
     var den: f64 = 1.0 + ex;
     var r: f64 = 1.0 / den;
     return r;
@@ -41,11 +41,11 @@ fn _bdh_bayesian_llr(likelihood: f64, likelihood_complement: f64): Result {
     if (likelihood == 0.0 && likelihood_complement == 0.0) { return Err(BDH_ERR_COMPUTATION_ERROR); }
     var ratio: f64 = likelihood / likelihood_complement;
     if (_bdh_is_normal(ratio) == 1) {
-        var lr: f64 = _bdh_cr_ln(ratio);
+        var lr: f64 = ganita_f64_ln_cr(ratio);
         return Ok(lr);
     }
-    var la: f64 = _bdh_cr_ln(likelihood);
-    var lb: f64 = _bdh_cr_ln(likelihood_complement);
+    var la: f64 = ganita_f64_ln_cr(likelihood);
+    var lb: f64 = ganita_f64_ln_cr(likelihood_complement);
     var d: f64 = la - lb;
     return Ok(d);
 }
@@ -110,7 +110,7 @@ fn bdh_posterior_odds(prior_odds: f64, lr: f64): Result {
 #pure
 fn bdh_odds_to_probability(odds: f64): f64 {
     if (_bdh_is_nan(odds) == 1 || odds < 0.0) {
-        var nan: f64 = _BDH_F64_NAN;
+        var nan: f64 = F64_NAN;
         return nan;
     }
     if (_bdh_is_finite(odds) == 0) { return 1.0; }

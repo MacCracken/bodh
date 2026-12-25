@@ -2,7 +2,7 @@
 # src/learning.rs).
 #
 # Each function is 1.1.0's, in its operation order and check order, on the correctly rounded primitives
-# (src/crmath.cyr; ADR 0003): its golden rows are class C at 0 ulp (rescorla_wagner's, arithmetic only, class B). A
+# (ganita's; ADR 0003): its golden rows are class C at 0 ulp (rescorla_wagner's, arithmetic only, class B). A
 # fallible function returns a value-form Result: Ok with the f64, or Err with a BDH_ERR_* code (ADR 0002 row 1). A u32
 # parameter is an i64 word, refused with InvalidParameter before any work when it is outside [0, 2^32) (ADR 0002 row 8).
 #
@@ -24,7 +24,7 @@ fn bdh_ebbinghaus_forgetting(time: f64, stability: f64): Result {
     if (e != BDH_ERR_NONE) { return Err(e); }
     var nt: f64 = -time;
     var q: f64 = nt / stability;
-    var r: f64 = _bdh_cr_exp(q);
+    var r: f64 = ganita_f64_exp_cr(q);
     return Ok(r);
 }
 
@@ -78,7 +78,7 @@ fn bdh_power_law_of_practice(trial, initial_time: f64, learning_rate: f64): Resu
     if (e != BDH_ERR_NONE) { return Err(e); }
     var n: f64 = f64_from(trial);
     var nb: f64 = -learning_rate;
-    var p: f64 = _bdh_cr_pow(n, nb);
+    var p: f64 = ganita_f64_pow_cr(n, nb);
     var t: f64 = initial_time * p;
     return Ok(t);
 }

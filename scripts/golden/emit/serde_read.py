@@ -1,13 +1,13 @@
 """Model 1 of serde_json 1.0.154 reading a document (`from_slice`, with `float_roundtrip`: ADR 0004) as the types bodh's
-readers take, and of bayan 1.11.1's whole-document refusals (ADR 0002 row 16). validate.py's model 2 is one
-type-guided stream (pramana's); this one reads in two passes, so the two share no structure.
+readers take, and of the whole-document refusals the port has from bayan (ADR 0002 row 16). validate.py's model 2 is
+one type-guided stream (pramana's); this one reads in two passes, so the two share no structure.
 
 Pass 1 parses the bytes by serde_json's grammar for a value it skips (`ignore_value`): RFC 8259, whitespace being
 space, tab, LF and CR; a string's escapes checked for form only (`ignore_str`: no UTF-8, no surrogate pairing; a raw
 byte below 0x20 refuses); a number checked for form only. A document that fails pass 1 is refused whatever the type:
 serde_json reads or skips every byte before `end()`. The tree keeps each string's raw bytes and each number's text, and
-pass 1 notes what bayan refuses anywhere: nesting past 128 levels, a duplicate key in any object (keys compared
-decoded), a lone surrogate escape in any string.
+pass 1 notes what the port refuses anywhere, as bayan does: nesting past 128 levels, or a lone surrogate escape in any
+string. A repeated key, a number past f64's range and a string that is not UTF-8 it reads as serde_json does.
 
 Pass 2 reads the tree as the type, by serde's rules (serde_json's `deserialize_*` and serde derive's visitors):
 - an f64 or f32: a number token, its exact value correctly rounded once to the format (`float_roundtrip`; an integer
@@ -79,7 +79,7 @@ class Pass1:
     def container(self, c, depth):
         close = 0x7D if c == 0x7B else 0x5D
         self.i += 1
-        items, keys = [], set()
+        items = []
         self.ws()
         if self.at() == close:
             self.i += 1
@@ -90,10 +90,7 @@ class Pass1:
                 if self.at() != 0x22:
                     raise Refuse("a key must be a string")
                 raw = self.string()
-                dk = lenient_decode(raw, self)
-                if dk in keys:
-                    self.note("a duplicate key")
-                keys.add(dk)
+                note_string(raw, self)
                 self.ws()
                 if self.at() != 0x3A:
                     raise Refuse("expected a colon")
@@ -189,33 +186,26 @@ def _units(raw):
     return out
 
 
-def lenient_decode(raw, p1):
-    """A key's decoded bytes as bayan compares them: surrogate pairs joined, a lone surrogate noted (bayan refuses the
-    document) and kept as its code unit."""
-    out, us, k = bytearray(), _units(raw), 0
+def note_string(raw, p1):
+    """Notes what bayan refuses in a string, read or skipped, and the port with it: a lone surrogate escape."""
+    us, k = _units(raw), 0
     while k < len(us):
         kind, v = us[k]
-        if kind == "b":
-            out.append(v)
-        elif 0xD800 <= v <= 0xDBFF and k + 1 < len(us) and us[k + 1][0] == "u" and 0xDC00 <= us[k + 1][1] <= 0xDFFF:
-            out += chr(0x10000 + ((v - 0xD800) << 10) + (us[k + 1][1] - 0xDC00)).encode("utf-8")
+        if kind == "u" and 0xD800 <= v <= 0xDBFF and k + 1 < len(us) and us[k + 1][0] == "u" \
+                and 0xDC00 <= us[k + 1][1] <= 0xDFFF:
             k += 1
-        elif 0xD800 <= v <= 0xDFFF:
+        elif kind == "u" and 0xD800 <= v <= 0xDFFF:
             p1.note("a lone surrogate escape")
-            out += chr(v).encode("utf-8", "surrogatepass")
-        else:
-            out += chr(v).encode("utf-8")
         k += 1
-    return bytes(out)
 
 
-def scan_lone_surrogates(node, p1):
-    """Notes a lone surrogate escape in any string of the tree (keys are noted as pass 1 decodes them)."""
+def scan_strings(node, p1):
+    """Notes each string value of the tree (keys are noted as pass 1 reads them)."""
     stack = [node]
     while stack:
         kind, body = stack.pop()
         if kind == "str":
-            lenient_decode(body, p1)
+            note_string(body, p1)
         elif kind == "arr":
             stack.extend(body)
         elif kind == "obj":
@@ -429,7 +419,7 @@ def serde_read(ty, doc):
     p1 = Pass1(doc)
     try:
         tree = p1.parse()
-        scan_lone_surrogates(tree, p1)
+        scan_strings(tree, p1)
         toks = read(ty, tree)
     except Refuse:
         return [("E", "Deserialize")], None

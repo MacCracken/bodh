@@ -6,7 +6,7 @@ results, overflow to infinity and exact ties round exactly as IEEE round-to-near
 precision can't do that: it misjudges exact ties.
 
 The binding core is pramana's scripts/golden/mpfr_ref.py (kimiya's before it), cut to the functions bodh calls:
-exp, ln, ln_1p, log2, powf, tanh, atan2 and sqrt (port plan §8.1).
+exp, exp_m1, ln, ln_1p, log2, powf, tanh, atan2 and sqrt (port plan §8.1; exp_m1 since 2.1).
 
 No Python package is needed: MPFR (libmpfr.so.6, MPFR 4.x) is called through ctypes. Run
 `python3 -I -B scripts/golden/mpfr_ref.py` for the self-checks.
@@ -40,7 +40,8 @@ _m.mpfr_subnormalize.argtypes = [_P, ctypes.c_int, ctypes.c_int]
 
 # Rust name → MPFR function. The unary ones take x; the binary ones (x, y) in Rust's argument order, which for atan2
 # is `y.atan2(x)` → mpfr_atan2(y, x).
-UNARY = {"exp": "exp", "ln": "log", "ln_1p": "log1p", "log2": "log2", "tanh": "tanh", "sqrt": "sqrt"}
+UNARY = {"exp": "exp", "exp_m1": "expm1", "ln": "log", "ln_1p": "log1p", "log2": "log2", "tanh": "tanh",
+         "sqrt": "sqrt"}
 BINARY = {"powf": "pow", "atan2": "atan2"}
 for _name in UNARY.values():
     getattr(_m, "mpfr_" + _name).argtypes = [_P, _P, ctypes.c_int]
@@ -64,7 +65,8 @@ def _finish(t):
 
 
 def cr(name, x):
-    """The correctly rounded binary64 value of Rust's unary `x.<name>()` (exp, ln, ln_1p, log2, tanh, sqrt)."""
+    """The correctly rounded binary64 value of Rust's unary `x.<name>()` (exp, exp_m1, ln, ln_1p, log2, tanh,
+    sqrt)."""
     _m.mpfr_set_d(ctypes.byref(_a), x, _RNDN)
     t = getattr(_m, "mpfr_" + UNARY[name])(ctypes.byref(_r), ctypes.byref(_a), _RNDN)
     return _finish(t)
@@ -94,6 +96,9 @@ def self_check():
         ("exp", (0.0,), 1.0), ("exp", (-0.0,), 1.0), ("exp", (1.0,), math.e), ("exp", (-math.inf,), 0.0),
         ("exp", (math.inf,), math.inf), ("exp", (710.0,), math.inf), ("exp", (-745.0,), tiny),
         ("exp", (-746.0,), 0.0), ("exp", (math.nan,), math.nan),
+        ("exp_m1", (0.0,), 0.0), ("exp_m1", (-0.0,), -0.0), ("exp_m1", (-1e-300,), -1e-300),
+        ("exp_m1", (tiny,), tiny), ("exp_m1", (-40.0,), -1.0), ("exp_m1", (-math.inf,), -1.0),
+        ("exp_m1", (math.inf,), math.inf), ("exp_m1", (0.6931471805599453,), 1.0), ("exp_m1", (math.nan,), math.nan),
         ("ln", (1.0,), 0.0), ("ln", (math.e,), 1.0), ("ln", (0.0,), -math.inf), ("ln", (-0.0,), -math.inf),
         ("ln", (-1.0,), math.nan), ("ln", (math.inf,), math.inf), ("ln", (2.0,), 0.6931471805599453),
         ("ln_1p", (0.0,), 0.0), ("ln_1p", (-0.0,), -0.0), ("ln_1p", (-1.0,), -math.inf), ("ln_1p", (1e-300,), 1e-300),

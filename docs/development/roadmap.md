@@ -6,9 +6,11 @@
 
 **Released.** 2.0.0 (2026-12-03), the Cyrius port of the Rust crate 1.1.0; 2.0.1 (2026-12-03), its P(-1)
 hardening: the JSON readers' own nesting bound, the conversion-ledger check, eight bit-identical speedups and the
-upstream addenda filed; and 2.0.2 (2026-12-08), for bhava's re-pin: kimiya 2.0.2's tables as `const` literals (with
+upstream addenda filed; 2.0.2 (2026-12-08), for bhava's re-pin: kimiya 2.0.2's tables as `const` literals (with
 pramana 2.0.2 and ushma 2.0.1), no function pointer left to keep the JSON readers alive, a correctly rounded t^(-1/2)
-for ACT-R's d = 0.5, and bhava's call shapes labelled in the corpus. The Rust line ended at 1.1.0 (2026-12-01) and gets no further releases.
+for ACT-R's d = 0.5, and bhava's call shapes labelled in the corpus; and 2.1.0 (2026-12-24), on cyrius 6.7.24: every
+upstream stand-in retired (ledger L1–L9), 2.1's accuracy rule (ADR 0005) and its wave b. The Rust line ended at 1.1.0
+(2026-12-01) and gets no further releases.
 
 **The release lines.** A 2.0.x patch changes no API and no output. A minor (2.1, 2.2, …) may add API, and 2.1 alone
 changes outputs, in the last bits only, where an accuracy fix brings a result closer to the exact value. A model that
@@ -27,28 +29,21 @@ agrees to take it in place at its next re-pin. The corpus's `bhava: <call>` rows
 The plan below takes 2.0.1's external review (2026-12-03, `port-parity.md` §10). Its measured findings, against MPFR at
 320–600 bits, are quoted as measured; a proposal not yet measured or sourced is marked *proposed*.
 
-## 2.0.x — upkeep (no API or output change)
+## Upkeep (any release; no API or output change)
 
 - **Retire `rust-old/`** once nothing reads it. `scripts/surface_parity.py` and `scripts/rust_test_ledger.py` read it
   today: their records, `surface-parity.md` and `rust-test-ledger.md`, stay as the port's history, and the scripts go
   with the folder. The golden models (`scripts/golden/`) read `rust-old/src` too, so each must first keep the text it
   transcribes.
-- **Consumers.** bhava 3.0 (Cyrius) pins 2.0.1, and re-pins 2.0.2; bhava 2.x (Rust) stays on the crate 1.x. The corpus
+- **Consumers.** bhava 3.0 (Cyrius) pins 2.0.2; bhava 2.x (Rust) stays on the crate 1.x. The corpus
   labels bhava's call shapes (`bhava: <call>`, as 2.1.0 makes them): its emotion and social calls since 2.0.0, its
   memory, cognition and psychometrics calls since 2.0.2.
-- **Upstream stand-ins.** Convert each as its owning issue ships ([`issues/README.md`](issues/README.md), L1–L9),
-  with the parity check its `UPSTREAM` note names.
-- **Upstream requests** for 2.1 (each a sibling tag, then a vendoring and a `cr_verify.py` sweep):
-  - an exported correctly rounded `expm1` (crmath has `_bdh_cr_expm1_fast/_acc` and `_bdh_expm1_dd` internally, but
-    no entry point; the vendored files are never edited here);
-  - `log2p1` (IEEE 754-2019 recommended, C23; CORE-MATH has it);
+- **Upstream requests** for 2.1's remaining waves. Neither is in cyrius 6.7.24's ganita 1.5.1 (each a ganita release and
+  a toolchain that carries it, then a `cr_verify.py` sweep):
+  - `log2p1`, correctly rounded (IEEE 754-2019 recommended, C23; CORE-MATH has it);
   - `erf` and `erfc` returning a double-double, for the probit's Newton step.
-- **The oracle.** Add MPFR's `erf`, `erfc`, `expm1` and `log2p1` to `scripts/golden/mpfr_ref.py` (MPFR 4.2.2 has all
-  four), so 2.1's rows can be written.
-- **An accuracy ADR (0005).** Write down the rule 2.1 follows: remove every rounding but the primitives' own; gate a
-  well-conditioned function at ≤ 2 ulp; where only a primitive's rounding meets an unbounded condition number, gate at
-  k·cond·u, as forward stable (Higham, *Accuracy and Stability*, §1.5–1.6; Blanchard, Higham & Higham 2021,
-  doi:10.1093/imanum/draa038).
+- **The oracle.** `scripts/golden/mpfr_ref.py` has MPFR's `expm1` since 2.1.0. Add its `erf`, `erfc` and `log2p1` (MPFR
+  4.2.2 has all three) with the waves that need them.
 - **New P7 probes:** IRT probabilities in the lower tail (P ≈ eˣ carries x's rounding times |x|; *proposed*: 10–25 ulp
   at x ≈ −17), `retrieval_latency`, `nback_accuracy`'s exp, the attentional blink.
 - **Doc corrections** (comments only):
@@ -65,11 +60,12 @@ The plan below takes 2.0.1's external review (2026-12-03, `port-parity.md` §10)
 
 ## 2.1 — accuracy (outputs change in the last bits)
 
-The accuracy misses probe P7 found (`port-parity.md` §5–8), in waves by what each needs. Each moves its golden rows
-to the exact value, through both models. Validated constructors for the public-field structs (`kelley_attribution`,
+The accuracy misses probe P7 found (`port-parity.md` §5–8), in waves by what each needs, under
+[ADR 0005](../adr/0005-accuracy-of-composite-functions.md)'s rule. Each moves its golden rows toward the exact value,
+through both models. Wave b shipped in 2.1.0. Validated constructors for the public-field structs (`kelley_attribution`,
 `predict_motivation`, `classify_flow_channel` give unspecified results for NaN) come here too, as additive API.
 
-**Wave a: needs only what bodh has** (`_bdh_two_sum`, `_bdh_two_prod`, the correctly rounded primitives):
+**Wave a: needs only `_bdh_two_prod`, a TwoSum beside it and the correctly rounded primitives:**
 - **One helper, exp of a double-double argument**, exp(hi)·(1 − lo), with the quotient kept with its exact remainder
   (r = t − q·S; Boldo & Daumas 2002):
   - Ebbinghaus, `exp(−t / S)` and its `_full` form: up to 502 ulp now, 0.99 ulp with the helper (measured, t / S in
@@ -104,9 +100,10 @@ to the exact value, through both models. Validated constructors for the public-f
   2009), and the product a mantissa and a binary exponent instead of the log-odds fallback, which carries the
   logistic's condition |x| (823 ulp at a prior of 10⁻²⁶⁶; 164 ulp on 1.1.0's there-and-back chains).
 
-**Wave b: needs an exported correctly rounded `expm1`** (2.0.x's upstream request): `burnout_risk`'s and
-`asch_conformity`'s `1 − e^(−x)` as `−expm1(−x)`, correctly rounded for every x ≥ 0 (up to 2.7·10⁴ ulp now, every bit
-lost below 2⁻⁵³).
+**Wave b: shipped in 2.1.0.** `burnout_risk`'s and `asch_conformity`'s `1 − e^(−x)` is `0 − expm1(−x)`, on ganita's
+correctly rounded `expm1`: both functions within 1.8 ulp over a study's range, and no bit lost near 0
+(`port-parity.md` §12). Left for a later patch of the line: `burnout_risk`'s product `i · d`, which can leave the normal
+range before its division by r.
 
 **Wave c: needs `log2p1`:** Fitts' law as log2p1((2D − W) / W) for W/2 ≤ 2D ≤ 2W, and the Shannon form as
 log2p1(D / W), which also ends its 0 for D / W < 2⁻⁵³ (up to 968 ulp now). log1p(x) / ln 2 instead costs about one
@@ -138,7 +135,7 @@ For bhava's psychometric validation and joshua's player models. Needs 2.1 wave d
 
 ## 2.3 — decision and learning dynamics (additive)
 
-For agnosai's agents and kiran's NPCs. The Beta-Binomial needs lgamma.
+For agnosai's agents and kiran's NPCs. The Beta-Binomial needs lgamma, which ganita 1.5.1 does not have.
 - **Choice:** softmax / Luce / logit quantal response; full cumulative prospect theory (TK92: α = β = 0.88, λ = 2.25,
   γ = 0.61, δ = 0.69); Prelec weighting; delay discounting (exponential, hyperbolic A/(1 + kD) (Mazur 1987), β-δ
   (Laibson 1997)).
@@ -154,11 +151,12 @@ For agnosai's agents and kiran's NPCs. The Beta-Binomial needs lgamma.
 
 ## 2.4 — affect and social (additive; replaces the known model limitations)
 
-Each replacement is a new function beside the old, which is deprecated here and removed at 3.0. OU dynamics need
-2.1 wave b's expm1. **A deprecation reaches bhava 3.0**: cyrius warns at every call of a `#deprecated` function, and
-bhava's builds must be warning-free. The PAD affect would likely supersede `classify_emotion` and `Affect::new`, and
-regulation by channel `RegulationStrategy::effectiveness`, all three bhava calls. Announce each to bhava before its
-tag, and deprecate only once bhava has moved, or keep the old name undeprecated until 3.0.
+Each replacement is a new function beside the old, which is deprecated here and removed at 3.0. OU dynamics need an
+exact step's expm1, which ganita has. **A deprecation reaches bhava 3.0**: cyrius warns at every call of a
+`#deprecated` function, and bhava's builds must be warning-free. The PAD affect would likely supersede
+`classify_emotion` and `Affect::new`, and regulation by channel `RegulationStrategy::effectiveness`, all three bhava
+calls. Announce each to bhava before its tag, and deprecate only once bhava has moved, or keep the old name
+undeprecated until 3.0.
 - **Affect in PAD with a neutral state** (Russell & Mehrabian 1977, via Gebhard 2005's ALMA): dominance separates
   anger (−0.51, 0.59, +0.25) from fear (−0.64, 0.60, −0.43), which today differ only in intensity; a neutral
   threshold as a parameter (Becker-Asano & Wachsmuth 2010; no published standard). Source the placements from Russell

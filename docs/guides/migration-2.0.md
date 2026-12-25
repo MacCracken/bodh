@@ -1,10 +1,11 @@
 # Migrating from bodh 1.1.0 (Rust) to 2.0.0 (Cyrius)
 
 bodh 2.0.0 is the Rust crate 1.1.0 ported to Cyrius. It has every model, default, constant and validation rule of
-1.1.0, computed in 1.1.0's operation order and checked against it:
-- **Golden rows:** 283,108, each 1.1.0's function evaluated in binary64 with correctly rounded primitives, read by two
-  independent Python models and replayed against the port on x86_64 ELF, PE and aarch64. The port matches 282,138
-  bit for bit. The other 970 are where it refuses what 1.1.0 accepts, as ADR 0002 rows 8 and 16 record: a count at
+1.1.0, computed in 1.1.0's operation order and checked against it. This guide describes 2.1, whose API is 2.0's; §5 and
+§4 name what 2.1 computes and reads differently.
+- **Golden rows:** 286,298, each 1.1.0's function evaluated in binary64 with correctly rounded primitives, read by two
+  independent Python models and replayed against the port on x86_64 ELF, PE and aarch64. The port matches 285,370
+  bit for bit. The other 928 are where it refuses what 1.1.0 accepts, as ADR 0002 rows 8 and 16 record: a count at
   or past 2⁶³, and a JSON document refused whole.
 - **Rust tests:** 421 of 1.1.0's 422 are carried ([the ledger](../development/rust-test-ledger.md)); the one
   retired tested the function 2.0 removes.
@@ -23,7 +24,7 @@ Declare bodh in your `cyrius.cyml`:
 ```toml
 [deps.bodh]
 git = "https://github.com/MacCracken/bodh.git"
-tag = "2.0.0"
+tag = "2.1.0"
 modules = ["dist/bodh.cyr"]
 ```
 
@@ -38,19 +39,10 @@ There is one bundle and no features (row 13). The Rust crate's `std` and `no_std
 deprecated no-ops `logging`, `hisab` and `pramana` have no counterpart. Nothing needs initializing: the stdlib heap
 starts on first use, and the scratch pool needs no setup.
 
-Dead-code elimination (`[build] dce = true`, or `CYRIUS_DCE=1`) drops the functions a program never calls, but at
-cyrius 6.7.18 not all of them, and only x86_64 ELF gets smaller:
-- **Globals stay**, called or not (cyrius issue `2026-12-07-dce-keeps-globals-only-dead-fns-use`). bodh's are the
-  scratch pool's three `i64[8]` arrays and 41 scalar constants of the correctly rounded primitives: 10,320 B of static
-  data with the stdlib leaves' 8,968 B (2.0.2). The primitives' six tables are `const` literals since 2.0.2, which
-  count as no static data; at 2.0.1 they were arrays, and the figure was 50,224 B.
-- **A function whose address is taken stays**, even when only a dead function takes it (cyrius issue
-  `2026-12-07-dce-roots-an-address-taken-in-a-dead-fn`). Since 2.0.2 bodh takes four addresses, its JSON arena's
-  allocator callbacks (1,000 B of `.text`). At 2.0.1 it took 38 and kept 33 KB of JSON code in every program.
-- **PE and aarch64** replace dead code with NOPs in place, so the file keeps its size.
-
-A program that includes `dist/bodh.cyr` and calls nothing in it has 2,624 B more `.text` than one without it on x86_64
-ELF (2.0.2).
+Dead-code elimination (`[build] dce = true`, or `CYRIUS_DCE=1`) drops the functions a program never calls, and the
+globals and tables only they use. On x86_64 ELF a program that includes `dist/bodh.cyr` and calls nothing in it has
+1,632 B more `.text` and 752 B more `.bss` than one without it (2.1.0, cyrius 6.7.24). On PE and aarch64 the dead
+functions become NOPs in place, so the code keeps its size.
 
 ## 2. Names (row 15)
 
@@ -253,16 +245,20 @@ Reuse one cleared builder for repeated writes: the stdlib heap never frees an ou
 serde_json refuses is `BDH_ERR_DESERIALIZE`. Differences:
 - **Errors** carry no message, so a code is written as its variant with an empty one, `{"InvalidParameter":""}`, which
   1.x reads. A 1.x error document reads to its code, the message dropped (row 9).
-- **Skipped members:** serde_json reads a document whose skipped members hold a duplicate key, nesting past 128
-  levels or a lone surrogate escape; 2.0 refuses all three anywhere in a document (row 16).
+- **Skipped members:** serde_json reads a document whose skipped members hold nesting past 128 levels or a lone
+  surrogate escape; bodh refuses both anywhere in a document (row 16). 2.0 also refused a repeated key there, which 2.1
+  reads.
 
-## 5. Accuracy (ADR 0003; rows 10, 11)
+## 5. Accuracy (ADR 0003, ADR 0005; rows 10, 11, 23)
 
 Every transcendental (exp, ln, log2, log1p, pow, tanh, atan2) is correctly rounded, so 2.0.0 gives the same bits on
 every target. 1.1.0's bits came from the host's glibc, or from `libm` without `std`, so the two differ in the last bit
 wherever that libm misrounds. Everywhere else the results are bit-identical, signed zeros included.
 `spaced_repetition_interval` computes `ease^(repetition − 1)` with the correctly rounded `pow`, where 1.1.0 used
 `powi`'s square-and-multiply, which rounds at every step, so its last bits can differ from 1.1.0's (row 11).
+
+Since 2.1, `burnout_risk` and `asch_conformity` take their `1 − e^(−x)` from expm1, rounded once, where 1.1.0 rounds
+e^(−x) first and loses it for a small x: a burnout risk at an exposure of 10⁻²⁰ is 10⁻²⁰, not 0 (row 23).
 
 ## 6. Removed
 

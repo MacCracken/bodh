@@ -113,6 +113,7 @@ Written apart from gen.py on purpose, with other methods wherever there is a cho
   Option's or a unit variant's derived Debug.
 
 Every module's rows are also checked for format: header, row count, classes, and the class each fn must have."""
+import decimal
 import itertools
 import math
 import struct
@@ -487,18 +488,21 @@ def check_constants(root, rows):
 
 # ── math ──
 
-CLASS_OF = {"f64::exp": "C", "f64::ln": "C", "f64::ln_1p": "C", "f64::log2": "C", "f64::powf": "C",
+CLASS_OF = {"f64::exp": "C", "f64::exp_m1": "C", "f64::ln": "C", "f64::ln_1p": "C", "f64::log2": "C", "f64::powf": "C",
             "f64::tanh": "C", "f64::atan2": "C", "f64::powi": "C", "f64::powi2": "B", "f64::sqrt": "A",
             "f64::abs": "A", "f64::max": "A", "f64::min": "A", "f64::clamp": "A", "math::clamp01": "A",
             "f64::is_finite": "A", "f64::is_nan": "A", "f64::is_normal": "A", "f64::sum": "A", "usize::as_f64": "A",
             "usize::saturating_add": "A", "f32::add": "A", "f32::sub": "A"}
 MPFR_UNARY = {"f64::exp": "exp", "f64::ln": "ln", "f64::ln_1p": "ln_1p", "f64::log2": "log2", "f64::tanh": "tanh"}
+# f64::exp_m1 is −one_minus_exp(x), from a series or Python's decimal: MPFR's expm1 wrote the row.
 
 
 def expected_math(fn, ins):
     """The value the row must hold, or a check function (for sqrt)."""
     if fn in MPFR_UNARY:
         return mpfr_ref.cr(MPFR_UNARY[fn], ins[0])
+    if fn == "f64::exp_m1":
+        return ins[0] if ins[0] == 0.0 else neg(one_minus_exp(ins[0]))
     if fn == "f64::powf":
         return mpfr_ref.cr2("powf", ins[0], ins[1])
     if fn == "f64::atan2":
@@ -1104,9 +1108,10 @@ class BayanRefusal(Exception):
 
 
 def bayan_refusal(doc: bytes):
-    """Why bayan 1.11.1 refuses a whole document that serde_json reads: a duplicate key in any object (keys compared
-    decoded), nesting past 128 levels, or a lone surrogate escape in any string; None when there is none of these.
-    pramana's model; only meaningful on a document serde_json accepted, which is well formed."""
+    """Why bayan 1.11.7, and so the port, refuses a whole document that serde_json reads: nesting past 128 levels, or a
+    lone surrogate escape in any string; None when there is neither. Only meaningful on a document serde_json accepted,
+    which is well formed. From pramana's model of bayan 1.11.1, which refused a repeated key too. bayan also refuses a
+    string that is not UTF-8, which the port reads around."""
     b, n = doc, len(doc)
     pos = [0]
 
@@ -1117,21 +1122,18 @@ def bayan_refusal(doc: bytes):
     def hexval(at):
         return int(b[at:at + 4], 16)
 
-    def string() -> bytes:
+    def string():
         pos[0] += 1
-        out = bytearray()
         while True:
             c = b[pos[0]]
             pos[0] += 1
             if c == 0x22:
-                return bytes(out)
+                return
             if c != 0x5C:
-                out.append(c)
                 continue
             e = b[pos[0]]
             pos[0] += 1
             if e != 0x75:
-                out.append({0x62: 8, 0x66: 12, 0x6E: 10, 0x72: 13, 0x74: 9}.get(e, e))
                 continue
             cp = hexval(pos[0])
             pos[0] += 4
@@ -1140,9 +1142,7 @@ def bayan_refusal(doc: bytes):
             if 0xD800 <= cp <= 0xDBFF:
                 if b[pos[0]:pos[0] + 2] != b"\\u" or not 0xDC00 <= hexval(pos[0] + 2) <= 0xDFFF:
                     raise BayanRefusal("a lone high surrogate")
-                cp = 0x10000 + ((cp - 0xD800) << 10) + (hexval(pos[0] + 2) - 0xDC00)
                 pos[0] += 6
-            out += chr(cp).encode("utf-8", "surrogatepass")
 
     def value(depth):
         ws()
@@ -1152,7 +1152,6 @@ def bayan_refusal(doc: bytes):
                 raise BayanRefusal("nesting past 128 levels")
             close = 0x5D if c == 0x5B else 0x7D
             pos[0] += 1
-            keys = set()
             ws()
             if b[pos[0]] == close:
                 pos[0] += 1
@@ -1160,10 +1159,7 @@ def bayan_refusal(doc: bytes):
             while True:
                 if c == 0x7B:
                     ws()
-                    key = string()
-                    if key in keys:
-                        raise BayanRefusal("a duplicate key")
-                    keys.add(key)
+                    string()
                     ws()
                     pos[0] += 1                      # the colon
                 value(depth + 1)
@@ -1751,6 +1747,31 @@ def v_unit(x):
 
 def exp(x):
     return mpfr_ref.cr("exp", x)
+
+
+EXPM1_CTX = decimal.Context(prec=100, Emin=-10 ** 9, Emax=10 ** 9)
+
+
+def one_minus_exp(x):
+    """1 − e^x, one rounding (NaN for NaN, +0.0 for ±0 as 1 − 1 is), without MPFR: for |x| ≤ 2^-20 the series
+    −Σ_{k=1..8} x^k / k! (the tail below 2^-180 |x|), else Python's decimal exp at 100 digits, whose subtraction loses
+    7 at most."""
+    if x != x:
+        return x
+    if x == 0.0:
+        return 0.0
+    if x == math.inf or x > 720.0:
+        return -math.inf
+    if x == -math.inf or x < -800.0:
+        return 1.0                                   # 1 − e^x with e^x < 2^-1000
+    if Fraction(f_abs(x)) <= Fraction(1, 1 << 20):
+        q, term, s = Fraction(x), Fraction(1), Fraction(0)
+        for k in range(1, 9):
+            term = term * q / k
+            s += term
+    else:
+        s = Fraction(EXPM1_CTX.subtract(EXPM1_CTX.exp(decimal.Decimal(x)), decimal.Decimal(1)))
+    return round_rational(-s, F64)
 
 
 def powf(x, y):
@@ -7627,15 +7648,15 @@ def st_stress_performance(s, o, sp, pk, row):
 
 def st_burnout_risk(si, d, res, row):
     """validate_finite(stress_intensity), validate_non_negative(duration), validate_positive(resilience);
-    `exposure = stress_intensity.max(0.0) * duration / resilience` (left to right), then
-    `(1.0 - math::exp(-exposure)).clamp(0.0, 1.0)`."""
+    `exposure = stress_intensity.max(0.0) * duration / resilience` (left to right), then 1.1.0's
+    `(1.0 - math::exp(-exposure)).clamp(0.0, 1.0)` with the difference rounded once (ADR 0002 row 23)."""
     st_validate("burnout_risk", {"stress_intensity": si, "duration": d, "resilience": res}, row)
     row.step = "ok"
     floor = rust_maxmin_safe(True, si, 0.0)
     num = ieee_mul(floor, d)
     exposure = ieee_div(num, res)
     ex = exp(neg(exposure))
-    risk = ieee_sub(ST_SRC["br_one"], ex)
+    risk = one_minus_exp(neg(exposure))
     row.info.update(floor=floor, num=num, exposure=exposure, ex=ex, risk=risk)
     out = rust_clamp_b(risk, 0.0, 1.0)
     if exposure != exposure or bits(out) != bits(risk):
@@ -7770,7 +7791,8 @@ ST_EDGES = {  # fn: the branch points and check-order cases the rows must reach 
     "burnout_risk": ["a negative intensity floored by max(0.0): +0.0", "a -0.0 intensity: +0.0",
                      "intensity +0.0: +0.0", "duration 0 with a positive intensity: +0.0",
                      "duration -0.0 with a positive intensity (exposure -0.0): +0.0",
-                     "a nonzero exposure whose exp rounds to 1: +0.0", "0 < risk < 1", "risk in (0, 2^-40]",
+                     "a nonzero exposure whose exp rounds to 1: the exposure itself", "0 < risk < 1",
+                     "risk in (0, 2^-40]", "cancellation: 1.0 - exp differs from -expm1, by more than 2^20 ulp",
                      "risk rounds to 1 (0 < exp <= 2^-54)", "exp underflows to a subnormal: 1",
                      "exp underflows to +0.0: 1", "exposure overflows to +inf (intensity × duration): 1",
                      "exposure overflows to +inf (÷ a small resilience): 1",
@@ -7991,8 +8013,10 @@ def st_edges(name, args, outcome, want, row):
             e.add("duration 0 with a positive intensity: +0.0")
         if f_cmp(si, ">", 0.0) and bits(d) == SIGN and bits(exposure) == SIGN and bits(want) == 0:
             e.add("duration -0.0 with a positive intensity (exposure -0.0): +0.0")
-        if f_cmp(exposure, ">", 0.0) and bits(ex) == bits(1.0):
-            e.add("a nonzero exposure whose exp rounds to 1: +0.0")
+        if f_cmp(exposure, ">", 0.0) and bits(ex) == bits(1.0) and bits(want) == bits(exposure):
+            e.add("a nonzero exposure whose exp rounds to 1: the exposure itself")
+        if abs(bits(ieee_sub(ST_SRC["br_one"], ex)) - bits(risk)) > 1 << 20:
+            e.add("cancellation: 1.0 - exp differs from -expm1, by more than 2^20 ulp")
         if f_cmp(want, ">", 0.0) and f_cmp(want, "<", 1.0):
             e.add("0 < risk < 1")
             if Fraction(want) <= ST_TINY:
@@ -8013,7 +8037,7 @@ def st_edges(name, args, outcome, want, row):
             e.add("intensity × duration underflows to +0.0: +0.0")
         if args == [1.0, 1.0, 1.0]:
             e.add("the known value 1 - e^-1 at (1, 1, 1)")
-        if not same(ieee_sub(ST_SRC["br_one"], exp(neg(ieee_mul(floor, ieee_div(d, res))))), want):
+        if not same(one_minus_exp(neg(ieee_mul(floor, ieee_div(d, res)))), want):
             e.add("the order matters: (intensity × duration) / resilience differs from intensity × (duration / "
                   "resilience)")
     e.discard("")
@@ -9614,14 +9638,14 @@ def so_validate(fn, vals, row):
 
 
 def so_asch_conformity(n, u, m, k, row):
-    """The checks, then `size_effect = 1.0 - exp((−k) · (group_size as f64))` and `(max_conformity · size_effect) ·
-    unanimity`."""
+    """The checks, then 1.1.0's `size_effect = 1.0 - exp((−k) · (group_size as f64))` with the difference rounded once
+    (ADR 0002 row 23), and `(max_conformity · size_effect) · unanimity`."""
     so_validate("asch_conformity", {"group_size": n, "unanimity": u, "max_conformity": m, "k": k}, row)
     row.step = "ok"
     nf = usize_as_f64(n)
     arg = ieee_mul(neg(k), nf)
     ex = exp(arg)
-    se = ieee_sub(SO_SRC["size_one"], ex)
+    se = one_minus_exp(arg)
     p = ieee_mul(m, se)
     out = ieee_mul(p, u)
     row.info.update(nf=nf, arg=arg, ex=ex, se=se, p=p)
@@ -9930,15 +9954,6 @@ def so_usize_edges(x, n):
     return out
 
 
-def so_neg_expm1(x):
-    """−expm1(x) rounded once, for 0 < |x| ≤ 2^-20: the series −Σ_{k=1..8} x^k / k! (the tail below 2^-180 |x|)."""
-    q, term, s = Fraction(x), Fraction(1), Fraction(0)
-    for k in range(1, 9):
-        term = term * q / k
-        s += term
-    return round_rational(-s, F64)
-
-
 def so_pow_exact(nf, e, pw):
     """Whether powf(nf, e) = pw is exact (nf^e representable), for nf ≥ 1 and e in (0, 1]: e = m / 2^j, so pw^(2^j) =
     nf^m; checked directly for j ≤ 6, and for a power of two nf = 2^a as a · m ≡ 0 (mod 2^j)."""
@@ -10013,10 +10028,10 @@ SO_EDGES = {  # fn: the branch points the rows must reach (so_edges' names); the
     "asch_conformity": [
         "group_size 0: the exponent -0.0, exp 1, size_effect +0.0", "a -0.0 result",
         "a +0.0 result from a nonzero group (unanimity or max_conformity ±0.0)",
-        "a nonzero exponent whose exp rounds to 1: size_effect +0.0", "0 < exp < 1 (normal)",
+        "a nonzero exponent whose exp rounds to 1: size_effect k × n itself", "0 < exp < 1 (normal)",
         "exp underflows to a subnormal", "exp underflows to +0.0 (a finite exponent): size_effect 1",
         "the exponent overflows to -inf: size_effect 1", "size_effect rounds to 1 with exp > 0",
-        "cancellation: 1.0 - exp differs from -expm1 (a tiny exponent)", "-k × n rounds",
+        "cancellation: 1.0 - exp differs from -expm1, by more than 2^20 ulp", "-k × n rounds",
         "unanimity 1 and max_conformity 1: size_effect itself",
         "the order matters: (max × size) × unanimity differs from max × (size × unanimity)",
         "the order matters: (max × size) × unanimity differs from (max × unanimity) × size",
@@ -10118,8 +10133,8 @@ def so_edges(name, args, outcome, want, row):
             e.add("a -0.0 result")
         if bits(want) == 0 and n & U64 != 0 and (u == 0.0 or m == 0.0):
             e.add("a +0.0 result from a nonzero group (unanimity or max_conformity ±0.0)")
-        if f_cmp(arg, "<", 0.0) and bits(ex) == bits(1.0):
-            e.add("a nonzero exponent whose exp rounds to 1: size_effect +0.0")
+        if f_cmp(arg, "<", 0.0) and bits(ex) == bits(1.0) and bits(se) == bits(neg(arg)):
+            e.add("a nonzero exponent whose exp rounds to 1: size_effect k × n itself")
         if f_cmp(ex, "<", 1.0) and is_normal_b(bits(ex)):
             e.add("0 < exp < 1 (normal)")
         if sub(ex):
@@ -10130,9 +10145,8 @@ def so_edges(name, args, outcome, want, row):
             e.add("the exponent overflows to -inf: size_effect 1")
         if bits(se) == bits(1.0) and f_cmp(ex, ">", 0.0):
             e.add("size_effect rounds to 1 with exp > 0")
-        if f_cmp(arg, "<", 0.0) and finite(arg) and Fraction(f_abs(arg)) <= Fraction(1, 1 << 20) \
-                and bits(so_neg_expm1(arg)) != bits(se):
-            e.add("cancellation: 1.0 - exp differs from -expm1 (a tiny exponent)")
+        if abs(bits(ieee_sub(SO_SRC["size_one"], ex)) - bits(se)) > 1 << 20:
+            e.add("cancellation: 1.0 - exp differs from -expm1, by more than 2^20 ulp")
         if finite(arg) and arg != 0.0 and Fraction(arg) != -Fraction(k) * Fraction(nf):
             e.add("-k × n rounds")
         if finite(arg) and Fraction(nf) != n & U64 and Fraction(arg) != -Fraction(k) * (n & U64):
@@ -10144,7 +10158,7 @@ def so_edges(name, args, outcome, want, row):
         if not same(ieee_mul(ieee_mul(m, u), se), want):
             e.add("the order matters: (max × size) × unanimity differs from (max × unanimity) × size")
         if bits(so_trunc(n)) != bits(nf):
-            alt = ieee_mul(ieee_mul(m, ieee_sub(SO_SRC["size_one"], exp(ieee_mul(neg(k), so_trunc(n))))), u)
+            alt = ieee_mul(ieee_mul(m, one_minus_exp(ieee_mul(neg(k), so_trunc(n)))), u)
             if not same(alt, want):
                 e.add("group_size rounded by `as f64`, and a truncating conversion changes the result")
         if sub(want):

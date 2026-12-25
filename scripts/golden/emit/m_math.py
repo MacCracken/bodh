@@ -1,7 +1,7 @@
-"""`math.tsv`: every f64 primitive bodh 1.1.0's library calls (port plan §8.1), over special values and bodh's
-argument ranges, with the value the port must give.
+"""`math.tsv`: every f64 primitive bodh 1.1.0's library calls (port plan §8.1), and exp_m1, which 2.1 calls (ADR 0005),
+over special values and bodh's argument ranges, with the value the port must give.
 
-- **C** (0 ulp against the accurate value): exp, ln, ln_1p, log2, powf, tanh, atan2, correctly rounded (MPFR).
+- **C** (0 ulp against the accurate value): exp, exp_m1, ln, ln_1p, log2, powf, tanh, atan2, correctly rounded (MPFR).
   `f64::powi` is plan D5: the general `powi(x, n)` site is the correctly rounded `pow(x, n)` (ADR 0002 row 11).
 - **B**: `f64::powi2`, `powi(x, 2)` = `x * x` (plan D5).
 - **A**: sqrt, abs, max, min, clamp, bodh's clamp01, is_finite / is_nan / is_normal, the −0.0-seeded `sum`,
@@ -77,6 +77,10 @@ def emit():
     ex = wide(0xB0D1, 300) + sweep(0xB0D2, 1500, -745.5, 709.8) + sweep(0xB0D3, 600, -60.0, 5.0)
     ex += signed_log_sweep(0xB0D4, 300, -20.0, 0.0) + neighbours([709.782712893384, -745.1332191019411, -708.3964])
     unary_c(m, "f64::exp", ex)
+    em = wide(0xB0F5, 300) + sweep(0xB0F6, 900, -45.0, 0.0) + sweep(0xB0F7, 300, 0.0, 709.7)
+    em += [-x for x in log_sweep(0xB0F8, 900, -20.0, 1.0)] + signed_log_sweep(0xB0F9, 300, -20.0, 0.0)
+    em += neighbours([709.782712893384, -37.42994775023705])        # overflow, and where the result rounds to -1
+    unary_c(m, "f64::exp_m1", em)
     ln = specials() + [-1.0] + log_sweep(0xB0E1, 1500, -308.0, 308.0) + sweep(0xB0E2, 600, 0.0, 1.0)
     r = Rng(0xB0E3)
     for _ in range(300):

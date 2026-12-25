@@ -1,4 +1,4 @@
-# json.tcyr — src/json.cyr's writers, readers and the printers under them (M1 parts 3a and 3b; ADR 0004).
+# json.tcyr — src/json.cyr's writers and readers (M1 parts 3a and 3b; ADR 0004).
 #
 # The golden json rows pin every value's text byte for byte and every document's verdict; these check the codecs'
 # contracts: the forms serde_json writes for each kind, the struct and variant helpers, the error codec's refusals, a
@@ -73,7 +73,7 @@ fn t_cb_struct(doc, out): i64 {
     store64(&names + 8, "b");
     store64(&names + 16, "n");
     var sl[24];
-    var e = _bdh_json_struct(_bdh_json_root(doc), &names, 3, &sl);
+    var e = _bdh_json_struct(doc, &names, 3, &sl);
     if (e != BDH_ERR_NONE) { return e; }
     e = _bdh_json_f64(load64(&sl), out);
     if (e == BDH_ERR_NONE) { e = _bdh_json_f32(doc, load64(&sl + 8), out + 8); }
@@ -121,6 +121,18 @@ fn t_deep(k): i64 {
     }
     memcpy(s + hn + 2 * k, tail, tn);
     store8(s + hn + 2 * k + tn, 0);
+    return s;
+}
+
+# The C string doc, its one `?` replaced by the byte b. A fresh heap string (the test's, not the library's).
+#must_use
+fn t_with(doc, b): i64 {
+    var n = strlen(doc);
+    var s = alloc(n + 1);
+    memcpy(s, doc, n + 1);
+    for (var i = 0; i < n; i = i + 1) {
+        if (load8(s + i) == 63) { store8(s + i, b); }
+    }
     return s;
 }
 
@@ -174,8 +186,8 @@ fn main(): i64 {
 
     test_group("an f64 as serde_json writes it (2.0)");
     var nzero: f64 = -0.0;
-    var nan: f64 = _BDH_F64_NAN;
-    var inf: f64 = _BDH_F64_INFINITY;
+    var nan: f64 = F64_NAN;
+    var inf: f64 = F64_INFINITY;
     var tiny: f64 = 0.00001;
     var small: f64 = 0.000001;
     assert(t_f64(0.1, "0.1") == 1, "0.1");
@@ -296,7 +308,7 @@ fn main(): i64 {
     assert(t_no("1.0", &t_cb_u64) == 1, "1.0 is a float");
     assert(t_no("1e2", &t_cb_u64) == 1, "1e2 is a float");
 
-    test_group("reading an f32: one rounding, the midpoints by the decimal (2.0; ledger L3b)");
+    test_group("reading an f32: one rounding, the midpoints by the decimal (2.0)");
     var f01: f32 = 0.1;
     var fmax: f32 = 340282346638528859811704183484516925440.0;
     assert(t_rd_f32("0.1", f01) == 1, "0.1 is 0.1f32");
@@ -356,6 +368,113 @@ fn main(): i64 {
       "one in a skipped value: serde_json reads it, bayan refuses the document (ADR 0002 row 16)");
     assert(t_no("null", &t_cb_struct) == 1, "null is no struct");
 
+    # What serde_json only skips: a member no field names. bayan's two options keep a number past f64's range and a
+    # repeated key, and src/json.cyr reads the rest of a document around a string that is not UTF-8.
+    test_group("what a skipped member may hold (2.0; a repeated key since 2.1)");
+    assert_eq(t_rd("{\"a\":0.5,\"z\":1e400,\"b\":0.1,\"n\":7}", &t_cb_struct), BDH_ERR_NONE, "a number past f64");
+    assert_eq(t_rd("{\"a\":0.5,\"z\":[-1e999,{\"y\":1E+400}],\"b\":0.1,\"n\":7}", &t_cb_struct), BDH_ERR_NONE,
+      "one deeper in it");
+    assert_eq(t_rd("{\"z\":1,\"a\":0.5,\"b\":0.1,\"n\":7,\"z\":2}", &t_cb_struct), BDH_ERR_NONE,
+      "an unknown key twice");
+    assert_eq(t_rd("{\"a\":0.5,\"z\":{\"k\":1,\"k\":2},\"b\":0.1,\"n\":7}", &t_cb_struct), BDH_ERR_NONE,
+      "a key twice in the member's own object");
+    assert(t_no("{\"a\":0.5,\"b\":0.1,\"n\":7,\"\\u0061\":1}", &t_cb_struct) == 1, "a field twice, once escaped");
+    assert(t_no("{\"a\":1e400,\"b\":0.1,\"n\":7}", &t_cb_struct) == 1, "a field past f64's range");
+    assert(t_no("[1e400,0.1,7]", &t_cb_struct) == 1, "and in the sequence form");
+    assert(t_no("{\"a\":0.5,\"b\":-1e400,\"n\":7}", &t_cb_struct) == 1, "an f32 field past f64's range");
+    assert(t_no("{\"a\":0.5,\"b\":0.1,\"n\":1e400}", &t_cb_struct) == 1, "a usize field as one");
+    assert(t_no(t_with("{\"a\":0.5,\"z\":\"?\",\"b\":0.1,\"n\":7}", 1), &t_cb_struct) == 1,
+      "a raw control byte in one");
+    assert_eq(t_rd(t_with("{\"a\":0.5,\"z\":\"?\",\"b\":0.1,\"n\":7}", 127), &t_cb_struct), BDH_ERR_NONE,
+      "0x7F is text");
+
+    test_group("a string that is not UTF-8: skipped or refused (2.0)");
+    # The `?` is the byte 0xFF unless said. The f32 is a midpoint, so its number is read from the text, past the bytes.
+    var mid = t_with("{\"z\":\"a?b??\",\"a\":0.5,\"b\":16777217.0000000000000000000001,\"n\":7}", 255);
+    assert_eq(t_rd(mid, &t_cb_struct), BDH_ERR_NONE, "in a skipped value: the document reads");
+    var ua: f64 = load64(t_out);
+    assert(ua == 0.5 && load32(t_out + 8) == 1266679809 && load64(t_out + 16) == 7, "its fields");
+    assert_eq(t_rd(t_with("{\"a\":0.5,\"z\":[{\"?\":[\"?\"]}],\"b\":0.1,\"n\":7}", 255), &t_cb_struct), BDH_ERR_NONE,
+      "in a skipped object's key and deeper");
+    assert(t_no(t_with("{\"a\":0.5,\"b\":0.1,\"n\":7,\"z?\":1}", 255), &t_cb_struct) == 1,
+      "in an unknown key: serde_json parses every key");
+    assert(t_no(t_with("{\"a\":0.5,\"b\":0.1,\"n\":7,\"n?\":1}", 255), &t_cb_struct) == 1, "in one like a field's");
+    assert_eq(t_rd(t_with("{\"\xc3\xa9\":1,\"a\":0.5,\"z\":\"?\",\"b\":0.1,\"n\":7}", 255), &t_cb_struct), BDH_ERR_NONE,
+      "beside an unknown key that is UTF-8, not ASCII");
+    assert_eq(t_rd(t_with("{\"\x7f\":1,\"a\":0.5,\"z\":\"?\",\"b\":0.1,\"n\":7}", 255), &t_cb_struct), BDH_ERR_NONE,
+      "beside an unknown key that is a DEL");
+    var dels = t_with("{\"\\u007f\":1,\"\\u007F\":2,\"a\":0.5,\"z\":\"?\",\"b\":0.1,\"n\":7}", 255);
+    assert_eq(t_rd(dels, &t_cb_struct), BDH_ERR_NONE, "or a DEL's escape, in either case");
+    assert_eq(t_rd(t_with("{\"\\u0061\":0.5,\"z\":\"?\",\"b\":0.1,\"n\":7}", 255), &t_cb_struct), BDH_ERR_NONE,
+      "beside a field's key written with an escape");
+    assert(t_no(t_with("{\"a\":0.5,\"z\":\"?\",\"b\":0.1,\"n\":7,}", 255), &t_cb_struct) == 1,
+      "a bad document stays bad");
+    assert(t_no(t_with("{\"a\":0.5,\"z\":\"\\?\",\"b\":0.1,\"n\":7}", 255), &t_cb_struct) == 1, "after a backslash");
+    assert(t_no(t_with("{\"a\":0.5,?\"b\":0.1,\"n\":7}", 255), &t_cb_struct) == 1, "outside a string");
+    assert(t_no(t_with("{\"z\":\"?\",\x7f\"a\":0.5,\"b\":0.1,\"n\":7}", 255), &t_cb_struct) == 1, "a DEL outside one");
+    assert_eq(t_rd(t_with("{\"z\":\"?\",\xc3\xa9\"a\":0.5,\"b\":0.1,\"n\":7}", 255), &t_cb_struct), BDH_ERR_DESERIALIZE,
+      "a character outside one");
+    assert(t_no(t_with("{\"a\":0.5,\"z\":\"?\",\"y\":\"\\udc00\",\"b\":0.1,\"n\":7}", 255), &t_cb_struct) == 1,
+      "with a lone surrogate too (ADR 0002 row 16)");
+    assert(t_no(t_with("\"Mid?\"", 255), &t_cb_level) == 1, "a variant's name with one");
+    var lone8 = 0;
+    for (var hb = 128; hb < 256; hb = hb + 1) {
+        var hd = t_with("{\"a\":0.5,\"z\":\"?\",\"b\":0.1,\"n\":7}", hb);
+        if (t_rd(hd, &t_cb_struct) == BDH_ERR_NONE) { lone8 = lone8 + 1; }
+    }
+    assert_eq(lone8, 128, "each byte from 0x80 to 0xFF alone in a skipped string: read");
+    var ud[_BDH_JSON_DOC_SIZE];
+    memset(&ud, 255, _BDH_JSON_DOC_SIZE);
+    assert_eq(_bdh_json_open(&ud, t_with("[\"?\"]", 255), 5), BDH_ERR_NONE, "in a document's storage not cleared");
+    _bdh_json_close(&ud);
+    assert_eq(_bdh_json_tree(&ud, "[1\xff", 2), BDH_ERR_DESERIALIZE, "a byte past the text's end is not looked at");
+    var mk[8];
+    memset(&mk, 42, 8);
+    _bdh_json_mark(&mk, "\\u007f", 5);
+    assert_eq(memeq(&mk, "\\u007***", 8), 1, "nor marked: an escape that the end cuts");
+    assert_eq(t_rd("{\"\x7f\":1,\"a\":0.5,\"b\":0.1,\"n\":7}", &t_cb_struct), BDH_ERR_NONE,
+      "a DEL in UTF-8 text is text");
+    assert_eq(t_err("{\"ModelFailed\":\"\x7f\\u007f\"}"), BDH_ERR_MODEL_FAILED, "in a message too");
+    assert_eq(_bdh_scratch_claimed(), 0, "no work-table slot left claimed");
+    # Counted by hand, from Unicode's table 3-7: 1,920 characters of 2 bytes, of 3 bytes 960 first pairs (61,440 / 64)
+    # and of 4 bytes 256 (2^20 / 2^12). Each pair is tried here with 0x7F, 0x80, 0xBF and 0xC0 as the bytes after it, of
+    # which the middle two can follow; and each character once more with its last byte cut off.
+    var tails = "\x7f\x80\xbf\xc0";
+    var u8b[8];
+    var c1n = 0;
+    var c2n = 0;
+    var c3n = 0;
+    var c4n = 0;
+    var cut = 0;
+    for (var b0 = 0; b0 < 256; b0 = b0 + 1) {
+        store8(&u8b, b0);
+        if (_bdh_json_utf8_len(&u8b, 0, 1) == 1) { c1n = c1n + 1; }
+        for (var b1 = 0; b1 < 256; b1 = b1 + 1) {
+            store8(&u8b + 1, b1);
+            if (_bdh_json_utf8_len(&u8b, 0, 2) == 2) { c2n = c2n + 1; }
+            for (var t2 = 0; t2 < 4; t2 = t2 + 1) {
+                store8(&u8b + 2, load8(tails + t2));
+                if (_bdh_json_utf8_len(&u8b, 0, 3) == 3) {
+                    c3n = c3n + 1;
+                    if (_bdh_json_utf8_len(&u8b, 0, 2) != 0) { cut = cut + 1; }
+                }
+                if (b0 >= 0xF0) {
+                    for (var t3 = 0; t3 < 4; t3 = t3 + 1) {
+                        store8(&u8b + 3, load8(tails + t3));
+                        if (_bdh_json_utf8_len(&u8b, 0, 4) == 4) {
+                            c4n = c4n + 1;
+                            if (_bdh_json_utf8_len(&u8b, 0, 3) != 0) { cut = cut + 1; }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert(c1n == 128 && c2n == 1920, "the characters of 1 and 2 bytes");
+    assert_eq(c3n, 1920, "of 3 bytes: 960 pairs, 2 last bytes each");
+    assert_eq(c4n, 1024, "of 4 bytes: 256 pairs, 4 endings each");
+    assert_eq(cut, 0, "none without its last byte");
+
     test_group("serde's unit variants (2.0)");
     assert_eq(t_rd("\"Mid\"", &t_cb_level), BDH_ERR_NONE, "\"Mid\"");
     assert_eq(load64(t_out), 1, "is variant 1");
@@ -404,26 +523,75 @@ fn main(): i64 {
     }
     assert_eq(rt, 1, "every code round-trips");
 
-    test_group("nesting bounded by the pre-pass, whatever bayan's cap (2.0.1)");
+    test_group("nesting bounded at 128, whatever bayan's default (2.0.1)");
     assert_eq(t_rd(t_deep(127), &t_cb_struct), BDH_ERR_NONE, "128 containers open: read");
-    assert_eq(t_rd(t_deep(128), &t_cb_struct), BDH_ERR_DESERIALIZE, "129: refused, as serde_json refuses it");
+    assert_eq(t_rd(t_deep(128), &t_cb_struct), BDH_ERR_DESERIALIZE, "129: refused (ADR 0002 row 16)");
     _JP_MAX_DEPTH = 100000000;
-    assert_eq(t_rd(t_deep(127), &t_cb_struct), BDH_ERR_NONE, "bayan's cap raised: 128 still read");
+    assert_eq(t_rd(t_deep(127), &t_cb_struct), BDH_ERR_NONE, "bayan's default raised: 128 still read");
     assert_eq(t_rd(t_deep(128), &t_cb_struct), BDH_ERR_DESERIALIZE, "and 129 still refused");
     assert_eq(t_rd(t_deep(64000), &t_cb_struct), BDH_ERR_DESERIALIZE, "64,000 deep: refused, not a stack overflow");
     _JP_MAX_DEPTH = 128;
     assert_eq(_bdh_scratch_claimed(), 0, "no work-table slot left claimed");
 
+    test_group("memory a document can't have (2.1)");
+    var od[_BDH_JSON_DOC_SIZE];
+    # The length refuses before the arena is asked for (103 GB, which a machine without it refuses with the same code).
+    assert_eq(_bdh_json_open(&od, "1", 4294967296), BDH_ERR_OUT_OF_MEMORY, "2^32 bytes: refused before one is read");
+    assert_eq(_bdh_json_root(&od), 0, "with no tree");
+    _bdh_json_close(&od);
+    var capmax = VEC_CAP_MAX;
+    VEC_CAP_MAX = 16;
+    assert_eq(t_rd("[0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16]", &t_cb_vec), BDH_ERR_OUT_OF_MEMORY,
+      "an array past the stdlib's bound on a vec: no memory, not a bad document");
+    assert_eq(t_rd("[0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,]", &t_cb_vec), BDH_ERR_DESERIALIZE, "a bad one under it");
+    VEC_CAP_MAX = capmax;
+    assert_eq(_bdh_scratch_claimed(), 0, "no work-table slot left claimed");
+
+    test_group("a document past its first arena, and a builder that can't grow (2.1)");
+    # 10,000 arrays of one digit take 34 bytes of tree a byte of text, past the 24 the arena starts with.
+    var wide = str_builder_new();
+    var we = _bdh_json_w_lit(wide, "[");
+    for (var wi = 0; wi < 10000; wi = wi + 1) {
+        if (wi > 0 && we == BDH_ERR_NONE) { we = _bdh_json_w_lit(wide, ","); }
+        if (we == BDH_ERR_NONE) { we = _bdh_json_w_lit(wide, "[7]"); }
+    }
+    if (we == BDH_ERR_NONE) { we = _bdh_json_w_lit(wide, "]"); }
+    assert_eq(we, BDH_ERR_NONE, "the document writes");
+    assert_eq(_bdh_json_open(&od, load64(wide), load64(wide + 8)), BDH_ERR_NONE, "and reads, in a larger arena");
+    assert_eq(_bdh_json_arr_len(_bdh_json_root(&od)), 10000, "every element there");
+    var seven: f64 = 0.0;
+    var last = bayan_json_v_arr_get(bayan_json_v_arr_get(_bdh_json_root(&od), 9999), 0);
+    assert(_bdh_json_f64(last, &seven) == BDH_ERR_NONE && seven == 7.0, "the last one read");
+    _bdh_json_close(&od);
+    var full = t_fresh();
+    assert_eq(_bdh_json_w_lit(full, "x"), BDH_ERR_NONE, "a builder with one byte");
+    store64(full + 8, 0x7FFFFFFFFFFFFFBF);                 # a length str_builder can't add to
+    assert_eq(_bdh_json_w_f64(full, 0.5), BDH_ERR_OUT_OF_MEMORY, "an f64 it has no room for");
+    assert_eq(_bdh_json_w_u64(full, 5), BDH_ERR_OUT_OF_MEMORY, "a usize");
+    assert_eq(_bdh_json_w_key(full, "a", 1), BDH_ERR_OUT_OF_MEMORY, "a key");
+    assert_eq(bdh_err_to_json(BDH_ERR_MODEL_FAILED, full), BDH_ERR_OUT_OF_MEMORY, "a whole type's writer");
+    assert_eq(load64(full + 8), 0x7FFFFFFFFFFFFFBF, "nothing appended");
+    store64(full + 8, 1);
+    assert(t_is(full, "x") == 1, "its text as it was");
+    assert_eq(_bdh_scratch_claimed(), 0, "no work-table slot left claimed");
+
     test_group("a document's memory (2.0)");
     var nest = "{\"z\":[1,2,{\"b\":[0.5,\"x\"]}],\"a\":1.25,\"b\":16777217.0000000000000000000001,\"n\":3}";
     var warm = t_rd(nest, &t_cb_struct);
-    assert(warm == BDH_ERR_NONE && load32(t_out + 8) == 1266679809, "a nested document; its f32 by the midpoint step");
+    assert(warm == BDH_ERR_NONE && load32(t_out + 8) == 1266679809, "a nested document; its f32 from the decimal");
     var before_r = alloc_used();
     for (var j = 0; j < 10000; j = j + 1) {
         var r2 = t_rd(nest, &t_cb_struct);
         if (r2 != BDH_ERR_NONE) { break; }
     }
     assert_eq(alloc_used() - before_r, 0, "10^4 reads: 0 bytes of heap");
+    var marred = t_with("{\"z\":\"?\",\"a\":1.25,\"b\":0.5,\"n\":3}", 255);
+    before_r = alloc_used();
+    for (var j2 = 0; j2 < 10000; j2 = j2 + 1) {
+        var r3 = t_rd(marred, &t_cb_struct);
+        if (r3 != BDH_ERR_NONE) { break; }
+    }
+    assert_eq(alloc_used() - before_r, 0, "10^4 of a document with a string that is not UTF-8: 0 bytes too");
     assert_eq(_bdh_scratch_claimed(), 0, "and no work-table slot left claimed");
 
     return assert_summary();

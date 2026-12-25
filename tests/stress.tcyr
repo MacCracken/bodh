@@ -30,7 +30,7 @@ fn _t_f(bits): f64 {
 #must_use
 fn _t_val(t, v): f64 {
     if (is_ok(t) == 0) {
-        var nan: f64 = _BDH_F64_NAN;
+        var nan: f64 = F64_NAN;
         return nan;
     }
     var x: f64 = v;
@@ -105,7 +105,7 @@ fn main(): i64 {
     var t15: f64 = _t_f(0x3CD203AF9EE75616);         # 1e-15
     var bad = BDH_ERR_INVALID_PARAMETER;
     var sb = str_builder_new();
-    var nan: f64 = _BDH_F64_NAN;
+    var nan: f64 = F64_NAN;
     var pf = BDH_COPING_STRATEGY_PROBLEM_FOCUSED;
     var ef = BDH_COPING_STRATEGY_EMOTION_FOCUSED;
 
@@ -172,9 +172,26 @@ fn main(): i64 {
 
     test_group("stress::test_burnout_risk_reference_value");
     var b1: f64 = _t_br(1.0, 1.0, 1.0);
-    var em1: f64 = _bdh_cr_exp(-1.0);
+    var em1: f64 = ganita_f64_exp_cr(-1.0);
     var want: f64 = 1.0 - em1;
     assert(_t_close(b1, want, t15) == 1, "1 − e^−1 at unit intensity, duration and resilience");
+
+    # bodh's own: 1 − e^(−x) rounded once (ADR 0005). The expected values are the mathematics', not the port's: the
+    # decimal of 1 − 1/e (OEIS A068996), and x − x²/2 + … at a small exposure x, exact at x = 2^-30.
+    test_group("stress: burnout_risk near a zero exposure (2.1; ADR 0002 row 23)");
+    var a068996: f64 = 0.632120558828557678;
+    assert(load64(&b1) == load64(&a068996), "exposure 1: 1 − 1/e to the last bit");
+    var x30: f64 = 0x3E10000000000000;
+    var b30: f64 = _t_br(1.0, x30, 1.0);
+    assert(load64(&b30) == 0x3E0FFFFFFFC00000, "exposure 2^-30: 2^-30 − 2^-61 (1.1.0 gave 2^-30)");
+    var x60: f64 = 0x3C30000000000000;
+    var b60: f64 = _t_br(1.0, x60, 1.0);
+    assert(load64(&b60) == load64(&x60), "exposure 2^-60: itself (1.1.0 gave 0)");
+    var neg0: f64 = -0.0;
+    var bz1: f64 = _t_br(0.7, neg0, 1.0);
+    var bz2: f64 = _t_br(neg0, 1.0, 1.0);
+    var bz3: f64 = _t_br(0.0, 1.0, 1.0);
+    assert(load64(&bz1) == 0 && load64(&bz2) == 0 && load64(&bz3) == 0, "a zero risk is +0.0 for every signed zero");
 
     test_group("stress::test_avoidance_least_effective");
     var av: f64 = _t_ce(BDH_COPING_STRATEGY_AVOIDANCE, 0.5);

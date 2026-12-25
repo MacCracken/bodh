@@ -1,7 +1,22 @@
 # 0004 — JSON byte-identical to serde_json
 
-**Status**: Accepted; amended 2026-12-02 (M1 parts 3a and 3b, below)
+**Status**: Accepted; amended 2026-12-02 (M1 parts 3a and 3b) and 2026-12-24 (2.1.0), below
 **Date**: 2026-12-02 (plan decision D10)
+
+**Amendment, 2026-12-24 (2.1.0):**
+- **The printers** are bayan's, `bayan_f64_to_json_serde` and `bayan_f32_to_json_serde` (bayan 1.11.2 and later). The
+  vendored `src/fmtf.cyr`, `src/fmtf32.cyr` and their script are gone; no text moved.
+- **The readers** hand bayan the document as it is. The pre-pass (L7, L9), the document-size guard (L8) and the f32
+  midpoint step (L3b) are gone: bayan 1.11.7 reads serde_json's numbers and keeps a number's own text, which cyrius's
+  `f32_parse_n` rounds to f32 once.
+- **What a skipped member may hold.** serde_json checks a member it ignores for syntax only.
+  - A repeated key and a number past f64's range are left to the reader by two of bayan's options. The number read
+    before too; the repeated key, which bayan 1.11.1 always refused, reads since 2.1.
+  - A string that is not UTF-8 read before too, but bayan refuses one anywhere since 1.11.2, by its own ADR 0015, with
+    no option. So a document refused at such a byte is parsed again, from a copy with those bytes marked
+    (`_bdh_json_mark`), and a reader refuses a marked string only where serde_json reads it: a struct's key, or
+    BodhError's message. A document that is UTF-8 throughout is parsed once, as before.
+  - bayan still refuses nesting past 128 levels and a lone surrogate escape anywhere (ADR 0002 row 16).
 
 **Amendment, 2026-12-02 (M1 part 3a):**
 - The serde_json text model is read from the source of the crates bodh 1.1.0's lockfile resolves: serde_json 1.0.154

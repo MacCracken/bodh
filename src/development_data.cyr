@@ -49,11 +49,11 @@ fn _bdh_piaget_stage_typical_age_range_0(v): f64 {
         BDH_PIAGET_STAGE_CONCRETE_OPERATIONAL => { return 7.0; }
         BDH_PIAGET_STAGE_FORMAL_OPERATIONAL => { return 11.0; }
         _ => {
-            var nan: f64 = _BDH_F64_NAN;
+            var nan: f64 = F64_NAN;
             return nan;
         }
     }
-    var none: f64 = _BDH_F64_NAN;
+    var none: f64 = F64_NAN;
     return none;
 }
 
@@ -68,11 +68,11 @@ fn _bdh_piaget_stage_typical_age_range_1(v): f64 {
         BDH_PIAGET_STAGE_CONCRETE_OPERATIONAL => { return 11.0; }
         BDH_PIAGET_STAGE_FORMAL_OPERATIONAL => { return 18.0; }
         _ => {
-            var nan: f64 = _BDH_F64_NAN;
+            var nan: f64 = F64_NAN;
             return nan;
         }
     }
-    var none: f64 = _BDH_F64_NAN;
+    var none: f64 = F64_NAN;
     return none;
 }
 
@@ -134,11 +134,11 @@ fn _bdh_erikson_stage_typical_age_range_0(v): f64 {
         BDH_ERIKSON_STAGE_GENERATIVITY_VS_STAGNATION => { return 40.0; }
         BDH_ERIKSON_STAGE_INTEGRITY_VS_DESPAIR => { return 65.0; }
         _ => {
-            var nan: f64 = _BDH_F64_NAN;
+            var nan: f64 = F64_NAN;
             return nan;
         }
     }
-    var none: f64 = _BDH_F64_NAN;
+    var none: f64 = F64_NAN;
     return none;
 }
 
@@ -157,10 +157,10 @@ fn _bdh_erikson_stage_typical_age_range_1(v): f64 {
         BDH_ERIKSON_STAGE_GENERATIVITY_VS_STAGNATION => { return 65.0; }
         BDH_ERIKSON_STAGE_INTEGRITY_VS_DESPAIR => { return 100.0; }
         _ => {
-            var nan: f64 = _BDH_F64_NAN;
+            var nan: f64 = F64_NAN;
             return nan;
         }
     }
-    var none: f64 = _BDH_F64_NAN;
+    var none: f64 = F64_NAN;
     return none;
 }

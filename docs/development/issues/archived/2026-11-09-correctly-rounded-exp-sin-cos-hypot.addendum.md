@@ -1,5 +1,10 @@
 <!-- Filed 2026-12-03: appended to ganita/docs/development/issues/2026-11-09-correctly-rounded-exp-sin-cos-hypot.md -->
 
+> **Closed in ganita 1.3.0; retired in bodh 2.1.0 (2026-12-24, cyrius 6.7.24).** ganita 1.3.0 (its ADR 0006) has the
+> tier, tanh, log1p and log2 with it, and expm1; the pin's lib/ganita.cyr is 1.5.1. bodh calls `ganita_f64_<f>_cr` for
+> exp, ln, pow, atan2, tanh, log1p, log2 and expm1, and carries no copy. Every class C golden row holds at 0 ulp, and
+> `cr_verify.py` sweeps the pin's own functions.
+
 ## Also needed: bodh (2026-12-02, cyrius 6.7.18)
 
 bodh (the psychology engine, ported from Rust 1.1.0 to Cyrius as 2.0.0) holds every transcendental to its correctly

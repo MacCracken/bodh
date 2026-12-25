@@ -1,22 +1,23 @@
-"""Verify src/crmath.cyr's correctly rounded exp, ln, pow, atan2, tanh, log1p and log2, and src/mathx.cyr's t^(-1/2)
-(2.0.2), against MPFR (ADR 0003, port plan M0 probe P5), on every target.
+"""Verify ganita's correctly rounded exp, expm1, ln, pow, atan2, tanh, log1p and log2 as the pinned toolchain carries
+them (lib/ganita.cyr), and src/mathx.cyr's t^(-1/2) (2.0.2), against MPFR (ADR 0003, port plan M0 probe P5), on every
+target.
 
 Adapted from ushma's scripts/oracle/cr_verify.py (ushma 2.0.0, itself kimiya's): its argument families for exp, ln,
 pow, atan2 and tanh, with the published hard cases (Lefèvre–Muller for exp and ln; Hubrecht, Jeannerod and Zimmermann
 for pow; arctan's worst cases), unchanged but for two bodh sections: pow at bodh's call sites (TK92's value and
 weighting exponents, Stevens' exponents, the power law of practice, ACT-R's decay, social impact) in place of ushma's
-x^2.5, and atan2 at an Affect's (arousal, valence) in place of ushma's bond geometry. log1p and log2 get families of
-bodh's own, over the regions where pramana's implementations change path. For each primitive it generates seeded
+x^2.5, and atan2 at an Affect's (arousal, valence) in place of ushma's bond geometry. expm1, log1p and log2 get
+families of bodh's own, over the regions where the implementations change path. For each primitive it generates seeded
 arguments (deterministic: random.Random with fixed seeds), builds a probe program that calls the Cyrius function on
 every argument, runs it on each target, and compares every result bit for bit with MPFR's correctly rounded value
 (scripts/golden/mpfr_ref.py). Each primitive gets:
 - about 10^6 arguments: binade-uniform over the domain plus the dense regions where the code changes path or the
   rounding is delicate, every special and exact case, and the known hard-to-round arguments;
-- the accurate path forced (the _bdh_cr_<f>_acc entry point) on 100,000 of them plus the special section;
+- the accurate path forced (ganita's private _gcr_cr_<f>_acc) on 100,000 of them plus the special section;
 - the fast path checked against the full result wherever its test passes.
-It also recomputes the thresholds the code reads (exp's overflow and underflow ends, tanh's 1 end) by bisection on MPFR
-and checks them against src/crmath_data.cyr, and compares the special values of pow, atan2, tanh, log1p and log2 with
-glibc's as well as MPFR's (informational).
+It also recomputes the thresholds the code reads (exp's overflow and underflow ends, expm1's overflow end and its −1
+end, tanh's 1 end) by bisection on MPFR and checks them against lib/ganita.cyr's, and compares the special values of
+pow, atan2, tanh, expm1, log1p and log2 with glibc's as well as MPFR's (informational).
 
     python3 -I -B scripts/golden/cr_verify.py                      # every function, ELF, PE (wine), aarch64 (qemu)
     python3 -I -B scripts/golden/cr_verify.py --quick              # a tenth of each family's bulk (routine gates)
@@ -50,6 +51,7 @@ def fb(b):
 
 REF = {
     "exp": lambda x: mpfr_ref.cr("exp", x),
+    "expm1": lambda x: mpfr_ref.cr("exp_m1", x),
     "ln": lambda x: mpfr_ref.cr("ln", x),
     "pow": lambda x, y: mpfr_ref.cr2("powf", x, y),
     "atan2": lambda y, x: mpfr_ref.cr2("atan2", y, x),
@@ -58,14 +60,15 @@ REF = {
     "log2": lambda x: mpfr_ref.cr("log2", x),
     "rsqrt": lambda x: mpfr_ref.cr2("powf", x, -0.5),
 }
-FUNCS = [  # (id, name, full entry, accurate entry); ids as kimiya's and ushma's, log1p and log2 bodh's
-    (0, "exp", "_bdh_cr_exp", "_bdh_cr_exp_acc"),
-    (3, "ln", "_bdh_cr_ln", "_bdh_cr_ln_acc"),
-    (5, "pow", "_bdh_cr_pow", "_bdh_cr_pow_acc"),
-    (8, "atan2", "_bdh_cr_atan2", "_bdh_cr_atan2_acc"),
-    (40, "tanh", "_bdh_cr_tanh", "_bdh_cr_tanh_acc"),
-    (41, "log1p", "_bdh_cr_log1p", "_bdh_cr_log1p_acc"),
-    (42, "log2", "_bdh_cr_log2", "_bdh_cr_log2_acc"),
+FUNCS = [  # (id, name, full entry, accurate entry); ids as kimiya's and ushma's, expm1, log1p and log2 bodh's
+    (0, "exp", "ganita_f64_exp_cr", "_gcr_cr_exp_acc"),
+    (44, "expm1", "ganita_f64_expm1_cr", "_gcr_cr_expm1_acc"),   # since 2.1 (ADR 0005)
+    (3, "ln", "ganita_f64_ln_cr", "_gcr_cr_ln_acc"),
+    (5, "pow", "ganita_f64_pow_cr", "_gcr_cr_pow_acc"),
+    (8, "atan2", "ganita_f64_atan2_cr", "_gcr_cr_atan2_acc"),
+    (40, "tanh", "ganita_f64_tanh_cr", "_gcr_cr_tanh_acc"),
+    (41, "log1p", "ganita_f64_log1p_cr", "_gcr_cr_log1p_acc"),
+    (42, "log2", "ganita_f64_log2_cr", "_gcr_cr_log2_acc"),
     (43, "rsqrt", "_bdh_cr_rsqrt", "_bdh_cr_rsqrt_acc"),   # bodh's own (src/mathx.cyr, 2.0.2)
 ]
 ARITY = {5: 2, 8: 2}   # argument words; 1 elsewhere
@@ -399,6 +402,34 @@ def bodh_pow(rng):
     return out
 
 
+def args_expm1(rng, lim):
+    """expm1, where it changes path: |x| < 2^-53 returns x, |x| < 2^-6 is a polynomial on x, otherwise exp's core less
+    1, up to the −1 end (37.43 below zero) and the overflow end; exp's reduction boundaries, its hard cases, and
+    bodh's arguments, −x for burnout_risk's exposure and asch_conformity's k · n."""
+    ovf, m1 = lim["EXPM1_OVF"], lim["EXPM1_M1"]
+    sgn = lambda: rng.choice((1.0, -1.0))
+    red = []
+    for _ in range(30_000):
+        k = rng.randint(-27_600, 524_000)
+        red.append(ulps((k + 0.5) * LN2 / 512, rng.randint(-3, 3)))
+        red.append(ulps(k * LN2 / 512, rng.randint(-3, 3)))
+    return [
+        ("special+hard", list(SPECIALS) + HARD_EXP + [-h for h in HARD_EXP]),
+        ("binade-uniform", binade_uniform(rng, N_UNIFORM, -1074, 9)),
+        ("[-40,0]", [rng.uniform(-40.0, 0.0) for _ in range(150_000)]),
+        ("[-1,1]", [rng.uniform(-1.0, 1.0) for _ in range(100_000)]),
+        ("the 2^-53 and 2^-6 switches", around(2.0 ** -53, 2000) + around(-(2.0 ** -53), 2000)
+         + around(2.0 ** -6, 3000) + around(-(2.0 ** -6), 3000)
+         + [sgn() * 2.0 ** rng.uniform(-54, -5) for _ in range(150_000)]),
+        ("overflow end", [rng.uniform(700.0, ovf + 0.01) for _ in range(20_000)]),
+        ("thresholds+-ulps", around(ovf, 2000) + around(m1, 3000) + around(708.0, 500)),
+        ("reduction boundaries", red),
+        ("bodh: -exposure, -k * n", [-(rng.uniform(0.0, 1.0) * rng.uniform(0.0, 20.0) / rng.uniform(0.1, 5.0))
+                                      for _ in range(40_000)]
+         + [-rng.uniform(0.1, 2.0) * float(rng.randint(1, 20)) for _ in range(20_000)]),
+    ]
+
+
 def args_log1p(rng, lim):
     """log1p (pramana's): the regions where it changes path. |x| < 2^-60 returns x; |x| < 2^-10 is ln's core on x
     itself; otherwise 1 + x = s + t exactly (TwoSum) and ln s + log1p(t/s). The −1 end, where 1 + x is tiny, and x
@@ -444,7 +475,7 @@ def args_rsqrt(rng, lim):
     binade, the subnormals included; the powers of 4 (exact) and of 2; u = t·2^(-2k) at the ends of [1, 4), where
     √u or its reciprocal rounds to a power of 2; the arguments where the first candidate RN(1/RN(√u)) is not the
     correctly rounded value, so the exact test has to step (found here with MPFR); exact squares' reciprocals; ACT-R's
-    ages, in seconds. The probe's second result is _bdh_cr_pow(t, -0.5), so `fast path: 0 differ` says the two agree
+    ages, in seconds. The probe's second result is ganita_f64_pow_cr(t, -0.5), so `fast path: 0 differ` says the two agree
     bit for bit."""
     def scaled(u):
         k = rng.randint(-537, 511)
@@ -474,10 +505,10 @@ def args_rsqrt(rng, lim):
 
 def gen_args(name, lim, quick):
     seeds = {"exp": 1001, "ln": 1004, "pow": 1006, "atan2": 1009, "tanh": 1040, "log1p": 1041, "log2": 1042,
-             "rsqrt": 1043}
+             "rsqrt": 1043, "expm1": 1044}
     rng = random.Random(seeds[name])
     sections = {"exp": args_exp, "ln": args_log, "pow": args_pow, "atan2": args_atan2, "tanh": args_tanh,
-                "log1p": args_log1p, "log2": args_log2, "rsqrt": args_rsqrt}[name](rng, lim)
+                "log1p": args_log1p, "log2": args_log2, "rsqrt": args_rsqrt, "expm1": args_expm1}[name](rng, lim)
     if quick:   # the special section whole; a seeded tenth of every other
         pick = random.Random(5)
         sections = [sections[0]] + [(tag, pick.sample(sec, max(1, len(sec) // 10))) for tag, sec in sections[1:]]
@@ -499,8 +530,6 @@ PROBE = r'''# GENERATED by scripts/golden/cr_verify.py. Reads job.bin (u64 words
 # two words each for pow and atan2) and writes res.bin. Mode 0: for each argument the function's result, the fast
 # path's result and one byte, 1 if the fast path's test passed. Mode 1: the accurate path's result alone.
 # The probe's own names carry `crv_`: the stdlib leaves share one namespace with it.
-include "src/crmath_data.cyr"
-include "src/crmath.cyr"
 include "src/mathx.cyr"
 
 var WORDS = WMAX;
@@ -516,30 +545,32 @@ fn crv_arity(fid): i64 {
 #must_use
 fn crv_run(fid, mode, x: f64, y: f64): (f64, f64, i64) {
     if (mode == 1) {
-        if (fid == 0) { var a: f64 = _bdh_cr_exp_acc(x); return (a, a, 0); }
-        if (fid == 3) { var d: f64 = _bdh_cr_ln_acc(x); return (d, d, 0); }
-        if (fid == 8) { var ta: f64 = _bdh_cr_atan2_acc(x, y); return (ta, ta, 0); }
-        if (fid == 40) { var th: f64 = _bdh_cr_tanh_acc(x); return (th, th, 0); }
-        if (fid == 41) { var lp: f64 = _bdh_cr_log1p_acc(x); return (lp, lp, 0); }
-        if (fid == 42) { var l2: f64 = _bdh_cr_log2_acc(x); return (l2, l2, 0); }
+        if (fid == 0) { var a: f64 = _gcr_cr_exp_acc(x); return (a, a, 0); }
+        if (fid == 3) { var d: f64 = _gcr_cr_ln_acc(x); return (d, d, 0); }
+        if (fid == 8) { var ta: f64 = _gcr_cr_atan2_acc(x, y); return (ta, ta, 0); }
+        if (fid == 40) { var th: f64 = _gcr_cr_tanh_acc(x); return (th, th, 0); }
+        if (fid == 41) { var lp: f64 = _gcr_cr_log1p_acc(x); return (lp, lp, 0); }
+        if (fid == 42) { var l2: f64 = _gcr_cr_log2_acc(x); return (l2, l2, 0); }
         if (fid == 43) { var rq: f64 = _bdh_cr_rsqrt_acc(x); return (rq, rq, 0); }
-        var f: f64 = _bdh_cr_pow_acc(x, y);
+        if (fid == 44) { var em: f64 = _gcr_cr_expm1_acc(x); return (em, em, 0); }
+        var f: f64 = _gcr_cr_pow_acc(x, y);
         return (f, f, 0);
     }
-    if (fid == 0) { var g: f64 = _bdh_cr_exp(x); var gf, go = _bdh_cr_exp_fast(x); return (g, gf, go); }
-    if (fid == 3) { var j: f64 = _bdh_cr_ln(x); var jf, jo = _bdh_cr_ln_fast(x); return (j, jf, jo); }
-    if (fid == 8) { var o: f64 = _bdh_cr_atan2(x, y); var of, oo = _bdh_cr_atan2_fast(x, y); return (o, of, oo); }
-    if (fid == 40) { var t: f64 = _bdh_cr_tanh(x); var tf, to = _bdh_cr_tanh_fast(x); return (t, tf, to); }
-    if (fid == 41) { var p: f64 = _bdh_cr_log1p(x); var pf, po = _bdh_cr_log1p_fast(x); return (p, pf, po); }
-    if (fid == 42) { var q: f64 = _bdh_cr_log2(x); var qf, qo = _bdh_cr_log2_fast(x); return (q, qf, qo); }
+    if (fid == 0) { var g: f64 = ganita_f64_exp_cr(x); var gf, go = _gcr_cr_exp_fast(x); return (g, gf, go); }
+    if (fid == 3) { var j: f64 = ganita_f64_ln_cr(x); var jf, jo = _gcr_cr_ln_fast(x); return (j, jf, jo); }
+    if (fid == 8) { var o: f64 = ganita_f64_atan2_cr(x, y); var of, oo = _gcr_cr_atan2_fast(x, y); return (o, of, oo); }
+    if (fid == 40) { var t: f64 = ganita_f64_tanh_cr(x); var tf, to = _gcr_cr_tanh_fast(x); return (t, tf, to); }
+    if (fid == 41) { var p: f64 = ganita_f64_log1p_cr(x); var pf, po = _gcr_cr_log1p_fast(x); return (p, pf, po); }
+    if (fid == 42) { var q: f64 = ganita_f64_log2_cr(x); var qf, qo = _gcr_cr_log2_fast(x); return (q, qf, qo); }
+    if (fid == 44) { var m: f64 = ganita_f64_expm1_cr(x); var mf, mo = _gcr_cr_expm1_fast(x); return (m, mf, mo); }
     if (fid == 43) {                                 # rsqrt beside pow(x, -0.5): the "fast" word is pow's
         var rs: f64 = _bdh_cr_rsqrt(x);
         var mh: f64 = -0.5;
-        var rp: f64 = _bdh_cr_pow(x, mh);
+        var rp: f64 = ganita_f64_pow_cr(x, mh);
         return (rs, rp, 1);
     }
-    var l: f64 = _bdh_cr_pow(x, y);
-    var lf, lo = _bdh_cr_pow_fast(x, y);
+    var l: f64 = ganita_f64_pow_cr(x, y);
+    var lf, lo = _gcr_cr_pow_fast(x, y);
     return (l, lf, lo);
 }
 
@@ -643,11 +674,12 @@ def _libm(name, arity):
 
 
 def special_checks(work, targets, plan):
-    """The special values of pow, atan2, tanh, log1p and log2: ours, MPFR and glibc. True if ours differs from MPFR."""
+    """The special values of pow, atan2, tanh, expm1, log1p and log2: ours, MPFR and glibc. True if ours differs from MPFR."""
     failed = False
     for name, fid, sp, f, ar in (("pow", 5, pow_specials() + HARD_POW if "pow" in plan else [], "pow", 2),
                                  ("atan2", 8, atan2_specials() if "atan2" in plan else [], "atan2", 2),
                                  ("tanh", 40, SPECIALS if "tanh" in plan else [], "tanh", 1),
+                                 ("expm1", 44, SPECIALS if "expm1" in plan else [], "expm1", 1),
                                  ("log1p", 41, SPECIALS + [-1.0, -2.0] if "log1p" in plan else [], "log1p", 1),
                                  ("log2", 42, SPECIALS + [-1.0] if "log2" in plan else [], "log2", 1)):
         if not sp:
@@ -660,7 +692,8 @@ def special_checks(work, targets, plan):
             gl = bits(g(*a) if isinstance(a, tuple) else g(a))
             if not same(m, gl):
                 n_mg += 1
-                print(f"  special: MPFR and glibc differ at {name}{a!r}: MPFR {m:016x}, glibc {gl:016x}")
+                args = ", ".join(map(repr, a if isinstance(a, tuple) else (a,)))
+                print(f"  special: MPFR and glibc differ at {name}({args}): MPFR {m:016x}, glibc {gl:016x}")
             n_om += not same(got[i], m)
             n_og += not same(got[i], gl)
         print(f"{name} special values: {len(sp)}; ours vs MPFR {n_om} differ, ours vs glibc {n_og}, "
@@ -682,19 +715,22 @@ def _last_true(pred, lo, hi):
 
 
 def limits(root):
-    """exp's overflow and underflow ends and tanh's 1 end, by bisection on MPFR, checked against the vendored tables."""
+    """exp's overflow and underflow ends, expm1's overflow end and its −1 end, and tanh's 1 end, by bisection on MPFR,
+    checked against lib/ganita.cyr's (`cyrius deps` copies it from the pinned toolchain)."""
     got = {
         "EXP_OVF": _last_true(lambda w: REF["exp"](fb(w)) < INF, bits(700.0), bits(720.0)),
         "EXP_UNF": _last_true(lambda w: REF["exp"](fb(w)) > 0.0, bits(-740.0), bits(-750.0)),
+        "EXPM1_OVF": _last_true(lambda w: REF["expm1"](fb(w)) < INF, bits(700.0), bits(720.0)),
+        "EXPM1_M1": _last_true(lambda w: REF["expm1"](fb(w)) > -1.0, bits(-36.0), bits(-40.0)),
         "TANH_ONE": _last_true(lambda w: REF["tanh"](fb(w)) < 1.0, bits(18.0), bits(20.0)),
     }
-    data = (root / "src" / "crmath_data.cyr").read_text(encoding="utf-8")
+    data = (root / "lib" / "ganita.cyr").read_text(encoding="utf-8")
     for name, w in got.items():
-        line = next(l for l in data.split("\n") if l.startswith(f"var _BDH_CR_{name} = "))
-        vendored = int(line.split("=")[1].split(";")[0].strip(), 16)
-        if vendored != w:
-            raise SystemExit(f"cr_verify: _BDH_CR_{name} is {vendored:016x} in src/crmath_data.cyr, MPFR gives {w:016x}")
-    print("thresholds: EXP_OVF, EXP_UNF, TANH_ONE recomputed on MPFR, equal to src/crmath_data.cyr's")
+        line = next(l for l in data.split("\n") if l.startswith(f"const _GCR_CR_{name} = "))
+        theirs = int(line.split("=")[1].split(";")[0].strip(), 16)
+        if theirs != w:
+            raise SystemExit(f"cr_verify: _GCR_CR_{name} is {theirs:016x} in lib/ganita.cyr, MPFR gives {w:016x}")
+    print(f"thresholds: {', '.join(got)} recomputed on MPFR, equal to lib/ganita.cyr's")
     return {k: fb(v) for k, v in got.items()}
 
 

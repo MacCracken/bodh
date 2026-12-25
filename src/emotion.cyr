@@ -3,7 +3,7 @@
 # Gross's regulation strategies, the Yerkes-Dodson law and mood-congruent memory bias.
 #
 # Each function is 1.1.0's, in its operation order and check order. `Affect::angle` is the correctly rounded atan2
-# (src/crmath.cyr; ADR 0003), class C at 0 ulp; the rest is arithmetic and the IEEE sqrt, class A or B at 0 ulp. A
+# (ganita's; ADR 0003), class C at 0 ulp; the rest is arithmetic and the IEEE sqrt, class A or B at 0 ulp. A
 # fallible function returns a value-form Result (ADR 0002 row 1); one that returns an Affect fills the caller's `out`
 # and returns a code, writing `out` last, so `out` may be one of its inputs (row 2).
 #
@@ -50,8 +50,8 @@ fn BdhAffect_new(out: *BdhAffect, valence: f64, arousal: f64): i64 {
     if (e != BDH_ERR_NONE) { return e; }
     e = _bdh_validate_finite(arousal);
     if (e != BDH_ERR_NONE) { return e; }
-    var v: f64 = _bdh_clamp(valence, -1.0, 1.0);
-    var a: f64 = _bdh_clamp(arousal, -1.0, 1.0);
+    var v: f64 = f64_clamp(valence, -1.0, 1.0);
+    var a: f64 = f64_clamp(arousal, -1.0, 1.0);
     out.valence = v;
     out.arousal = a;
     return BDH_ERR_NONE;
@@ -63,7 +63,7 @@ impl BdhAffect {
     #must_use
     fn distance(self, other: *BdhAffect): f64 {
         if (self == 0 || other == 0) {
-            var nan: f64 = _BDH_F64_NAN;
+            var nan: f64 = F64_NAN;
             return nan;
         }
         var dv: f64 = self.valence - other.valence;
@@ -78,7 +78,7 @@ impl BdhAffect {
     #must_use
     fn intensity(self): f64 {
         if (self == 0) {
-            var nan: f64 = _BDH_F64_NAN;
+            var nan: f64 = F64_NAN;
             return nan;
         }
         var v: f64 = self.valence;
@@ -93,12 +93,12 @@ impl BdhAffect {
     #must_use
     fn angle(self): f64 {
         if (self == 0) {
-            var nan: f64 = _BDH_F64_NAN;
+            var nan: f64 = F64_NAN;
             return nan;
         }
         var v: f64 = self.valence;
         var a: f64 = self.arousal;
-        var r: f64 = _bdh_cr_atan2(a, v);
+        var r: f64 = ganita_f64_atan2_cr(a, v);
         return r;
     }
 
@@ -110,7 +110,7 @@ impl BdhAffect {
         if (self == 0 || other == 0 || out == 0) { return BDH_ERR_INVALID_PARAMETER; }
         var e = _bdh_validate_finite(t);
         if (e != BDH_ERR_NONE) { return e; }
-        var tc: f64 = _bdh_clamp(t, 0.0, 1.0);
+        var tc: f64 = f64_clamp(t, 0.0, 1.0);
         var sv: f64 = self.valence;
         var sa: f64 = self.arousal;
         var ov: f64 = other.valence;
@@ -167,7 +167,7 @@ fn bdh_classify_emotion(affect: *BdhAffect): i64 {
     if (affect == 0) { return best; }
     var v: f64 = affect.valence;
     var a: f64 = affect.arousal;
-    var best_dist: f64 = _BDH_F64_MAX;
+    var best_dist: f64 = F64_MAX;
     var dv: f64 = 0.0;
     var da: f64 = 0.0;
     var d: f64 = 0.0;
@@ -239,8 +239,8 @@ fn bdh_appraise(dims: *BdhAppraisalDimensions, out: *BdhAffect): i64 {
     if (e != BDH_ERR_NONE) { return e; }
     var vs: f64 = 0.5 * pls + 0.5 * goal;
     var ar: f64 = 0.6 * nov - 0.4 * cop;
-    var v: f64 = _bdh_clamp(vs, -1.0, 1.0);
-    var a: f64 = _bdh_clamp(ar, -1.0, 1.0);
+    var v: f64 = f64_clamp(vs, -1.0, 1.0);
+    var a: f64 = f64_clamp(ar, -1.0, 1.0);
     out.valence = v;
     out.arousal = a;
     return BDH_ERR_NONE;
@@ -259,7 +259,7 @@ fn bdh_regulate(affect: *BdhAffect, strategy, effort: f64, out: *BdhAffect): i64
     if (strategy < 0 || strategy >= _BDH_REGULATION_STRATEGY_COUNT) { return BDH_ERR_INVALID_PARAMETER; }
     var e = _bdh_validate_finite(effort);
     if (e != BDH_ERR_NONE) { return e; }
-    var ef: f64 = _bdh_clamp(effort, 0.0, 1.0);
+    var ef: f64 = f64_clamp(effort, 0.0, 1.0);
     var eff: f64 = bdh_regulation_strategy_effectiveness(strategy);
     var reduction: f64 = eff * ef;
     var keep: f64 = 1.0 - reduction;
@@ -291,7 +291,7 @@ fn bdh_yerkes_dodson(arousal: f64, optimal: f64, spread: f64): Result {
     var den: f64 = spread * spread;
     var q: f64 = num / den;
     var perf: f64 = 1.0 - q;
-    var r: f64 = _bdh_max(perf, 0.0);
+    var r: f64 = f64_max(perf, 0.0);
     return Ok(r);
 }
 
@@ -315,19 +315,19 @@ fn bdh_mood_congruent_bias(base_probability: f64, current: *BdhAffect, memory: *
     if (e == BDH_ERR_NONE) { e = _bdh_validate_finite(ma); }
     if (e != BDH_ERR_NONE) { return Err(e); }
     if (congruence_weight < 0.0) { return Err(BDH_ERR_INVALID_PARAMETER); }
-    var s2: f64 = _BDH_F64_SQRT_2;
+    var s2: f64 = F64_SQRT2;
     var max_dist: f64 = s2 * 2.0;
     var dv: f64 = cv - mv;
     var da: f64 = ca - ma;
     var ss: f64 = dv * dv + da * da;
     var dist: f64 = f64_sqrt(ss);
     var q: f64 = dist / max_dist;
-    var capped: f64 = _bdh_min(q, 1.0);
+    var capped: f64 = f64_min(q, 1.0);
     var similarity: f64 = 1.0 - capped;
     var boost: f64 = congruence_weight * similarity;
     boost = 1.0 + boost;
     var biased: f64 = base_probability * boost;
-    var r: f64 = _bdh_clamp(biased, 0.0, 1.0);
+    var r: f64 = f64_clamp(biased, 0.0, 1.0);
     return Ok(r);
 }
 
@@ -340,7 +340,7 @@ fn _bdh_affect_from_doc(doc, out): i64 {
     store64(&names, "valence");
     store64(&names + 8, "arousal");
     var slots[16];
-    var e = _bdh_json_struct(_bdh_json_root(doc), &names, 2, &slots);
+    var e = _bdh_json_struct(doc, &names, 2, &slots);
     if (e != BDH_ERR_NONE) { return e; }
     var vals[16];
     e = _bdh_json_f64(load64(&slots), &vals);
@@ -404,14 +404,14 @@ fn _bdh_appraisal_dimensions_from_doc(doc, out): i64 {
     store64(&names + 24, "coping_potential");
     store64(&names + 32, "norm_compatibility");
     var slots[40];
-    var e = _bdh_json_struct(_bdh_json_root(doc), &names, 5, &slots);
+    var e = _bdh_json_struct(doc, &names, 5, &slots);
     if (e != BDH_ERR_NONE) { return e; }
     var vals[40];
     for (var k = 0; k < 5; k = k + 1) {
         if (e == BDH_ERR_NONE) { e = _bdh_json_f64(load64(&slots + k * 8), &vals + k * 8); }
     }
     if (e != BDH_ERR_NONE) { return e; }
-    _bdh_copy_words(out, &vals, 5);
+    memcpy(out, &vals, 40);
     return BDH_ERR_NONE;
 }
 

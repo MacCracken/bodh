@@ -1,5 +1,10 @@
 <!-- Filed 2026-12-03: appended to cyrius/docs/development/issues/2026-11-11-no-stable-sort.md -->
 
+> **Closed in cyrius 6.7.21; retired in bodh 2.1.0 (2026-12-24, cyrius 6.7.24).** cyrius 6.7.21's lib/sort.cyr has
+> `sort_stable_words`: a raw array, a comparator with a context, caller scratch. `attention_bottleneck` calls it for a
+> list past 32 saliences. The insertion sort for a shorter one stays by choice: it takes no pool claim and is faster
+> there. Probe P3 now runs the shipped function on its 100,000 arrays.
+
 ## Also needed: bodh (2026-12-02, cyrius 6.7.18)
 
 bodh 1.1.0's `cognition::attention_bottleneck` sorts `(index, salience)` pairs by descending salience with Rust's

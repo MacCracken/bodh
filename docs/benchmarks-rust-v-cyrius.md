@@ -3,8 +3,7 @@
 Every one of 1.1.0's 48 criterion benches (`rust-old/benches/benchmarks.rs`) gets a Cyrius twin with the same name and
 arguments, in its module's milestone (port plan §4.1, §9). Speed is **measured, not gated**: the port runs every
 transcendental through a correctly rounded primitive (ADR 0003), where Rust calls glibc's, so the closed forms land at
-several times Rust's time. A slow row is a finding, filed with its numbers; the shared answer is a faster correctly
-rounded tier upstream (ganita, ledger L1).
+several times Rust's time. The primitives are ganita's since 2.1.0, so a faster one there speeds up every closed form.
 
 **The Rust column** is 1.1.0's sources (`rust-old/bench-history.csv`): per benchmark, the faster of the run labelled
 `8a18564` (2026-12-02, taken under machine load) and the run labelled `a3192c6-dirty` at 2026-12-01T23:07:05Z, the
@@ -13,7 +12,8 @@ same sources before the 1.1.0 commit (`state.md`, M0 step 0). criterion's point 
 **The Cyrius column** is `cyrius bench tests/<module>.bcyr` on the same machine: the mean of 10⁶ calls in one timed
 batch, x86_64 ELF, Cyrius 6.7.18. Each twin keeps its result live (the Rust bench's `black_box`). Ratios are Cyrius ÷
 Rust. The column is bodh **2.0.1**'s (2026-12-03, load average 4) but for `base_level_activation`, 2.0.2's; each
-milestone's own numbers are in its note below, and 2.0.1's and 2.0.2's gains in the last two.
+milestone's own numbers are in its note below, and each release's gains in the last three. 2.1.0 is faster in every
+row, a median of 0.69 times 2.0.2's time, measured on a machine too loaded for this column: its note has the pairs.
 
 | Benchmark | Milestone | Rust (ns) | Cyrius (ns) | Ratio |
 |---|---|---|---|---|
@@ -188,3 +188,80 @@ milestone's own numbers are in its note below, and 2.0.1's and 2.0.2's gains in 
   (`_bdh_cr_rsqrt`, 66 ns against pow's 152): 785 → 439 ns, 10.3× → 5.8× Rust (four runs interleaved with 2.0.1's
   code, 775–786 → 439–449 ns, load average 5; the row above is 2.0.2's). The time left is the five t^(-1/2) and one ln.
   The JSON readers' direct calls measured no change. Every other row is 2.0.1's.
+- **2.1.0** (2026-12-24): cyrius 6.7.24 and ganita's own primitives, with the two `1 − e^(−x)` functions on expm1. Both
+  releases' benches, 2.0.2 built by cyrius 6.7.18, ran in alternation, 21 rounds (51 for attention, irt, psychophysics
+  and stress, 26 for the JSON rows), each figure the fastest round's mean. The machine carried other builds throughout (load average 60–85
+  on 16 threads), so read the last column, not the times against the table above. An empty call, which every row
+  includes, went from 4.7 to 1.9 ns. **Every twin is faster, by a median of 0.69×**, from 0.50×
+  (`decision/prospect_theory_value`) to 0.89× (`attention/attentional_blink`). `burnout_risk` and `asch_conformity`
+  gain less than `resource_depletion` and `ebbinghaus_forgetting`, as expm1 takes 88 ns where exp takes 77.
+
+  | | 2.0.2 (ns) | 2.1.0 (ns) | 2.1.0 ÷ 2.0.2 |
+  |---|---|---|---|
+  | `attention/attentional_blink` | 66 | 58 | 0.89 |
+  | `attention/posner_cueing_rt` | 33 | 21 | 0.62 |
+  | `attention/visual_search_rt` | 32 | 22 | 0.69 |
+  | `bayesian/bayes_posterior` | 42 | 32 | 0.78 |
+  | `bayesian/conservative_updating` | 434 | 367 | 0.85 |
+  | `bayesian/sequential_update` | 122 | 66 | 0.54 |
+  | `bridge/t_statistic_to_d_prime` | 22 | 14 | 0.62 |
+  | `bridge/z_score_to_valence` | 279 | 192 | 0.69 |
+  | `cognition/attention_bottleneck` | 368 | 233 | 0.63 |
+  | `cognition/cognitive_load` | 115 | 70 | 0.61 |
+  | `cognition/nback_accuracy` | 152 | 105 | 0.69 |
+  | `decision/expected_utility` | 80 | 51 | 0.64 |
+  | `decision/probability_weighting` | 931 | 578 | 0.62 |
+  | `decision/prospect_theory_value` | 373 | 185 | 0.50 |
+  | `emotion/appraise` | 58 | 35 | 0.61 |
+  | `emotion/classify_emotion` | 104 | 60 | 0.57 |
+  | `emotion/yerkes_dodson` | 39 | 30 | 0.76 |
+  | `irt/item_information_2pl` | 68 | 56 | 0.82 |
+  | `irt/item_information_3pl` | 166 | 129 | 0.78 |
+  | `irt/rasch_probability` | 107 | 80 | 0.75 |
+  | `irt/test_information_2pl` | 688 | 503 | 0.73 |
+  | `irt/three_pl_probability` | 127 | 99 | 0.78 |
+  | `learning/ebbinghaus_forgetting` | 104 | 75 | 0.72 |
+  | `learning/power_law_of_practice` | 320 | 181 | 0.57 |
+  | `learning/rescorla_wagner` | 38 | 23 | 0.60 |
+  | `memory/base_level_activation` | 1,048 | 641 | 0.61 |
+  | `memory/encoding_strength` | 46 | 33 | 0.71 |
+  | `memory/retrieval_latency` | 109 | 78 | 0.72 |
+  | `memory/retrieval_probability` | 112 | 91 | 0.81 |
+  | `memory/spreading_activation` | 53 | 38 | 0.71 |
+  | `motivation/flow_state` | 38 | 26 | 0.67 |
+  | `motivation/goal_gradient` | 44 | 31 | 0.70 |
+  | `perception/criterion_c` | 165 | 109 | 0.66 |
+  | `perception/d_prime` | 148 | 110 | 0.74 |
+  | `psychometrics/cronbachs_alpha` | 1,110 | 929 | 0.84 |
+  | `psychometrics/profile_distance` | 42 | 23 | 0.55 |
+  | `psychometrics/split_half_reliability_10x50` | 5,703 | 3,092 | 0.54 |
+  | `psychophysics/fitts_law` | 50 | 44 | 0.88 |
+  | `psychophysics/fitts_law_shannon` | 239 | 150 | 0.63 |
+  | `psychophysics/hicks_law` | 44 | 39 | 0.88 |
+  | `psychophysics/stevens_power_law` | 267 | 168 | 0.63 |
+  | `psychophysics/weber_fechner` | 142 | 97 | 0.68 |
+  | `social/asch_conformity` | 139 | 106 | 0.76 |
+  | `social/social_impact` | 324 | 190 | 0.59 |
+  | `social/social_impact_diffusion` | 305 | 183 | 0.60 |
+  | `stress/burnout_risk` | 126 | 105 | 0.83 |
+  | `stress/resource_depletion` | 121 | 88 | 0.73 |
+  | `stress/stress_intensity` | 69 | 42 | 0.61 |
+  | exp, 2.0.2's vendored copy → ganita 1.5.1's | 105 | 77 | 0.74 |
+  | ln, 2.0.2's vendored copy → ganita 1.5.1's | 142 | 96 | 0.67 |
+  | log1p, 2.0.2's vendored copy → ganita 1.5.1's | 193 | 127 | 0.66 |
+  | log2, 2.0.2's vendored copy → ganita 1.5.1's | 264 | 167 | 0.63 |
+  | tanh, 2.0.2's vendored copy → ganita 1.5.1's | 312 | 164 | 0.53 |
+  | pow(x, 0.88), 2.0.2's vendored copy → ganita 1.5.1's | 299 | 176 | 0.59 |
+  | atan2, 2.0.2's vendored copy → ganita 1.5.1's | 258 | 147 | 0.57 |
+  | `_bdh_validate_unit` | 8 | 4 | 0.59 |
+  | `_bdh_clamp01` | 11 | 8 | 0.66 |
+  | an f64's JSON text | 3,604 | 1,520 | 0.42 |
+  | an f32's | 1,008 | 480 | 0.48 |
+  | a usize's | 160 | 83 | 0.52 |
+  | a two-f64 struct's | 9,748 | 4,058 | 0.42 |
+  | reading an f64, "0.30000000000000004" | 2,496 | 889 | 0.36 |
+  | reading an f32, "0.7" | 1,161 | 498 | 0.43 |
+  | reading an f32 at a midpoint | 5,540 | 3,679 | 0.66 |
+  | reading a four-field struct | 9,549 | 4,692 | 0.49 |
+  | `bdh_err_from_json` | 3,092 | 1,161 | 0.38 |
+  | a work-table claim and release | 44 | 30 | 0.68 |

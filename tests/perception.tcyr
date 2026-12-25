@@ -31,7 +31,7 @@ fn _t_err(t, v, code): i64 {
 #must_use
 fn _t_val(t, v): f64 {
     if (is_ok(t) == 0) {
-        var nan: f64 = _BDH_F64_NAN;
+        var nan: f64 = F64_NAN;
         return nan;
     }
     var x: f64 = v;
@@ -144,7 +144,7 @@ fn main(): i64 {
     assert(_t_close(dt, 37.0470962993612, t9) == 1, "z(1e-300) = −37.0470962993612, not clamped");
 
     test_group("perception::test_probit_symmetry_and_monotonicity");
-    var prev: f64 = _BDH_F64_NEG_INFINITY;
+    var prev: f64 = F64_NEG_INFINITY;
     var mono = 1;
     var sym = 1;
     for (var i = 1; i < 1000; i = i + 1) {
@@ -170,7 +170,7 @@ fn main(): i64 {
     assert(memeq(&keep, &sd, 16) == 1, "and out is left as it was");
     var nz: f64 = -0.0;
     assert_eq(BdhSignalDetection_new(&sd, 0.8, nz), bad, "a false-alarm rate of −0 is outside (0, 1)");
-    var nan: f64 = _BDH_F64_NAN;
+    var nan: f64 = F64_NAN;
     assert_eq(BdhSignalDetection_new(&sd, 2.0, nan), bad, "an out-of-range hit rate and a NaN false-alarm rate");
     assert_eq(BdhSignalDetection_new(0, 0.8, 0.2), bad, "a null out");
     var tiny: f64 = _t_f(1);

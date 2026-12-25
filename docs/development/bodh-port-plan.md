@@ -18,6 +18,10 @@
 > [rasayan's plan](../../../rasayan/docs/development/rasayan-port-plan.md) (structure, parity classes, gates). Where
 > this plan says "as pramana" or "as rasayan", follow that document.
 >
+> **Read it as the record of 2.0.0's port.** Since 2.1.0 (2026-12-24, cyrius 6.7.24) every stand-in it names is retired
+> (§10): the primitives are ganita's, the JSON printers bayan's, and `src/crmath*.cyr`, `src/fmtf*.cyr` and the scripts
+> that vendored them are gone. What holds now is in [`state.md`](state.md) and the ADRs.
+>
 > ✅ **Status:** planned 2026-12-02, complete 2026-12-03. The maintainer **accepted D1–D13** (§0.2) the same day
 > ("Accept all"), and [ADR 0001](../adr/0001-cyrius-port-with-python-oracle.md) records them, with ADRs 0002–0004. **M0
 > part 1 is done** (steps 0–2: the Rust benchmark column, the `cyrius port` scaffold, the repairs), and **part 2**
@@ -142,7 +146,7 @@ covered the same surface. Every verdict is "port".
 | `exp`, `ln`, `ln_1p`, `log2`, `powf`, `tanh`, `atan2` | The stdlib's `f64_exp` / `f64_ln` use x87 on x86 and a polyfill on aarch64: not correctly rounded, different bits per target. No public `log1p`, `log2` or `tanh` at the right accuracy | vendor the siblings' correctly rounded set (§8.1) |
 | `sqrt` | builtin `f64_sqrt`, correctly rounded | port as is |
 | structs with pub fields, `impl` blocks, `Default` | packed structs with typed fields (no padding). `impl T { fn m(self) }` mangles to `T_m` (ADR 007). A struct up to 16 bytes returns by value in registers, larger ones through a hidden pointer; a `q: *T` parameter works on the caller's struct | port; `Default` becomes `BdhT_default(out)` (rasayan) |
-| `Result<f64, BodhError>`, `?` | value-form `Result` with a **one-word payload**, and `?`. A small struct payload is miscompiled (open issue 2026-11-08). `f()?` on a `#must_use` fn warns "discarded" (open issue 2026-11-16), so write the propagation out | codes plus out-pointers (D6, D7) |
+| `Result<f64, BodhError>`, `?` | value-form `Result` with a **one-word payload**, and `?`. A small struct payload was miscompiled at 6.7.18 (issue 2026-11-08; refused at compile time since 6.7.21). `f()?` on a `#must_use` fn warned "discarded" there (issue 2026-11-16; it does not at 6.7.24), so the port writes the propagation out | codes plus out-pointers (D6, D7) |
 | fieldless `#[non_exhaustive]` enums, some `Ord` | plain integer enums, append-only by convention; their order is the declaration order. Variant names are global (a bare name shared by two enums is last-definition-wins), so every member is prefixed. A `match` without `_ =>` warns when it misses a member | port; `Ord` compares the integers |
 | `Option<usize>`, `Option<Self>` | no generic one-word Option for every case; `tagged` has a value form | −1 sentinel (D7) |
 | `Vec<usize>` return, `Vec<f64>` scratch | `vec` holds words, **aborts** on an out-of-bounds `vec_get`, and never frees an outgrown buffer | caller buffers and the work-table pool (D7) |
@@ -466,6 +470,10 @@ independent model written side by side, compared, gated, then a summary and a re
 
 ### 8.1 Math functions
 
+As 2.0 mapped them. Since 2.1.0 the `_bdh_cr_*` names here are ganita's `ganita_f64_<f>_cr` (bodh's own `_bdh_cr_rsqrt`
+apart), and `_bdh_clamp`, `_bdh_max`, `_bdh_min` and `_bdh_u64_to_f64` the stdlib's `f64_clamp`, `f64_max`, `f64_min` and
+`f64_from_u64` (ADR 0003's 2.1.0 amendment).
+
 | Rust (via `math.rs`) | Sites | Cyrius | Source of the code | Class |
 |---|---|---|---|---|
 | `exp` | 14 | `_bdh_cr_exp` | kimiya's two-phase set, as in pramana `src/crmath.cyr` | C |
@@ -581,6 +589,9 @@ filed with its numbers, and the shared answer is a faster correctly rounded tier
 File each at M0 step 10 or when found, in the owning repo's `docs/development/issues/`, as an addendum where an issue
 is open. Each stand-in carries an `UPSTREAM(Ln)` comment; `scripts/upstream_ledger.py --check` runs in CI.
 
+✅ **2.1.0: every row below is fixed upstream and its stand-in retired.** The live ledger, with the release that fixed
+each, is [`issues/README.md`](issues/README.md).
+
 | # | Gap | Owner | Stand-in |
 |---|---|---|---|
 | L1 | correctly rounded tier (exp, ln, pow, atan2, log1p, log2, tanh): join the open issue as a consumer | ganita (2026-11-09) | `src/crmath.cyr`, `src/crmath_data.cyr` (vendored) |
@@ -600,7 +611,7 @@ cost without a stand-in: bayan in `[deps]` carries its unicode tables into every
 the scaffold binary grows from 31,048 to 403,240 bytes, port-parity.md §4d). ✅ 2.0.1: all twelve addenda filed in
 the owning repositories (L5 and L6 included), and `scripts/upstream_ledger.py` written, in the gates and CI.
 
-Expected open issues to work around, all verified open at 6.7.18: the small-struct `Result` payload, `cyrius port`
+Open issues the port worked around, all verified open at 6.7.18: the small-struct `Result` payload, `cyrius port`
 clobbering docs, `f64_min`/`f64_max` NaN, `#must_use` warning on `?`, an attribute before a `var`, field stores of
 struct calls, and `f64_parse` dropping exponent digits.
 

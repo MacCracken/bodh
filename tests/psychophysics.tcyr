@@ -70,7 +70,7 @@ fn main(): i64 {
 
     test_group("psychophysics::test_weber_fechner_k1_double");
     var a2, b2 = bdh_weber_fechner(200.0, 100.0, 1.0);
-    var ln2: f64 = _bdh_cr_ln(2.0);
+    var ln2: f64 = ganita_f64_ln_cr(2.0);
     assert(_t_ok_near(a2, b2, ln2, t10) == 1, "doubling with k = 1 gives ln 2");
 
     test_group("psychophysics::test_weber_fechner_invalid");
@@ -151,7 +151,7 @@ fn main(): i64 {
 
     test_group("psychophysics::test_fitts_law_shannon_basic");
     var a19, b19 = bdh_fitts_law_shannon(256.0, 4.0);
-    var l65: f64 = _bdh_cr_log2(65.0);
+    var l65: f64 = ganita_f64_log2_cr(65.0);
     assert(_t_ok_near(a19, b19, l65, t10) == 1, "D = 256, W = 4: log2(65)");
 
     test_group("psychophysics::test_fitts_law_shannon_zero_distance");

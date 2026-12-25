@@ -60,7 +60,7 @@ fn _bdh_psychometrics_shape(items, k, n): i64 {
 #must_use
 #pure
 fn _bdh_psychometrics_zero_var(v: f64, scale: f64): i64 {
-    var eps: f64 = _BDH_F64_EPSILON;
+    var eps: f64 = F64_EPSILON;
     var tol: f64 = 4.0 * eps;
     tol = tol * scale;
     var tt: f64 = tol * tol;
@@ -94,7 +94,7 @@ fn _bdh_psychometrics_variance_f32(p, n): f64 {
 # chains run side by side: alpha 18 % faster (2.0.1).
 #must_use
 fn _bdh_psychometrics_variance2_f32(p1, p2, n): (f64, f64) {
-    var nf: f64 = _bdh_u64_to_f64(n);
+    var nf: f64 = f64_from_u64(n);
     var s1: f64 = -0.0;
     var s2: f64 = -0.0;
     for (var j = 0; j < n; j = j + 1) {
@@ -363,7 +363,7 @@ fn bdh_split_half_reliability(items, k, n): Result {
 #pure
 fn bdh_likert_midpoint(lo, hi): f64 {
     if (lo < 0 || lo > 4294967295 || hi < 0 || hi > 4294967295) {
-        var nan: f64 = _BDH_F64_NAN;
+        var nan: f64 = F64_NAN;
         return nan;
     }
     var a: f64 = f64_from(lo);
@@ -448,7 +448,7 @@ fn bdh_raw_to_t_score(raw: f64, norm_mean: f64, norm_std: f64): Result {
 #must_use
 fn bdh_profile_distance(a: *BdhBigFiveProfile, b: *BdhBigFiveProfile): f64 {
     if (a == 0 || b == 0) {
-        var nan: f64 = _BDH_F64_NAN;
+        var nan: f64 = F64_NAN;
         return nan;
     }
     var d_o: f64 = a.openness - b.openness;
@@ -468,7 +468,7 @@ fn bdh_profile_distance(a: *BdhBigFiveProfile, b: *BdhBigFiveProfile): f64 {
 #must_use
 fn bdh_profile_similarity(a: *BdhBigFiveProfile, b: *BdhBigFiveProfile): f64 {
     if (a == 0 || b == 0) {
-        var nan: f64 = _BDH_F64_NAN;
+        var nan: f64 = F64_NAN;
         return nan;
     }
     var a0: f64 = a.openness;
@@ -523,7 +523,7 @@ fn _bdh_item_response_from_doc(doc, out): i64 {
     store64(&names, "score");
     store64(&names + 8, "confidence");
     var slots[16];
-    var e = _bdh_json_struct(_bdh_json_root(doc), &names, 2, &slots);
+    var e = _bdh_json_struct(doc, &names, 2, &slots);
     if (e != BDH_ERR_NONE) { return e; }
     var vals[16];
     e = _bdh_json_f32(doc, load64(&slots), &vals);
@@ -586,14 +586,14 @@ fn _bdh_big_five_profile_from_doc(doc, out): i64 {
     store64(&names + 24, "agreeableness");
     store64(&names + 32, "neuroticism");
     var slots[40];
-    var e = _bdh_json_struct(_bdh_json_root(doc), &names, 5, &slots);
+    var e = _bdh_json_struct(doc, &names, 5, &slots);
     if (e != BDH_ERR_NONE) { return e; }
     var vals[40];
     for (var k = 0; k < 5; k = k + 1) {
         if (e == BDH_ERR_NONE) { e = _bdh_json_f64(load64(&slots + k * 8), &vals + k * 8); }
     }
     if (e != BDH_ERR_NONE) { return e; }
-    _bdh_copy_words(out, &vals, 5);
+    memcpy(out, &vals, 40);
     return BDH_ERR_NONE;
 }
 

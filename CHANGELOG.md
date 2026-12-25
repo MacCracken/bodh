@@ -7,6 +7,86 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [2.1.0] - 2026-12-24 — cyrius 6.7.24, every stand-in retired, and `1 − e^(−x)`
+
+The toolchain moves from cyrius 6.7.18 to 6.7.24, whose stdlib (with ganita 1.5.1 and bayan 1.11.7) has every fix bodh
+was waiting for, so each stand-in it carried for one is gone. It is also the first release of the 2.1 line, which alone
+may change outputs: two functions keep the bits that a cancellation took. No public name, signature or check order
+changes. A consumer that builds with bodh's bundle needs cyrius 6.7.23 or later (`f32_parse_n`), and `cyrius deps`
+vendors two more stdlib leaves, `ganita` and `sort`.
+
+### Changed
+
+- **`bdh_burnout_risk` and `bdh_asch_conformity` round their `1 − e^(−x)` once** (ADR 0005, ADR 0002 row 23). Each
+  computed e^(−x), rounded it, then subtracted it from 1, so a small x lost its bits, all of them below 2⁻⁵³. Now each
+  is `0 − expm1(−x)` with ganita's correctly rounded expm1.
+  - A burnout risk at an exposure of 2⁻⁶⁰ is 2⁻⁶⁰, where 2.0 gave 0. At an exposure of 0 it is still +0.
+  - Against the true value (probe P7), over a study's range of inputs: `burnout_risk` 2.66·10⁴ → 1.70 ulp,
+    `asch_conformity` 2.29 → 1.71 ulp. For x = 10⁻¹ down to 10⁻²⁹⁷: 0.45 and 0.65 ulp.
+  - 322 of the two functions' 5,296 golden rows move, 299 of them nearer their true value. The other 23, where 2.0's
+    two roundings happened to cancel, go from at most 0.5 ulp to at most 1.1. No other function's value moves: every
+    other row has 2.0.2's inputs and value.
+  - bhava 3.0 calls neither function, so its golden rows are untouched.
+- **A JSON document reads in one more case, as serde_json reads it** (ADR 0002 row 16). A key repeated in a member the
+  type doesn't have, or a key of no field given twice, no longer refuses the document: 42 golden rows, three for each of
+  14 struct readers, move from an accepted refusal to a match, and none moves the other way. Nesting past 128 levels and
+  a lone surrogate escape still refuse a document anywhere, as bayan does.
+- **cyrius 6.7.24** (`cyrius.cyml`, `cyrius.lock`, `lib/`).
+- **The conversion ledger is empty** (`docs/development/issues/README.md`). Its twelve gaps, L1 to L9 and bayan's
+  Unicode tables, are closed upstream and in the pin. Their addenda are in `docs/development/issues/archived/`, each
+  with a note on what closed it. `scripts/upstream_ledger.py --check` now holds every retired row's fix against the pin,
+  and fails if one is missing, if a marker is left in `src/`, or if the owning issue is open again.
+- **CI installs the toolchain from a downloaded script.** The setup action piped `curl` into `sh`, which runs half a
+  script when the connection drops; it now downloads the installer whole, with retries, then runs it.
+- **The LICENSE notice now says version 3 only**, as the manifest always did. `CLAUDE.md` and `CONTRIBUTING.md` say
+  GPL-3.0-only too.
+
+### Added
+
+- **ADR 0005**, the accuracy rule of the 2.1 line: remove every rounding that a later step magnifies, hold a
+  well-conditioned function at ≤ 2 ulp, and an ill-conditioned one at k·cond·u.
+- **Tests:** the two functions near 0 against values from outside the repository (1 − 1/e is OEIS A068996's; x − x²/2 at
+  2⁻³⁰); what a skipped JSON member may hold; a string that is not UTF-8, skipped and read; a document whose tree
+  outgrows its first arena; a string builder that can't grow; `bdh_attention_bottleneck` on lists of 30 to 1,000, heavy
+  with ties. 2,980 golden rows for expm1.
+- **`cr_verify.py` sweeps expm1** and the pin's own primitives (`lib/ganita.cyr`) instead of a vendored copy:
+  10,052,824 arguments a target, 0 mismatches against MPFR on x86_64, aarch64 and Windows.
+
+### Removed
+
+- **The stand-ins**, with no value moved by any of them:
+  - `src/crmath.cyr`, `src/crmath_data.cyr` and `scripts/vendor_crmath.py`: the transcendentals are ganita's correctly
+    rounded tier, `ganita_f64_<f>_cr`, from the same sources (ADR 0003's amendment);
+  - `src/fmtf.cyr`, `src/fmtf32.cyr` and `scripts/vendor_fmtf.py`: the JSON number printers are bayan's (ADR 0004's
+    amendment);
+  - in `src/json.cyr`, the pre-pass over the text, the document-size guard, the f32 reader's midpoint step and the
+    writers' reservation;
+  - `_bdh_max`, `_bdh_min`, `_bdh_clamp`, `_bdh_u64_to_f64`, `_bdh_usize_sat_add`, `_bdh_copy_words`, the
+    `_BDH_F64_*` constants and `attention_bottleneck`'s merge sort: the stdlib's now.
+
+  All of them were private (`_bdh_*`). A program that called one anyway finds the public form in ganita, bayan or the
+  stdlib.
+
+### Performance
+
+- **Speed** (2.0.2 on cyrius 6.7.18 against 2.1.0, run in alternation on a loaded machine, each figure the fastest of 21
+  to 51 rounds; `docs/benchmarks-rust-v-cyrius.md`). All 48 twins of 1.1.0's benches are faster, a median of 0.69 times
+  2.0.2's time, from 0.50 (`prospect_theory_value`, 373 → 185 ns) to 0.89 (`attentional_blink`, 66 → 58 ns).
+  `burnout_risk` 126 → 105 ns, `asch_conformity` 139 → 106. The JSON readers and writers gain more: an f64's text
+  3,604 → 1,520 ns, reading an f64 2,496 → 889, a four-field struct 9,549 → 4,692.
+- **Size** (x86_64 ELF, `CYRIUS_DCE=1`). A program that includes `dist/bodh.cyr` and calls nothing in it: 446,376 →
+  16,816 B. With bhava's two memory calls: 491,432 → 83,120 B. Most of it is bayan's Unicode tables, 365,230 B, which
+  cyrius 6.7.18 kept in every program that named bayan. `dist/bodh.cyr` itself is 6,951 lines, from 10,436.
+
+### Fixed
+
+- **Docs that had gone stale:** the migration guide on what dead-code elimination keeps; `CLAUDE.md`'s toolchain
+  workarounds, all three fixed by 6.7.24; ADR 0002 on a struct in a `Result`, which cyrius 6.7.21 refuses at compile
+  time; row counts in `scripts/golden/README.md`; bhava's pin, 2.0.2.
+- **Probes:** P3 runs `bdh_attention_bottleneck` itself, not a copy of a sort it no longer has; P7 takes the true value
+  of `1 − e^(−x)` from expm1 (at 256 bits the subtraction is 0 below 2⁻²⁵⁶); P8 calls bodh's own functions; the
+  small-struct check reads a compile-time refusal as such.
+
 ## [2.0.2] - 2026-12-08 — for bhava's re-pin
 
 A patch for bhava 3.0, the Cyrius port of bhava 2.1.0, which pins bodh under its `psychology` feature and re-pins this

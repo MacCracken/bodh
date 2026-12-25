@@ -1,6 +1,7 @@
 """`stress.tsv` (M5 part 2): Rust 1.1.0's src/stress.rs, transcribed statement for statement and evaluated in binary64
-(port plan §3.1) on emit/model.py's validators and the correctly rounded exp. validate.py re-derives every row from its
-own reading of the source.
+(port plan §3.1) on emit/model.py's validators and the correctly rounded exp, but for burnout_risk's `1.0 - exp(-x)`,
+which is rounded once, by expm1 (ADR 0002 row 23, ADR 0005). validate.py re-derives every row from its own reading of the
+source.
 
 Rows, each fn with one class (port plan §6):
 - `stress::stress_intensity` e:PrimaryAppraisal, the three SecondaryAppraisal fields → f: or E: (B);
@@ -8,7 +9,7 @@ Rows, each fn with one class (port plan §6):
 - `stress::coping_effectiveness` e:CopingStrategy f:controllability → f: or E: (B);
 - `stress::resource_depletion` f:initial f:stress f:duration f:rate → f: or E: (C: the correctly rounded exp);
 - `stress::stress_performance` f:stress f:optimal f:spread f:peak → f: or E: (B: `powi(x, 2)` is x · x, plan D5);
-- `stress::burnout_risk` f:intensity f:duration f:resilience → f: or E: (C);
+- `stress::burnout_risk` f:intensity f:duration f:resilience → f: or E: (C: the correctly rounded expm1);
 - `stress::SecondaryAppraisal::to_json` / `::from_json` (A, emit/structrows.py), `stress::PrimaryAppraisal` and
   `stress::CopingStrategy` `to_json` / `from_json` (A, emit/enumrows.py).
 The grid: 1.1.0's own test cases and bench inputs; the 16 edges at each argument with the others typical, and a cross
@@ -21,8 +22,8 @@ import rustsrc
 from . import datafile, enumrows, structrows
 from . import semantics as S
 from .grids import INF, MAXF, MIN_POSITIVE, NAN, TINY, Rng
-from .model import EDGES, Refusal, div, exp, finite_result, nxt, prv, validate_finite, validate_non_negative, \
-    validate_positive
+from .model import EDGES, Refusal, div, exp, finite_result, nxt, one_minus_exp, prv, validate_finite, \
+    validate_non_negative, validate_positive
 from .tsv import Module, e, err, f, wire_list
 
 MOD = "stress"
@@ -88,7 +89,7 @@ def burnout_risk(intensity, duration, resilience):
     validate_non_negative(duration)
     validate_positive(resilience)
     exposure = div(S.rust_max(intensity, 0.0) * duration, resilience)
-    return S.rust_clamp(1.0 - exp(-exposure), 0.0, 1.0)
+    return S.rust_clamp(one_minus_exp(-exposure), 0.0, 1.0)
 
 
 # ── grids ──

@@ -30,7 +30,7 @@ fn _t_f(bits): f64 {
 #must_use
 fn _t_val(t, v): f64 {
     if (is_ok(t) == 0) {
-        var nan: f64 = _BDH_F64_NAN;
+        var nan: f64 = F64_NAN;
         return nan;
     }
     var x: f64 = v;
@@ -119,7 +119,7 @@ fn main(): i64 {
     var t12: f64 = _t_f(0x3D719799812DEA11);         # 1e-12
     var bad = BDH_ERR_INVALID_PARAMETER;
     var sb = str_builder_new();
-    var nan: f64 = _BDH_F64_NAN;
+    var nan: f64 = F64_NAN;
     var needs: BdhBasicNeeds = BdhBasicNeeds { 0.8, 0.6, 0.7 };
     var tv: BdhTaskValue = BdhTaskValue { 0.8, 0.6, 0.4, 0.3 };
 

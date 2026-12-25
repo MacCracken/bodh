@@ -1,12 +1,12 @@
 """Probe P7 for M2's closed forms (port plan D4, ADR 0003 item 5): how accurate each composite function is.
 
-Class C holds the port to 1.1.0's operation order on correctly rounded primitives, at 0 ulp. This probe asks how far
-that value is from the true value of the formula the function names, evaluated at 256 bits from the same binary64
-inputs: `k · ln(S / S0)`, not ln of the rounded quotient. The port's values are the golden rows'
-(tests/golden/<module>.tsv: the parity harness holds the port to them bit for bit, over the full binary64 range), the
-model's values over a study's range of inputs, and dedicated sweeps where a result nears 0 and a rounding before the last
-primitive dominates. Bounds are measured, not gated (D4): a function
-worse than a few ulp is a 2.1 candidate.
+Class C holds the port to its operation order (1.1.0's, but for what ADR 0005 changes from 2.1) on correctly rounded
+primitives, at 0 ulp. This probe asks how far that value is from the true value of the formula the function names,
+evaluated at 256 bits from the same binary64 inputs: `k · ln(S / S0)`, not ln of the rounded quotient. The port's
+values are the golden rows' (tests/golden/<module>.tsv: the parity harness holds the port to them bit for bit, over the
+full binary64 range), the model's values over a study's range of inputs, and dedicated sweeps where a result nears 0
+and a rounding before the last primitive dominates. Bounds are measured, not gated (D4): a function worse than a few
+ulp is a 2.1 candidate.
 
     python3 -I -B scripts/probes/p7_closed_forms.py [module ...]     # default: every module listed below
 
@@ -60,6 +60,7 @@ _m.mpfr_sgn.argtypes = [_P]
 _m.mpfr_cmp.argtypes = [_P, _P]
 _m.mpfr_set_si.argtypes = [_P, ctypes.c_long, ctypes.c_int]
 _m.mpfr_log1p.argtypes = [_P, _P, ctypes.c_int]
+_m.mpfr_expm1.argtypes = [_P, _P, ctypes.c_int]
 _m.mpfr_set.argtypes = [_P, _P, ctypes.c_int]
 _m.mpfr_sqrt.argtypes = [_P, _P, ctypes.c_int]
 _m.mpfr_erfc.argtypes = [_P, _P, ctypes.c_int]
@@ -698,8 +699,8 @@ def t_stress_perf(s, o, sp, pk):                 # max(peak · (1 − ((s − o)
 
 
 def t_burnout(i, d, r):                          # clamp(1 − e^(−max(i, 0) · d / r)), the exponent exact
-    _set_frac(1, -max(Fraction(i), Fraction(0)) * Fraction(d) / Fraction(r)); W.op("exp", 1, 1)
-    _m.mpfr_set_ui(B(_REGS[2]), 1, R); W.op("sub", 0, 2, 1)
+    _set_frac(1, -max(Fraction(i), Fraction(0)) * Fraction(d) / Fraction(r)); W.op("expm1", 0, 1)
+    W.op("neg", 0, 0)                            # expm1, since 1 − e^(−x) keeps no bit at 256 bits below 2^-256
     return None
 
 
@@ -736,8 +737,7 @@ def t_gradient(p, b, g):                         # b · (1 + g · p / (1 − p +
 
 
 def t_asch(n, u, m, k):                          # max · (1 − e^(−k·n)) · unanimity, the exponent exact
-    _set_frac(1, -Fraction(k) * n); W.op("exp", 1, 1)
-    _m.mpfr_set_ui(B(_REGS[2]), 1, R); W.op("sub", 1, 2, 1)
+    _set_frac(1, -Fraction(k) * n); W.op("expm1", 1, 1); W.op("neg", 1, 1)
     _set_frac(2, Fraction(m) * Fraction(u)); W.op("mul", 0, 1, 2)
     return None
 
@@ -1448,7 +1448,8 @@ def stress():
         if name in ("resource_depletion", "stress_performance", "burnout_risk"):
             errs, zt = measure(name, rows.get(name, []), MODEL_STRESS)
             report(name, "golden rows", errs, zt)
-    # burnout risk near 0: 1 − e^(−x) for a small exposure x cancels (the risk is x − x²/2 …)
+    # burnout risk near 0, where the risk is x − x²/2 …: 1 − e^(−x) cancels for a small exposure x, so 1.1.0's order
+    # and 2.0's lost every bit below 2^-53, and expm1 keeps them all (2.1, ADR 0005)
     tiny = [((10.0 ** -k, 1.0, 1.0), None) for k in range(1, 300, 4)]
     errs, zt = measure("burnout_risk", tiny, MODEL_STRESS)
     report("burnout_risk", "exposure 10^-k (sweep)", errs, zt)
@@ -1517,7 +1518,7 @@ def social():
     for name in MODEL_SOCIAL:
         errs, zt = measure(name, study[name], MODEL_SOCIAL)
         report(name, "a study's range", errs, zt)
-    # Asch near a zero group effect: 1 − e^(−k·n) for a small k·n cancels, as burnout_risk's does
+    # Asch near a zero group effect, where 1 − e^(−k·n) cancels for a small k·n, as burnout_risk's does: expm1 since 2.1
     tiny = [((1, 1.0, 0.37, 10.0 ** -e), None) for e in range(1, 300, 4)]
     errs, zt = measure("asch_conformity", tiny, MODEL_SOCIAL)
     report("asch_conformity", "k = 10^-e, n = 1 (sweep)", errs, zt)
@@ -1531,7 +1532,7 @@ MODULES = {"psychophysics": psychophysics, "learning": learning, "decision": dec
 
 def main(argv):
     which = argv[1:] or list(MODULES)
-    print(f"P7: 1.1.0's closed forms on correctly rounded primitives, against the formula at {PREC} bits "
+    print(f"P7: the closed forms on correctly rounded primitives, against the formula at {PREC} bits "
           f"(MPFR {mpfr_ref.VERSION})")
     for m in which:
         print(f"== {m}")

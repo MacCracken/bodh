@@ -2,7 +2,8 @@
 
 What the port's checks measured, by milestone. The method is the port plan's ([`bodh-port-plan.md`](bodh-port-plan.md)
 §3, §6); the corpus format is [`scripts/golden/README.md`](../../scripts/golden/README.md). Every golden value is the
-accurate one (ADR 0001): 1.1.0's operation order in binary64, transcendentals correctly rounded by MPFR.
+accurate one (ADR 0001): 1.1.0's operation order in binary64, transcendentals correctly rounded by MPFR. Each section
+stands as measured at its milestone; §12 is the newest.
 
 ## 0. Math check: the stdlib against Rust's f64 semantics (M0 steps 4 and 7, 2026-12-02)
 
@@ -2093,7 +2094,7 @@ keeps one clamp, `_bdh_clamp`.
 | `burnout_risk` | 2.66·10⁴ ulp | every bit lost for an exposure below 2⁻⁵³ |
 
 - **`burnout_risk` near a zero exposure** is a 2.1 candidate. `1 − e^(−x)` cancels, though the risk itself (≈ x) is
-  well-conditioned: at an exposure of 10⁻ᵏ the result is 0 or noise. The fix is `−expm1(−x)` (roadmap).
+  well-conditioned: at an exposure of 10⁻ᵏ the result is 0 or noise. The fix is `−expm1(−x)` (shipped in 2.1.0, §12).
 - **`resource_depletion`** carries its exponent's two roundings times the exponent. That is the Ebbinghaus pattern
   already in the roadmap, where the fix is the product kept exact into exp.
 - **`stress_performance` near a zero performance** subtracts nearly equal quantities (`1 − q²` at q ≈ 1). The problem
@@ -2314,7 +2315,7 @@ With these, all 48 of 1.1.0's benches have their Cyrius twin.
 | `social_comparison_shift` | 1.17 ulp |
 
 `asch_conformity`'s `1 − e^(−k · n)` cancels for a small k · n, as `burnout_risk`'s does, where the result (≈ k · n ·
-max · u) is well-conditioned. It joins that 2.1 candidate in the roadmap: `−expm1`.
+max · u) is well-conditioned. It joins that 2.1 candidate in the roadmap: `−expm1`. (Shipped in 2.1.0, §12.)
 
 ### 8e. Part 5: development (2026-12-03)
 
@@ -2414,8 +2415,8 @@ What M5 changed for every later milestone:
   0.8.
 
 P7's 2.1 candidates from M5 are in the roadmap. `1 − e^(−x)` in `burnout_risk` and `asch_conformity` loses every bit
-for a small x, though the result is well-conditioned; the fix is `−expm1`. `resource_depletion`'s rounded exponent
-follows the Ebbinghaus pattern.
+for a small x, though the result is well-conditioned; the fix is `−expm1` (shipped in 2.1.0, §12).
+`resource_depletion`'s rounded exponent follows the Ebbinghaus pattern.
 
 ### 8g. The seeded grids' full significands (2026-12-03)
 
@@ -2760,3 +2761,84 @@ average 5: 775–786 → 439–449 ns.
 grids' seeded rows don't move: 2.0.1's rows are all still there, inputs and outputs identical (keyed by fn and
 inputs), and 210 are new; 3 of the 213 noted rows were already in the grids and gain the note. The replay: 282,348
 ok, 0 failed, 970 accepted.
+
+## 12. 2.1.0, cyrius 6.7.24 and `1 − e^(−x)` (2026-12-24)
+
+The pin moves from cyrius 6.7.18 to 6.7.24 (ganita 1.2.15 → 1.5.1, bayan 1.11.1 → 1.11.7), which carries the fix for
+every row of the conversion ledger, so each stand-in goes ([`issues/README.md`](issues/README.md)). Two functions take
+their `1 − e^(−x)` from expm1 (ADR 0005). Everything here is measured on cyrius 6.7.24, with 6.7.18's baseline taken
+from an untouched copy of 2.0.2 on the same day.
+
+**The stand-ins, retired with no value moved.** The primitives are ganita's `ganita_f64_<f>_cr`; `max`, `min`, `clamp`,
+`usize as f64`, the saturating add and the f64 constants the stdlib's; the JSON printers bayan's; the f32 parse
+cyrius's `f32_parse_n`; a list past 32 saliences sorts through `sort_stable_words`; copies are `memcpy`. The corpus
+shows it: but for the two functions below, every one of 2.0.2's 283,318 rows is still there with its inputs and value,
+and every row 2.0.2 matched bit for bit still matches.
+
+`cr_verify.py` now sweeps the pin's own functions, expm1 among them, and recomputes the thresholds where ganita's exp,
+expm1 and tanh switch path. The full run takes 10,052,824 arguments a target through the eight functions and
+`_bdh_cr_rsqrt` (expm1 1,271,052 of them): 0 mismatches against MPFR on x86_64 ELF, PE and aarch64, the same bits and
+flags on all three, and 0 mismatches with the accurate path forced on about 100,000 arguments a function.
+
+**What a JSON document may hold.** One thing more than before: a repeated key in a member serde_json skips, which bayan
+1.11.1 refused and an option of 1.11.7 leaves to the reader. 42 golden rows, three for each of 14 struct readers, move
+from "accepted refusals" to a match, and none moves the other way. A number past f64's range there read in 2.0.2 too,
+and still does, by bayan's other option. A lone surrogate escape and nesting past 128 levels stay ADR 0002 row 16.
+
+A string there that is not UTF-8 read in 2.0.2 as well: bayan 1.11.1 passed the bytes on. bayan refuses one anywhere
+since 1.11.2 (its ADR 0015), so the reader parses such a document a second time, from a copy with those bytes marked,
+and refuses a marked string only where serde_json reads it (ADR 0004). Outside the corpus, 1,100,000 generated documents
+for five readers, over a quarter of them not UTF-8, give model 1's answer. 2.0.2 read the first 200,000 of them the same
+but for 1,717 it refused, each with a repeated key.
+
+| The tree's memory, in bytes per byte of text | Measured |
+|---|---|
+| nested empty arrays, `[[[…]]]` | 40 |
+| a wide array of empty arrays, `[[],[],…]` | 37 |
+| `[[0],[0],…]` | 34 |
+| a wide array of digits, `[0,0,…]` | 28 |
+
+The arena starts at 24 times the text and doubles while bayan runs out, so each of these reads within two claims.
+
+**`1 − e^(−x)`, rounded once.** `burnout_risk` and `asch_conformity` compute `0 − expm1(−x)`. Both oracle models were
+rewritten, apart: gen.py on MPFR's expm1, validate.py on a series and Python's decimal arithmetic. No other function's
+value moved.
+
+| | `burnout_risk` | `asch_conformity` |
+|---|---|---|
+| golden rows | 4,706 | 590 |
+| moved | 275 | 47 |
+| … nearer their true value / farther | 256 / 19 | 43 / 4 |
+| the moved rows' largest error, before → after | 9.0·10¹⁵ → 1.21 ulp | 8.9·10¹⁵ → 1.18 ulp |
+| P7, a study's range, before → after | 2.66·10⁴ → 1.70 ulp | 2.29 → 1.71 ulp |
+| P7, the sweep to 10⁻²⁹⁷ | every bit lost → 0.45 ulp | every bit lost → 0.65 ulp |
+
+"9·10¹⁵ ulp" is a result of 0 where the true value is a normal number. The 23 rows that moved away had had two
+roundings cancel: they went from at most 0.5 ulp to at most 1.1. 24 of `burnout_risk`'s rows stay past 2 ulp, all with
+a product `i · d` that is subnormal, 0 or infinite before the division by r (ADR 0005).
+
+Published values hold the change from outside: `1 − 1/e` is OEIS A068996's, 0.6321205588285576784…, and at an exposure
+of 2⁻³⁰ the risk is 2⁻³⁰ − 2⁻⁶¹, the double nearest `x − x²/2` (`tests/stress.tcyr`, `tests/social.tcyr`).
+
+**Sizes** (x86_64 ELF, `CYRIUS_DCE=1`; the programs are §11's):
+
+| Program | | 2.0.2, cyrius 6.7.18 | 2.1.0, cyrius 6.7.24 |
+|---|---|---|---|
+| the scaffold, `src/main.cyr` | file | 403,240 | 16,888 |
+| bundle-only | `.text` | 27,360 | 13,576 |
+| | file | 446,376 | 16,816 |
+| bhava's program | `.text` | 71,944 | 47,400 |
+| | file | 491,432 | 83,120 |
+
+6.7.18 kept bayan's Unicode tables, 365,230 B, in every program that named bayan (ledger row —); bayan carries small
+tables of its own since 1.11.2, and cyrius 6.7.21 drops the globals and tables only dead code uses.
+
+**The probes** (`scripts/probes/run.sh`), on x86_64 ELF, PE and aarch64: P1's 14 shapes pass; P2's 1,000,000 f32 pairs
+match binary32; P3 runs `bdh_attention_bottleneck` over 100,000 lists (4,730,589 keys) and every order is the stable
+model's; P8's one-function and eight-function programs run, 45,944 and 118,256 B on ELF. The small-struct `Result`
+repro no longer builds: cyrius 6.7.21 refuses it.
+
+**The gates.** The harness gives one line on ELF, `--bounds`, PE and aarch64: `20 modules, 0 failing | rows: 285370 ok,
+0 failed, 0 measured, 0 pending, 928 accepted`. Every step of the CI workflow exits 0 without a warning: 24 test files
+(1,297 checks beside the harness, on four builds), coverage 187 of 187 functions executed, and model 2 re-deriving
+every row.

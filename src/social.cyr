@@ -1,12 +1,13 @@
 # social.cyr — social cognition (port of Rust 1.1.0's src/social.rs): Asch conformity, Latané's social impact and its
 # diffusion, Kelley's covariation attribution and the fundamental attribution error, and Festinger's social comparison.
 #
-# Each function is 1.1.0's, in its operation order and check order. `asch_conformity` takes the correctly rounded exp
-# and the two impact functions the correctly rounded pow (src/crmath.cyr; ADR 0003), class C at 0 ulp; the rest is
-# arithmetic, class A or B at 0 ulp. A fallible function returns a value-form Result (ADR 0002 row 1); a count at or
-# past 2^63 is refused with InvalidParameter before any work (row 8); `fundamental_attribution_error` fills the caller's
-# `out`, written last, so it may be the input (row 2). CovariationInfo travels by pointer (plan §8.3): a fallible
-# function refuses a null one, and `kelley_attribution` reads it as NaN fields, so gives Internal (row 20).
+# Each function is 1.1.0's, in its operation order and check order, but for asch_conformity's `1.0 - exp(−k · n)`,
+# rounded once here by the correctly rounded expm1 (ADR 0005). The two impact functions take the correctly rounded pow
+# (ganita's, as expm1 is; ADR 0003). Those three are class C at 0 ulp; the rest is arithmetic, class A or B at 0 ulp. A
+# fallible function returns a value-form Result (ADR 0002 row 1); a count at or past 2^63 is refused with
+# InvalidParameter before any work (row 8); `fundamental_attribution_error` fills the caller's `out`, written last, so
+# it may be the input (row 2). CovariationInfo travels by pointer (plan §8.3): a fallible function refuses a null one,
+# and `kelley_attribution` reads it as NaN fields, so gives Internal (row 20).
 #
 # AttributionType's and ComparisonDirection's members and names, and social_comparison_shift's `let weight = match
 # direction` table, are generated into src/social_data.cyr from the source's text.
@@ -26,7 +27,8 @@ struct BdhCovariationInfo {
 # ── Asch conformity ──
 
 # Rust's `asch_conformity`: conformity pressure, `max_conformity · (1 − e^(−k · n)) · unanimity` for a group of n
-# (Asch, 1956), on the correctly rounded exp. k ≈ 1 reproduces Asch's plateau by 3–4 confederates. The form rises
+# (Asch, 1956), the difference rounded once by the correctly rounded expm1 where 1.1.0's `1.0 - exp(−k · n)` cancels
+# for a small k · n (ADR 0005; ADR 0002 row 23). k ≈ 1 reproduces Asch's plateau by 3–4 confederates. The form rises
 # fastest at n = 1, where Asch's data are S-shaped, and its unanimity factor is linear (one dissenting partner cut
 # conformity by about three quarters). Err(InvalidParameter) for a group size at or past 2^63 (ADR 0002 row 8), then
 # if unanimity, then max_conformity, is not finite, k is not positive and finite, or unanimity, then max_conformity, is
@@ -44,8 +46,8 @@ fn bdh_asch_conformity(group_size, unanimity: f64, max_conformity: f64, k: f64):
     var n: f64 = f64_from(group_size);
     var nk: f64 = -k;
     var x: f64 = nk * n;
-    var ex: f64 = _bdh_cr_exp(x);
-    var size_effect: f64 = 1.0 - ex;
+    var em: f64 = ganita_f64_expm1_cr(x);
+    var size_effect: f64 = 0.0 - em;                       # +0.0 for no group, as `1.0 - 1.0` is
     var r: f64 = max_conformity * size_effect;
     r = r * unanimity;
     return Ok(r);
@@ -77,7 +79,7 @@ fn bdh_social_impact(source_strength: f64, num_sources, exponent: f64): Result {
     if (e != BDH_ERR_NONE) { return Err(e); }
     if (num_sources == 0) { return Ok(0.0); }
     var n: f64 = f64_from(num_sources);
-    var pw: f64 = _bdh_cr_pow(n, exponent);
+    var pw: f64 = ganita_f64_pow_cr(n, exponent);
     var r: f64 = source_strength * pw;
     e = _bdh_finite_result(r);
     if (e != BDH_ERR_NONE) { return Err(e); }
@@ -97,7 +99,7 @@ fn bdh_social_impact_diffusion(total_impact: f64, num_targets, exponent: f64): R
     if (e != BDH_ERR_NONE) { return Err(e); }
     if (num_targets == 0) { return Err(BDH_ERR_INVALID_PARAMETER); }
     var n: f64 = f64_from(num_targets);
-    var pw: f64 = _bdh_cr_pow(n, exponent);
+    var pw: f64 = ganita_f64_pow_cr(n, exponent);
     var r: f64 = total_impact / pw;
     return Ok(r);
 }
@@ -201,14 +203,14 @@ fn _bdh_covariation_info_from_doc(doc, out): i64 {
     store64(&names + 8, "distinctiveness");
     store64(&names + 16, "consistency");
     var slots[24];
-    var e = _bdh_json_struct(_bdh_json_root(doc), &names, 3, &slots);
+    var e = _bdh_json_struct(doc, &names, 3, &slots);
     if (e != BDH_ERR_NONE) { return e; }
     var vals[24];
     for (var k = 0; k < 3; k = k + 1) {
         if (e == BDH_ERR_NONE) { e = _bdh_json_f64(load64(&slots + k * 8), &vals + k * 8); }
     }
     if (e != BDH_ERR_NONE) { return e; }
-    _bdh_copy_words(out, &vals, 3);
+    memcpy(out, &vals, 24);
     return BDH_ERR_NONE;
 }
 

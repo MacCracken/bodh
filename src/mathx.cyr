@@ -1,16 +1,18 @@
-# mathx.cyr — Rust 1.100's f64 semantics that bodh 1.1.0 relies on (ADR 0003 item 3; port plan §2 item 1, §8.1).
+# mathx.cyr — the f64 helpers bodh writes itself (ADR 0003 item 3; port plan §2 item 1, §8.1).
 #
-# The stdlib's f64_min / f64_max differ from Rust when the second operand is NaN, it has no is_nan / is_finite /
-# is_normal, f64_from reads a u64 at or above 2^63 as negative, and its `+|` saturates signed i64
-# (docs/development/port-parity.md §0.1). These helpers reproduce Rust exactly; each is checked against every class-A
-# row of tests/golden/math.tsv on three targets. sqrt and abs are the builtins (f64_sqrt, f64_abs), which already
-# match. The transcendentals are src/crmath.cyr's correctly rounded `_bdh_cr_*` (vendored; ADR 0003).
-# UPSTREAM(L2): cyrius:docs/development/issues/2026-11-11-f64-min-max-drop-nan-only-as-first-operand.md
-#   replace with NaN-correct f64_min / f64_max, f64_is_nan / is_finite / is_normal, u64_to_f64 and an unsigned
-#   saturating add once the stdlib has them; parity: every class-A math row
+# Most of Rust 1.100's f64 semantics that bodh 1.1.0 relies on are the stdlib's own since cyrius 6.7.21, and the modules
+# call them directly: `f64_max` / `f64_min` (a NaN operand ignored on either side), `f64_clamp`, `f64_from_u64`,
+# `u64_add_sat` and the typed `F64_*` constants (lib/math.cyr), beside the builtins `f64_sqrt` and `f64_abs`. The
+# transcendentals are ganita's correctly rounded `ganita_f64_<f>_cr` (ADR 0003). What is here is what the stdlib lacks,
+# or what costs too much as a call: the three predicates below. Each is checked against every class-A row of
+# tests/golden/math.tsv on three targets, the stdlib's functions with them.
+
+# The three predicates answer as the stdlib's `f64_is_nan`, `f64_is_finite` and `f64_is_normal` do, and are kept because
+# they are inlined: the stdlib's are plain functions, and a call costs about 2 ns more than the test (is_finite in a
+# loop, 5.2 ns against 3.0, x86_64, cyrius 6.7.24) in closed forms of 5 to 30 ns that make several.
 
 # 1 if x is a NaN: `x != x` is true only for an unordered compare, so every NaN pattern counts, a signalling or
-# negative one included. Mirrors `f64::is_nan`. One expression, so `#inline` takes it (2.0.1).
+# negative one included. Mirrors `f64::is_nan`.
 #must_use
 #pure
 #inline
@@ -19,9 +21,8 @@ fn _bdh_is_nan(x: f64): i64 {
 }
 
 # 1 if x is finite: the exponent field of its bits is below all ones. Mirrors `f64::is_finite`. x is an untyped word,
-# so a caller's f64 arrives as its bits (pass only an f64). One expression, so `#inline` takes it (the compiler
-# declines a body with control flow or a `var`; pramana's form); inlined, it and the validators cut a closed form's
-# call by 2–25 ns (M2 part 2, port-parity.md §5b), and as a bit test by 1–9 ns more (2.0.1).
+# so a caller's f64 arrives as its bits (pass only an f64). Inlined, it and the validators cut a closed form's call by
+# 2–25 ns (M2 part 2, port-parity.md §5b), and as a bit test by 1–9 ns more (2.0.1).
 #must_use
 #pure
 #inline
@@ -39,40 +40,9 @@ fn _bdh_is_normal(x): i64 {
     return (((x >> 52) + 1) & 0x7FF) >= 2;
 }
 
-# The larger of a and b, as rustc lowers `a.max(b)`: a NaN operand is ignored (NaN only when both are), and equal
-# operands, +0 and -0 included, give b. Mirrors `f64::max`.
-#must_use
-#pure
-fn _bdh_max(a: f64, b: f64): f64 {
-    if (b != b) { return a; }
-    if (a > b) { return a; }
-    return b;
-}
-
-# The smaller of a and b, with _bdh_max's NaN and equal-operand rules. Mirrors `f64::min`.
-#must_use
-#pure
-fn _bdh_min(a: f64, b: f64): f64 {
-    if (b != b) { return a; }
-    if (a < b) { return a; }
-    return b;
-}
-
-# Rust's `x.clamp(lo, hi)`: the same two comparisons in the same order, so a NaN x passes through and a zero keeps its
-# sign. Rust panics when lo > hi or a bound is NaN; bodh's bounds are literals, so no call site reaches that. Mirrors
-# `f64::clamp`.
-#must_use
-#pure
-fn _bdh_clamp(x: f64, lo: f64, hi: f64): f64 {
-    var r: f64 = x;
-    if (r < lo) { r = lo; }
-    if (r > hi) { r = hi; }
-    return r;
-}
-
-# bodh 1.1.0's `math::clamp01`: `x.max(0.0).min(1.0)`, so NaN gives 0.0 and −0 gives +0 (`_bdh_max`'s equal operands
-# yield the second). With constant bounds no NaN branch of `_bdh_max` / `_bdh_min` can fire, so the two compares give
-# the same bits in a third of the time (2.0.1).
+# bodh 1.1.0's `math::clamp01`: `x.max(0.0).min(1.0)`, so NaN gives 0.0 and −0 gives +0 (Rust's max yields the
+# second of two equal operands). With constant bounds the two compares give the same bits in a third of the time of a
+# max and a min (2.0.1).
 #must_use
 #pure
 fn _bdh_clamp01(x: f64): f64 {
@@ -92,34 +62,6 @@ fn _bdh_sum(p, n): f64 {
         var v: f64 = load64(p + k * 8);
         s = s + v;
     }
-    return s;
-}
-
-# A u64 word as the nearest f64, ties to even. Below 2^63 the signed conversion is that; at or above, the word halved
-# with a sticky bit (the dropped bit ORed in) converts with the same rounding at half the value, and doubling is
-# exact. Mirrors `n as f64` for a usize (pramana's _pmn_u64_to_f64).
-#must_use
-#pure
-fn _bdh_u64_to_f64(n): f64 {
-    if (n >= 0) {
-        var r: f64 = f64_from(n);
-        return r;
-    }
-    var h = (n >> 1) | (n & 1);
-    var f: f64 = f64_from(h);
-    var r2: f64 = f + f;
-    return r2;
-}
-
-# a + b as u64 words, saturating at u64::MAX (the word -1): the carry out of bit 63 is the majority of the two top
-# bits and the inverted sum's. The stdlib's `+|` saturates signed i64, which is not usize's rule. Mirrors
-# `usize::saturating_add`.
-#must_use
-#pure
-fn _bdh_usize_sat_add(a, b): i64 {
-    var s = a + b;
-    var carry = ((a & b) | ((a | b) & (~s))) >> 63;
-    if (carry != 0) { return 0 - 1; }
     return s;
 }
 
@@ -154,13 +96,13 @@ fn _bdh_f32_sub(a: f64, b: f64): f64 {
 #pure
 fn _bdh_powi(x: f64, n): f64 {
     var nf: f64 = f64_from(n);
-    var r: f64 = _bdh_cr_pow(x, nf);
+    var r: f64 = ganita_f64_pow_cr(x, nf);
     return r;
 }
 
 # ── t^(-1/2), correctly rounded (2.0.2) ──
 # base_level_activation's terms at ACT-R's default decay 0.5 (bhava's every call): RN(t^(-1/2)) for a positive finite
-# t, the value _bdh_cr_pow(t, -0.5) gives, in under half its time. Both are correctly rounded, and a correctly
+# t, the value ganita_f64_pow_cr(t, -0.5) gives, in under half its time. Both are correctly rounded, and a correctly
 # rounded value is unique, so the bits are the same for every such t. The argument:
 # 1. t = 2^(2k)·u with u in [1, 4): only the exponent changes, so it is exact (a subnormal t is scaled by 2^54 first,
 #    exactly). t^(-1/2) = 2^-k·r with r = u^(-1/2) in (1/2, 1].
@@ -177,7 +119,23 @@ fn _bdh_powi(x: f64, n): f64 {
 #    midpoint, so there is no tie: m²·u = 1 would make u = 1/m², and a midpoint's significand is odd with 54 bits.
 # 5. 2^-k·y is normal for every t (2^-512 < t^(-1/2) ≤ 2^537), so the result is built from y's bits with no rounding.
 # scripts/golden/cr_verify.py checks it against MPFR (`rsqrt`) on three targets, with _bdh_cr_rsqrt_acc (steps 1, 2,
-# 4 and 5 alone) forced on 100,000 arguments, and against _bdh_cr_pow(t, -0.5) bit for bit.
+# 4 and 5 alone) forced on 100,000 arguments, and against ganita_f64_pow_cr(t, -0.5) bit for bit.
+
+# a·b = p + e exactly (Dekker's TwoProduct with Veltkamp's 2²⁷ + 1 split), for |a|, |b| < 2⁹⁹⁶ and no underflow in e:
+# kimiya 2.0.2's, which ganita's correctly rounded tier carries too, but only under a private name.
+#must_use
+fn _bdh_two_prod(a: f64, b: f64): (f64, f64) {
+    var p: f64 = a * b;
+    var split: f64 = 134217729.0;
+    var ca: f64 = split * a;
+    var ah: f64 = ca - (ca - a);
+    var al: f64 = a - ah;
+    var cb: f64 = split * b;
+    var bh: f64 = cb - (cb - b);
+    var bl: f64 = b - bh;
+    var e: f64 = (al * bl) - (((p - (ah * bh)) - (al * bh)) - (ah * bl));
+    return (p, e);
+}
 
 # M²·U for positive integers M ≤ 2^55 + 8 and U < 2^54, exactly: six base-2^28 limbs at out (6 words, least
 # significant first; limbs 0 to 4 below 2^28, limb 5 below 2^36). Every partial product and carried sum is below 2^57,

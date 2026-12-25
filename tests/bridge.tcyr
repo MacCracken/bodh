@@ -53,9 +53,9 @@ fn main(): i64 {
     alloc_init();
     var t10: f64 = 0.0000000001;
     var t12: f64 = 0.000000000001;
-    var nan: f64 = _BDH_F64_NAN;
-    var inf: f64 = _BDH_F64_INFINITY;
-    var maxf: f64 = _BDH_F64_MAX;
+    var nan: f64 = F64_NAN;
+    var inf: f64 = F64_INFINITY;
+    var maxf: f64 = F64_MAX;
     var umax = 0 - 1;                                   # usize::MAX, the word with every bit set
     var bad = BDH_ERR_INVALID_PARAMETER;
 
@@ -111,7 +111,7 @@ fn main(): i64 {
     assert(all == 1, "every EffectSize survives to_string and from_str");
 
     test_group("bridge::test_loglog_to_learning_rate");
-    var ln10: f64 = _bdh_cr_ln(10.0);
+    var ln10: f64 = ganita_f64_ln_cr(10.0);
     assert_eq(bdh_loglog_regression_to_learning_rate(ln10, -0.3, &out), BDH_ERR_NONE, "fills out");
     var la: f64 = load64(&out);
     var lb: f64 = load64(&out + 8);
@@ -149,7 +149,7 @@ fn main(): i64 {
 
     test_group("bridge::test_logistic_coeff_to_odds_ratio");
     var e1: f64 = bdh_logistic_coeff_to_odds_ratio(0.0);
-    var ln2: f64 = _bdh_cr_ln(2.0);
+    var ln2: f64 = ganita_f64_ln_cr(2.0);
     var e2: f64 = bdh_logistic_coeff_to_odds_ratio(ln2);
     assert(_t_close(e1, 1.0, t10) == 1, "β = 0: OR 1");
     assert(_t_close(e2, 2.0, t10) == 1, "β = ln 2: OR 2");

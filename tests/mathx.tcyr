@@ -1,7 +1,7 @@
 # mathx.tcyr — Rust 1.1.0's src/math.rs tests, carried over (port plan M1 part 1).
 #
-# 1.1.0's math.rs was its float shims; 2.0's are src/crmath.cyr's correctly rounded primitives (ADR 0003) and
-# src/mathx.cyr's Rust-semantics helpers. Each 1.1.0 test is a group named `math::<its Rust name>`.
+# 1.1.0's math.rs was its float shims; 2.x's are ganita's correctly rounded functions (ADR 0003), the
+# stdlib's f64 functions and src/mathx.cyr's. Each 1.1.0 test is a group named `math::<its Rust name>`.
 # `std_and_libm_paths_agree` compared 1.1.0's two build paths (std's intrinsics, libm); 2.0 has one path, so it
 # compares that with the stdlib's own math, the libm a Cyrius program would otherwise call, to the same tolerance.
 
@@ -21,8 +21,8 @@ fn _t_close(a: f64, b: f64, tol: f64): i64 {
 #must_use
 fn _t_close8(a: f64, b: f64): i64 {
     var aa: f64 = f64_abs(a);
-    var m: f64 = _bdh_max(aa, 1.0);
-    var eps: f64 = _BDH_F64_EPSILON;
+    var m: f64 = f64_max(aa, 1.0);
+    var eps: f64 = F64_EPSILON;
     var tol: f64 = 8.0 * eps * m;
     var d: f64 = a - b;
     var ad: f64 = f64_abs(d);
@@ -60,9 +60,9 @@ fn _t_lcg(s): i64 {
 # Runs 1.1.0's math.rs tests on 2.0's primitives and helpers, then bodh's own t^(-1/2) (2.0.2).
 fn main(): i64 {
     alloc_init();
-    var nan: f64 = _BDH_F64_NAN;
-    var inf: f64 = _BDH_F64_INFINITY;
-    var ninf: f64 = _BDH_F64_NEG_INFINITY;
+    var nan: f64 = F64_NAN;
+    var inf: f64 = F64_INFINITY;
+    var ninf: f64 = F64_NEG_INFINITY;
     var t15: f64 = 0.000000000000001;
     var t12: f64 = 0.000000000001;
 
@@ -81,14 +81,14 @@ fn main(): i64 {
     assert(c6 == 0.25, "clamp01(0.25) == 0.25");
 
     test_group("math::matches_reference_values");
-    var e: f64 = _bdh_cr_exp(1.0);
-    var l: f64 = _bdh_cr_ln(2.718281828459045);
-    var l2: f64 = _bdh_cr_log2(1024.0);
-    var p: f64 = _bdh_cr_pow(2.0, 10.0);
+    var e: f64 = ganita_f64_exp_cr(1.0);
+    var l: f64 = ganita_f64_ln_cr(2.718281828459045);
+    var l2: f64 = ganita_f64_log2_cr(1024.0);
+    var p: f64 = ganita_f64_pow_cr(2.0, 10.0);
     var pi4: f64 = _bdh_powi(3.0, 4);
     var pim: f64 = _bdh_powi(2.0, 0 - 2);
-    var th: f64 = _bdh_cr_tanh(0.0);
-    var at: f64 = _bdh_cr_atan2(1.0, 1.0);
+    var th: f64 = ganita_f64_tanh_cr(0.0);
+    var at: f64 = ganita_f64_atan2_cr(1.0, 1.0);
     var sq: f64 = f64_sqrt(16.0);
     var tha: f64 = f64_abs(th);
     assert(_t_close(e, 2.718281828459045, t15), "exp(1) is E");
@@ -107,11 +107,11 @@ fn main(): i64 {
         var fi: f64 = f64_from(i);
         var x: f64 = fi * 0.37;
         var xq: f64 = x * 0.25;
-        var a1: f64 = _bdh_cr_exp(xq);
+        var a1: f64 = ganita_f64_exp_cr(xq);
         var b1: f64 = f64_exp(xq);
-        var a2: f64 = _bdh_cr_tanh(x);
+        var a2: f64 = ganita_f64_tanh_cr(x);
         var b2: f64 = ganita_f64_tanh(x);
-        var a3: f64 = _bdh_cr_atan2(x, 1.5);
+        var a3: f64 = ganita_f64_atan2_cr(x, 1.5);
         var b3: f64 = ganita_f64_atan2(x, 1.5);
         var a4: f64 = _bdh_powi(x, 3);
         var b4: f64 = ganita_f64_pow(x, 3.0);
@@ -120,13 +120,13 @@ fn main(): i64 {
         if (_t_close8(a3, b3) != 1) { bad = bad + 1; }
         if (_t_close8(a4, b4) != 1) { bad = bad + 1; }
         if (x > 0.0) {
-            var a5: f64 = _bdh_cr_ln(x);
+            var a5: f64 = ganita_f64_ln_cr(x);
             var b5: f64 = f64_ln(x);
-            var a6: f64 = _bdh_cr_log1p(x);
+            var a6: f64 = ganita_f64_log1p_cr(x);
             var b6: f64 = _gn_log1p(x);
-            var a7: f64 = _bdh_cr_log2(x);
+            var a7: f64 = ganita_f64_log2_cr(x);
             var b7: f64 = f64_log2(x);
-            var a8: f64 = _bdh_cr_pow(x, 0.88);
+            var a8: f64 = ganita_f64_pow_cr(x, 0.88);
             var b8: f64 = ganita_f64_pow(x, 0.88);
             if (_t_close8(a5, b5) != 1) { bad = bad + 1; }
             if (_t_close8(a6, b6) != 1) { bad = bad + 1; }
@@ -137,11 +137,11 @@ fn main(): i64 {
     assert_eq(bad, 0, "every primitive within 8 EPSILON of the stdlib's on x = 0.37·i, i in [-40, 40]");
 
     test_group("math::special_values_propagate");
-    var z1: f64 = _bdh_cr_ln(0.0);
-    var z2: f64 = _bdh_cr_ln(-1.0);
+    var z1: f64 = ganita_f64_ln_cr(0.0);
+    var z2: f64 = ganita_f64_ln_cr(-1.0);
     var z3: f64 = f64_sqrt(-1.0);
-    var z4: f64 = _bdh_cr_exp(ninf);
-    var z5: f64 = _bdh_cr_exp(1000.0);
+    var z4: f64 = ganita_f64_exp_cr(ninf);
+    var z5: f64 = ganita_f64_exp_cr(1000.0);
     assert(_bdh_is_finite(z1) == 0 && z1 < 0.0, "ln(0) is -inf");
     assert(_bdh_is_nan(z2) == 1, "ln(-1) is NaN");
     assert(_bdh_is_nan(z3) == 1, "sqrt(-1) is NaN");
@@ -190,13 +190,13 @@ fn main(): i64 {
     var t2: f64 = _bdh_cr_rsqrt(0.25);
     var t3: f64 = _bdh_cr_rsqrt(2.0);
     var mh: f64 = -0.5;
-    var p3: f64 = _bdh_cr_pow(2.0, mh);
+    var p3: f64 = ganita_f64_pow_cr(2.0, mh);
     var tb = 1;                                                  # 2^-1074's bits
     var tiny: f64 = tb;
     var t4: f64 = _bdh_cr_rsqrt(tiny);
     var big: f64 = 0x7FEFFFFFFFFFFFFF;
     var t5: f64 = _bdh_cr_rsqrt(big);
-    var p5: f64 = _bdh_cr_pow(big, mh);
+    var p5: f64 = ganita_f64_pow_cr(big, mh);
     assert(t1 == 0.5 && t2 == 2.0, "4^(-1/2) = 1/2 and 0.25^(-1/2) = 2, exactly");
     assert(load64(&t3) == load64(&p3), "2^(-1/2) is pow(2, -0.5)'s bits");
     assert(load64(&t4) == 0x6180000000000000, "(2^-1074)^(-1/2) = 2^537");

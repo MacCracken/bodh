@@ -1,7 +1,17 @@
 # 0003 — Correct rounding is the accuracy target
 
-**Status**: Accepted; amended 2026-12-02 (M0 part 3) and 2026-12-08 (2.0.2), below
+**Status**: Accepted; amended 2026-12-02 (M0 part 3), 2026-12-08 (2.0.2) and 2026-12-24 (2.1.0), below
 **Date**: 2026-12-02 (plan decisions D4 and D5)
+
+**Amendment, 2026-12-24 (2.1.0):**
+- The primitives are ganita's correctly rounded tier (`ganita_f64_<f>_cr`; ganita ADR 0006), which cyrius 6.7.24
+  carries in lib/ganita.cyr. bodh's vendored copy and `scripts/vendor_crmath.py` are gone: ganita's tier is the same
+  kimiya, pramana and ushma code, and a correctly rounded value is unique, so no result moved. `cr_verify.py` now sweeps
+  the pin's functions, their fast and accurate paths, and expm1 with them. `_bdh_cr_rsqrt` stays bodh's own.
+- Item 3's `_bdh_min`, `_bdh_max`, `_bdh_clamp` and `_bdh_u64_to_f64` are the stdlib's `f64_min`, `f64_max`,
+  `f64_clamp` and `f64_from_u64`, which match Rust's on every class-A row since cyrius 6.7.21. The three predicates,
+  `_bdh_clamp01` and `_bdh_sum` stay in `src/mathx.cyr`, which says why.
+- Item 5's "2.1 candidate" has its rule in ADR 0005, and item 4's "no algorithm is replaced" holds for 2.0 alone.
 
 **Amendment, 2026-12-08 (2.0.2):**
 - The vendored set moves to kimiya 2.0.2, pramana 2.0.2 and ushma 2.0.1, together. kimiya 2.0.2's tables are `const`
@@ -42,7 +52,7 @@ rasayan ADR 0003, pramana ADR 009).
 
 bodh also relies on Rust's f64 semantics. `clamp` propagates NaN (24 sites), while `max` and `min` ignore it (10).
 `clamp01` maps NaN to 0. `sum` folds from −0.0. The stdlib's `f64_min` and `f64_max` ignore a NaN only as their
-first operand (open issue 2026-11-11).
+first operand (cyrius 6.7.18; fixed in 6.7.21).
 
 ## Decision
 

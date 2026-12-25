@@ -1,7 +1,7 @@
 # irt.cyr — item response theory: the 1PL (Rasch), 2PL and 3PL models, item and test information, and the ability
 # estimate's standard error (port of Rust 1.1.0's src/irt.rs). Every model uses the logistic metric (D = 1).
 #
-# Each function is 1.1.0's, in its operation order and check order, on the correctly rounded exp (src/crmath.cyr;
+# Each function is 1.1.0's, in its operation order and check order, on the correctly rounded exp (ganita's;
 # ADR 0003) and the builtin sqrt (correctly rounded by IEEE 754): its golden rows are class C at 0 ulp
 # (ability_standard_error's, arithmetic only, class B). A fallible function returns a value-form Result: Ok with the
 # f64, or Err with a BDH_ERR_* code (ADR 0002 row 1). test_information_2pl's items are a pointer and a count of 16-byte
@@ -28,7 +28,7 @@ struct BdhItemParameters {
 #pure
 fn _bdh_irt_logistic(x: f64): f64 {
     var nx: f64 = -x;
-    var e: f64 = _bdh_cr_exp(nx);
+    var e: f64 = ganita_f64_exp_cr(nx);
     var den: f64 = 1.0 + e;
     var p: f64 = 1.0 / den;
     return p;
@@ -221,7 +221,7 @@ fn _bdh_item_parameters_from_doc(doc, out): i64 {
     store64(&names + 8, "discrimination");
     store64(&names + 16, "guessing");
     var slots[24];
-    var e = _bdh_json_struct(_bdh_json_root(doc), &names, 3, &slots);
+    var e = _bdh_json_struct(doc, &names, 3, &slots);
     if (e != BDH_ERR_NONE) { return e; }
     var vals[24];
     for (var k = 0; k < 3; k = k + 1) {

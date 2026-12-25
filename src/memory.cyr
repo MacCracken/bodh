@@ -3,7 +3,7 @@
 # encoding strength, and the generation, testing and encoding-specificity effects.
 #
 # Each function is 1.1.0's, in its operation order and check order, on the correctly rounded exp, ln and pow
-# (src/crmath.cyr; ADR 0003): the transcendental ones' golden rows are class C at 0 ulp, the arithmetic ones class B at
+# (ganita's; ADR 0003): the transcendental ones' golden rows are class C at 0 ulp, the arithmetic ones class B at
 # 0 ulp. A fallible function returns a value-form Result (ADR 0002 row 1). A slice is a pointer and a count, checked
 # first (row 18). A bool is a word: 0 is false, any other value true (row 21).
 #
@@ -25,23 +25,23 @@ struct BdhChunkHistory {
 #must_use
 fn _bdh_memory_log_space(ages, n, decay: f64): Result {
     var nd: f64 = -decay;
-    var m: f64 = _BDH_F64_NEG_INFINITY;
+    var m: f64 = F64_NEG_INFINITY;
     for (var k = 0; k < n; k = k + 1) {
         var t: f64 = load64(ages + k * 8);
-        var lt: f64 = _bdh_cr_ln(t);
+        var lt: f64 = ganita_f64_ln_cr(t);
         var l: f64 = nd * lt;
-        m = _bdh_max(m, l);
+        m = f64_max(m, l);
     }
     var scaled: f64 = -0.0;
     for (var j = 0; j < n; j = j + 1) {
         var u: f64 = load64(ages + j * 8);
-        var lu: f64 = _bdh_cr_ln(u);
+        var lu: f64 = ganita_f64_ln_cr(u);
         var lj: f64 = nd * lu;
         var x: f64 = lj - m;
-        var ex: f64 = _bdh_cr_exp(x);
+        var ex: f64 = ganita_f64_exp_cr(x);
         scaled = scaled + ex;
     }
-    var ls: f64 = _bdh_cr_ln(scaled);
+    var ls: f64 = ganita_f64_ln_cr(scaled);
     var b: f64 = m + ls;
     var e = _bdh_finite_result(b);
     if (e != BDH_ERR_NONE) { return Err(e); }
@@ -75,13 +75,13 @@ fn bdh_base_level_activation(history: *BdhChunkHistory, decay: f64): Result {
         if (half == 1) {
             p = _bdh_cr_rsqrt(t);
         } else {
-            p = _bdh_cr_pow(t, nd);
+            p = ganita_f64_pow_cr(t, nd);
         }
         sum = sum + p;
     }
-    var min_positive: f64 = _BDH_F64_MIN_POSITIVE;
+    var min_positive: f64 = F64_MIN_POSITIVE;
     if (_bdh_is_finite(sum) == 1 && sum >= min_positive) {
-        var b: f64 = _bdh_cr_ln(sum);
+        var b: f64 = ganita_f64_ln_cr(sum);
         return Ok(b);
     }
     var lt, lv = _bdh_memory_log_space(ages, n, decay);
@@ -126,7 +126,7 @@ fn bdh_retrieval_probability(activation: f64, threshold: f64, noise: f64): Resul
     if (e != BDH_ERR_NONE) { return Err(e); }
     var gap: f64 = threshold - activation;
     var x: f64 = gap / noise;
-    var ex: f64 = _bdh_cr_exp(x);
+    var ex: f64 = ganita_f64_exp_cr(x);
     var den: f64 = 1.0 + ex;
     var p: f64 = 1.0 / den;
     return Ok(p);
@@ -146,7 +146,7 @@ fn bdh_retrieval_latency(activation: f64, latency_factor: f64, latency_exponent:
     if (e != BDH_ERR_NONE) { return Err(e); }
     var nf: f64 = -latency_exponent;
     var x: f64 = nf * activation;
-    var ex: f64 = _bdh_cr_exp(x);
+    var ex: f64 = ganita_f64_exp_cr(x);
     var t: f64 = latency_factor * ex;
     e = _bdh_finite_result(t);
     if (e != BDH_ERR_NONE) { return Err(e); }
@@ -183,8 +183,8 @@ fn bdh_encoding_strength(level, elaboration: f64, distinctiveness: f64): Result 
     if (e != BDH_ERR_NONE) { return Err(e); }
     e = _bdh_validate_finite(distinctiveness);
     if (e != BDH_ERR_NONE) { return Err(e); }
-    var elab: f64 = _bdh_max(elaboration, 0.0);
-    var dist: f64 = _bdh_clamp(distinctiveness, 0.0, 1.0);
+    var elab: f64 = f64_max(elaboration, 0.0);
+    var dist: f64 = f64_clamp(distinctiveness, 0.0, 1.0);
     var s: f64 = bdh_processing_level_encoding_strength(level);
     var one: f64 = 1.0 + elab;
     var se: f64 = s * one;
@@ -206,7 +206,7 @@ fn bdh_generation_effect(base_retention: f64, generated, generation_weight: f64)
     if (generated != 0) { boost = generation_weight; }
     var g: f64 = 1.0 + boost;
     var x: f64 = base_retention * g;
-    var r: f64 = _bdh_clamp(x, 0.0, 1.0);
+    var r: f64 = f64_clamp(x, 0.0, 1.0);
     return Ok(r);
 }
 
@@ -222,7 +222,7 @@ fn bdh_testing_effect(old_strength: f64, retrieval_bonus: f64, success, difficul
     if (e != BDH_ERR_NONE) { return Err(e); }
     e = _bdh_validate_finite(difficulty);
     if (e != BDH_ERR_NONE) { return Err(e); }
-    var diff: f64 = _bdh_clamp(difficulty, 0.0, 1.0);
+    var diff: f64 = f64_clamp(difficulty, 0.0, 1.0);
     var bonus: f64 = 0.0;
     if (success != 0) { bonus = retrieval_bonus * diff; }
     var r: f64 = old_strength + bonus;
@@ -241,10 +241,10 @@ fn bdh_encoding_specificity(base_probability: f64, context_match: f64, specifici
     if (e != BDH_ERR_NONE) { return Err(e); }
     e = _bdh_validate_positive(specificity);
     if (e != BDH_ERR_NONE) { return Err(e); }
-    var cm: f64 = _bdh_clamp(context_match, 0.0, 1.0);
-    var p: f64 = _bdh_cr_pow(cm, specificity);
+    var cm: f64 = f64_clamp(context_match, 0.0, 1.0);
+    var p: f64 = ganita_f64_pow_cr(cm, specificity);
     var x: f64 = base_probability * p;
-    var r: f64 = _bdh_clamp(x, 0.0, 1.0);
+    var r: f64 = f64_clamp(x, 0.0, 1.0);
     return Ok(r);
 }
 
@@ -274,7 +274,7 @@ fn _bdh_chunk_history_from_doc(doc, ctx): i64 {
     var names[8];
     store64(&names, "presentation_ages");
     var slots[8];
-    var e = _bdh_json_struct(_bdh_json_root(doc), &names, 1, &slots);
+    var e = _bdh_json_struct(doc, &names, 1, &slots);
     if (e != BDH_ERR_NONE) { return e; }
     var node = load64(&slots);
     var n = _bdh_json_arr_len(node);

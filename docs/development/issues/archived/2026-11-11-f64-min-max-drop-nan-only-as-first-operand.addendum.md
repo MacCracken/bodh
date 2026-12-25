@@ -1,5 +1,11 @@
 <!-- Filed 2026-12-03: appended to cyrius/docs/development/issues/2026-11-11-f64-min-max-drop-nan-only-as-first-operand.md -->
 
+> **Closed in cyrius 6.7.21; retired in bodh 2.1.0 (2026-12-24, cyrius 6.7.24).** cyrius 6.7.21 has the NaN-correct
+> `f64_min` / `f64_max`, `f64_is_nan`, `f64_is_finite`, `f64_is_normal`, `f64_from_u64`, `u64_add_sat` and typed `F64_*`
+> constants. bodh calls the stdlib's max, min, clamp, conversion and saturating add, and names its constants. Its three
+> predicates stay by choice, not as stand-ins: they inline, and the stdlib's plain functions cost a call
+> (`src/mathx.cyr`).
+
 ## Also needed: bodh (2026-12-02, cyrius 6.7.18)
 
 bodh 1.1.0's library code (tests excluded) calls:

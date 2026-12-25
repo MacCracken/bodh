@@ -2,7 +2,7 @@
 # src/psychophysics.rs): the Weber-Fechner law, Stevens' power law, Fitts' law and Hick's law.
 #
 # Each function is 1.1.0's, in its operation order and check order, on the correctly rounded primitives
-# (src/crmath.cyr; ADR 0003): its golden rows are class C at 0 ulp (weber_fraction's, arithmetic only, class B). A
+# (ganita's; ADR 0003): its golden rows are class C at 0 ulp (weber_fraction's, arithmetic only, class B). A
 # fallible function returns a value-form Result: Ok with the f64 (bind it, `var t, v = bdh_fitts_law(d, w);
 # var id: f64 = v;`), or Err with a BDH_ERR_* code (ADR 0002 row 1). Where 1.1.0 returns a non-finite result without
 # a finite_result check (fitts_law's log2 of an overflowed or underflowed ratio, an infinite id times b), the port
@@ -25,13 +25,13 @@ fn bdh_weber_fechner(stimulus_intensity: f64, reference: f64, k: f64): Result {
     e = _bdh_validate_finite(k);
     if (e != BDH_ERR_NONE) { return Err(e); }
     var ratio: f64 = stimulus_intensity / reference;
-    var min_positive: f64 = _BDH_F64_MIN_POSITIVE;
+    var min_positive: f64 = F64_MIN_POSITIVE;
     var log_ratio: f64 = 0.0;
     if (_bdh_is_finite(ratio) == 1 && ratio >= min_positive) {
-        log_ratio = _bdh_cr_ln(ratio);
+        log_ratio = ganita_f64_ln_cr(ratio);
     } else {
-        var ls: f64 = _bdh_cr_ln(stimulus_intensity);
-        var lr: f64 = _bdh_cr_ln(reference);
+        var ls: f64 = ganita_f64_ln_cr(stimulus_intensity);
+        var lr: f64 = ganita_f64_ln_cr(reference);
         log_ratio = ls - lr;
     }
     var p: f64 = k * log_ratio;
@@ -66,7 +66,7 @@ fn bdh_stevens_power_law(stimulus: f64, k: f64, exponent: f64): Result {
     if (e != BDH_ERR_NONE) { return Err(e); }
     e = _bdh_validate_positive(exponent);
     if (e != BDH_ERR_NONE) { return Err(e); }
-    var pw: f64 = _bdh_cr_pow(stimulus, exponent);
+    var pw: f64 = ganita_f64_pow_cr(stimulus, exponent);
     var psi: f64 = k * pw;
     e = _bdh_finite_result(psi);
     if (e != BDH_ERR_NONE) { return Err(e); }
@@ -86,7 +86,7 @@ fn bdh_fitts_law(distance: f64, width: f64): Result {
     if (e != BDH_ERR_NONE) { return Err(e); }
     var twice: f64 = 2.0 * distance;
     var q: f64 = twice / width;
-    var id: f64 = _bdh_cr_log2(q);
+    var id: f64 = ganita_f64_log2_cr(q);
     return Ok(id);
 }
 
@@ -101,7 +101,7 @@ fn bdh_fitts_law_shannon(distance: f64, width: f64): Result {
     if (e != BDH_ERR_NONE) { return Err(e); }
     var q: f64 = distance / width;
     var arg: f64 = q + 1.0;
-    var id: f64 = _bdh_cr_log2(arg);
+    var id: f64 = ganita_f64_log2_cr(arg);
     return Ok(id);
 }
 
@@ -149,7 +149,7 @@ fn bdh_hicks_law(choices, b: f64): Result {
     var e = _bdh_validate_finite(b);
     if (e != BDH_ERR_NONE) { return Err(e); }
     var n: f64 = f64_from(choices);
-    var lg: f64 = _bdh_cr_log2(n);
+    var lg: f64 = ganita_f64_log2_cr(n);
     var rt: f64 = b * lg;
     return Ok(rt);
 }

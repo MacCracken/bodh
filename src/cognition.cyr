@@ -1,6 +1,6 @@
 # cognition.cyr — working memory, dual-process theory and cognitive load (port of Rust 1.1.0's src/cognition.rs).
 #
-# Each function is 1.1.0's, in its operation order and check order, on the correctly rounded exp (src/crmath.cyr;
+# Each function is 1.1.0's, in its operation order and check order, on the correctly rounded exp (ganita's;
 # ADR 0003): nback_accuracy's golden rows are class C at 0 ulp, the arithmetic ones class B at 0 ulp, the integer and
 # index ones class A. A fallible function returns a value-form Result (ADR 0002 row 1). A usize parameter of a fallible
 # function at or past 2^63 is refused with InvalidParameter before any work (ADR 0002 row 8); a struct's usize field,
@@ -36,7 +36,7 @@ impl BdhWorkingMemory {
     #must_use
     fn total_capacity(self): i64 {
         if (self == 0) { return 0; }
-        return _bdh_usize_sat_add(self.phonological_loop_capacity, self.visuospatial_capacity);
+        return u64_add_sat(self.phonological_loop_capacity, self.visuospatial_capacity);
     }
 
     # Rust's `WorkingMemory::available_capacity`: `total · (1 − load)`, the load clamped to [0, 1] with NaN as idle
@@ -44,10 +44,10 @@ impl BdhWorkingMemory {
     #must_use
     fn available_capacity(self): f64 {
         if (self == 0) {
-            var nan: f64 = _BDH_F64_NAN;
+            var nan: f64 = F64_NAN;
             return nan;
         }
-        var total: f64 = _bdh_u64_to_f64(BdhWorkingMemory_total_capacity(self));
+        var total: f64 = f64_from_u64(BdhWorkingMemory_total_capacity(self));
         var l: f32 = self.central_executive_load;
         var lw: f64 = f32_to(l);
         var load: f64 = _bdh_clamp01(lw);
@@ -95,7 +95,7 @@ fn _bdh_working_memory_from_doc(doc, out): i64 {
     store64(&names + 8, "visuospatial_capacity");
     store64(&names + 16, "central_executive_load");
     var slots[24];
-    var e = _bdh_json_struct(_bdh_json_root(doc), &names, 3, &slots);
+    var e = _bdh_json_struct(doc, &names, 3, &slots);
     if (e != BDH_ERR_NONE) { return e; }
     var vals[24];
     e = _bdh_json_u64(load64(&slots), &vals);
@@ -128,13 +128,13 @@ impl BdhDualProcess {
     #must_use
     fn speed_ratio(self): f64 {
         if (self == 0) {
-            var nan: f64 = _BDH_F64_NAN;
+            var nan: f64 = F64_NAN;
             return nan;
         }
         var s1: f64 = self.system1_speed_ms;
         var s2: f64 = self.system2_speed_ms;
         if (s1 == 0.0) {
-            var inf: f64 = _BDH_F64_INFINITY;
+            var inf: f64 = F64_INFINITY;
             return inf;
         }
         var r: f64 = s2 / s1;
@@ -174,7 +174,7 @@ fn _bdh_dual_process_from_doc(doc, out): i64 {
     store64(&names, "system1_speed_ms");
     store64(&names + 8, "system2_speed_ms");
     var slots[16];
-    var e = _bdh_json_struct(_bdh_json_root(doc), &names, 2, &slots);
+    var e = _bdh_json_struct(doc, &names, 2, &slots);
     if (e != BDH_ERR_NONE) { return e; }
     var vals[16];
     e = _bdh_json_f64(load64(&slots), &vals);
@@ -225,55 +225,19 @@ fn bdh_cognitive_load(task_loads, n, working_memory_capacity: f64): Result {
 }
 
 # The longest salience list attention_bottleneck sorts in its frame, by insertion (one 32-word table, 256 bytes),
-# instead of a merge sort in a pool claim.
+# instead of by the stdlib's stable merge sort in a pool claim, which costs more than the few compares it saves: at 8
+# saliences about 200 ns against 500 (cyrius 6.7.24, x86_64).
 const _BDH_COGNITION_SMALL = 32;
 
-# Sorts the n indices at idx by keys[idx] descending, stably (equal keys, −0 and +0 among them, keep their order), with
-# n words of scratch: a bottom-up merge sort that takes from the right run only when its key is strictly greater
-# (probe P3's, port-parity.md §3).
-# UPSTREAM(L4): cyrius:docs/development/issues/2026-11-11-no-stable-sort.md
-#   the stdlib's stable sort on a raw array with caller scratch, once it has one, in place of this and the frame
-#   insertion sort in attention_bottleneck; parity: the attention_bottleneck rows (ties, both zeros)
-fn _bdh_cognition_sort_desc(keys, idx, n, scratch) {
-    var width = 1;
-    var src = idx;
-    var dst = scratch;
-    while (width < n) {
-        var lo = 0;
-        while (lo < n) {
-            var mid = lo + width;
-            if (mid > n) { mid = n; }
-            var hi = lo + 2 * width;
-            if (hi > n) { hi = n; }
-            var i = lo;
-            var j = mid;
-            var k = lo;
-            while (k < hi) {
-                var take_right = 0;
-                if (i >= mid) {
-                    take_right = 1;
-                } elif (j < hi) {
-                    var ki: f64 = load64(keys + load64(src + i * 8) * 8);
-                    var kj: f64 = load64(keys + load64(src + j * 8) * 8);
-                    if (kj > ki) { take_right = 1; }
-                }
-                if (take_right == 1) {
-                    store64(dst + k * 8, load64(src + j * 8));
-                    j = j + 1;
-                } else {
-                    store64(dst + k * 8, load64(src + i * 8));
-                    i = i + 1;
-                }
-                k = k + 1;
-            }
-            lo = hi;
-        }
-        var t = src;
-        src = dst;
-        dst = t;
-        width = width * 2;
-    }
-    if (src != idx) { _bdh_copy_words(idx, src, n); }
+# sort_stable_words' comparison of two indices into the f64 table keys: negative when a's key is strictly greater, so
+# the greater key comes first, and 0 otherwise (the keys are finite, so that is a tie or a smaller one). The sort takes
+# from the right only on a negative answer, so equal keys, −0 and +0 among them, keep their order.
+#must_use
+#pure
+fn _bdh_cognition_desc(keys, a, b): i64 {
+    var ka: f64 = load64(keys + a * 8);
+    var kb: f64 = load64(keys + b * 8);
+    if (ka > kb) { return 0 - 1; }
     return 0;
 }
 
@@ -297,8 +261,8 @@ fn bdh_attention_bottleneck(salience_scores, n, capacity, out, cap): Result {
     if (keep > cap) { return Err(BDH_ERR_BUFFER_TOO_SMALL); }
     if (keep == 0) { return Ok(0); }
     if (n <= _BDH_COGNITION_SMALL) {
-        # A short list sorts in the frame by insertion, stable as the merge is (an index moves past its neighbour only
-        # on a strictly greater key), with no pool claim: measured 259 → 130 ns on 1.1.0's eight-stimulus bench.
+        # A short list sorts in the frame by insertion, stable as the stdlib's sort is (an index moves past its
+        # neighbour only on a strictly greater key), with no pool claim.
         var small[256];
         for (var i = 0; i < n; i = i + 1) {
             var ki: f64 = load64(salience_scores + i * 8);
@@ -315,7 +279,7 @@ fn bdh_attention_bottleneck(salience_scores, n, capacity, out, cap): Result {
             }
             store64(&small + j * 8, i);
         }
-        _bdh_copy_words(out, &small, keep);
+        memcpy(out, &small, keep * 8);
         return Ok(keep);
     }
     var bytes = _bdh_sz_mul(n, 16);
@@ -323,8 +287,9 @@ fn bdh_attention_bottleneck(salience_scores, n, capacity, out, cap): Result {
     var buf, slot = _bdh_scratch_take(bytes);
     if (buf == 0) { return Err(BDH_ERR_OUT_OF_MEMORY); }
     for (var j = 0; j < n; j = j + 1) { store64(buf + j * 8, j); }
-    _bdh_cognition_sort_desc(salience_scores, buf, n, buf + n * 8);
-    _bdh_copy_words(out, buf, keep);
+    # It can't refuse: n > 32, and the indices and the scratch are the two halves of one claim.
+    sort_stable_words(buf, n, buf + n * 8, &_bdh_cognition_desc, salience_scores);
+    memcpy(out, buf, keep * 8);
     _bdh_scratch_give(buf, slot);
     return Ok(keep);
 }
@@ -342,13 +307,13 @@ fn bdh_nback_accuracy(n, capacity: f64, decay: f64): Result {
     if (e != BDH_ERR_NONE) { return Err(e); }
     var nf: f64 = f64_from(n);
     var q: f64 = capacity / nf;
-    var factor: f64 = _bdh_min(q, 1.0);
+    var factor: f64 = f64_min(q, 1.0);
     var nd: f64 = -decay;
     var nm1: f64 = nf - 1.0;
     var x: f64 = nd * nm1;
-    var penalty: f64 = _bdh_cr_exp(x);
+    var penalty: f64 = ganita_f64_exp_cr(x);
     var p: f64 = factor * penalty;
-    var acc: f64 = _bdh_clamp(p, 0.0, 1.0);
+    var acc: f64 = f64_clamp(p, 0.0, 1.0);
     return Ok(acc);
 }
 
@@ -364,8 +329,8 @@ fn bdh_complex_span_capacity(storage_capacity: f64, processing_demand: f64, effi
     if (e != BDH_ERR_NONE) { return Err(e); }
     e = _bdh_validate_finite(efficiency);
     if (e != BDH_ERR_NONE) { return Err(e); }
-    var demand: f64 = _bdh_clamp(processing_demand, 0.0, 1.0);
-    var eff: f64 = _bdh_clamp(efficiency, 0.0, 1.0);
+    var demand: f64 = f64_clamp(processing_demand, 0.0, 1.0);
+    var eff: f64 = f64_clamp(efficiency, 0.0, 1.0);
     var free: f64 = 1.0 - demand;
     var held: f64 = storage_capacity * free;
     var span: f64 = held * eff;
@@ -388,7 +353,7 @@ fn bdh_updating_cost(base_rt: f64, switch_cost: f64, n_updates, interference: f6
     if (e != BDH_ERR_NONE) { return Err(e); }
     e = _bdh_validate_finite(similarity);
     if (e != BDH_ERR_NONE) { return Err(e); }
-    var sim: f64 = _bdh_clamp(similarity, 0.0, 1.0);
+    var sim: f64 = f64_clamp(similarity, 0.0, 1.0);
     var nf: f64 = f64_from(n_updates);
     var sw: f64 = switch_cost * nf;
     var t: f64 = base_rt + sw;

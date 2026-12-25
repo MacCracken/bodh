@@ -18,9 +18,9 @@ refuses the document. The verdicts are model 1's (`serde_read.py`: serde_json 1.
 `float_roundtrip`, so every float correctly rounded, an f32 once). The types: f64, f32 (f: its exact widening), usize
 (i:), Vec<f64> (v:n f…), BodhError (i:code, the message dropped: ADR 0002 row 9), and two harness shapes holding every
 kind 1.1.0's types use, Probe {a: f64, b: f32, n: usize, v: Vec<f64>} and Level {Low, Mid, High} (e:Level.<name>).
-A document serde_json reads but bayan refuses whole (a duplicate key, nesting past 128 levels or a lone surrogate
-escape, in a member serde_json skips) keeps serde_json's value, its note starting `ADR 0002 row 16`, which the
-harness reads to accept the port's refusal."""
+A document serde_json reads but bayan, and so the port, refuses whole (nesting past 128 levels or a lone surrogate
+escape, in a member serde_json skips) keeps serde_json's value, its note starting `ADR 0002 row 16`, which the harness
+reads to accept the port's refusal."""
 import math
 import struct
 from fractions import Fraction
@@ -458,7 +458,7 @@ def read_rows(m):
     for doc in number_docs():
         for ty in ("f64", "f32", "usize"):
             row(ty, doc)
-    big = b"0." + b"0" * 999999 + b"15e1000000"         # an exponent of 7 digits, in range: 1.5 (ledger L9)
+    big = b"0." + b"0" * 999999 + b"15e1000000"         # an exponent of 7 digits, in range: 1.5
     row("f64", big)
     for doc in vec_docs(r):
         row("Vec<f64>", doc)

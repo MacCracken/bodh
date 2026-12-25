@@ -1,5 +1,8 @@
 <!-- Filed 2026-12-03: appended to bayan/docs/development/issues/2026-11-12-json-tree-number-keeps-no-source-text.md -->
 
+> **Closed in bayan 1.11.2; retired in bodh 2.1.0 (2026-12-24, cyrius 6.7.24).** bayan 1.11.2's number cell keeps its
+> span in the source text. bodh's f32 reader takes the text from the cell, with no walk.
+
 ## Also needed: bodh (2026-12-02, bayan 1.11.1)
 
 bodh's port reads three f32 fields as serde_json does with `float_roundtrip`: the decimal rounded once to binary32

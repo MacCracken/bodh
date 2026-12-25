@@ -10,14 +10,14 @@
 decision-making
 
 - **Type**: Flat library (Cyrius), ported from the Rust crate 1.1.0; the port ships as 2.0.0
-- **License**: GPL-3.0
+- **License**: GPL-3.0-only
 - **Language**: Cyrius. The toolchain is pinned in `cyrius.cyml` `[package].cyrius`
 - **Version**: `VERSION` at the project root is the source of truth. Don't inline the number here
 - **Functional spec**: bodh 1.1.0 (tag `1.1.0`), frozen at `rust-old/`. It says *what* to port and is read as text:
   never compiled or run, never edited, never re-released. The maintainer deletes it after the port
 - **Reference**: accuracy (ADR 0001, ADR 0003). Every golden value is 1.1.0's function evaluated in binary64, in its
-  operation order, with correctly rounded primitives (MPFR); never any implementation's printed bits. The oracle is
-  Python with MPFR. No Rust is run anywhere
+  operation order (but where ADR 0005 changes one, from 2.1), with correctly rounded primitives (MPFR); never any
+  implementation's printed bits. The oracle is Python with MPFR. No Rust is run anywhere
 - **Plan of record**: [`docs/development/bodh-port-plan.md`](docs/development/bodh-port-plan.md), with the ADRs in
   [`docs/adr/`](docs/adr/)
 
@@ -42,7 +42,7 @@ python3 -I -B scripts/golden/gen.py .         # write tests/golden/ (never commi
 python3 -I -B scripts/golden/validate.py .    # every golden row against the second, independent model
 python3 -I -B scripts/golden/mpfr_ref.py      # the MPFR binding's self-checks
 python3 -I -B scripts/golden/cr_verify.py     # the correctly rounded primitives vs MPFR on three targets (--quick)
-python3 -I -B scripts/vendor_crmath.py . --check   # src/crmath*.cyr as the siblings' tags give them
+python3 -I -B scripts/upstream_ledger.py --check   # the conversion ledger: open gaps' stand-ins, retired ones' fixes
 bash scripts/probes/run.sh                    # the M0 probes on three targets (--all adds P7)
 bash scripts/gates.sh                         # every gate, one target at a time, logs in build/gates/
 ```
@@ -131,11 +131,13 @@ bug:
 - **Real psychology formulas with known-good reference values.** The published values (Tversky & Kahneman 1992,
   Lord 1980, Stevens 1975, exact rationals) travel with the code as class R checks.
 - **Rust's f64 semantics are load-bearing.** `clamp` propagates NaN, `max` and `min` ignore it, `clamp01` maps it to
-  0, and `sum` folds from −0.0. Use the port's `_bdh_min` / `_bdh_max` / `_bdh_clamp` / `_bdh_clamp01` /
-  `_bdh_sum`, never the stdlib's `f64_min` / `f64_max`, which differ on NaN.
+  0, and `sum` folds from −0.0. The stdlib's `f64_min` / `f64_max` / `f64_clamp` are Rust's since cyrius 6.7.21;
+  `_bdh_clamp01` and `_bdh_sum` are the port's.
 - **Check order is part of the spec.** Which error a call returns, and which check fires first, match 1.1.0.
-- **Correct rounding** (ADR 0003). Every transcendental goes through the `_bdh_cr_*` primitives and gives the same
-  bits on every target. Never pick a primitive because it matches glibc's bits.
+- **Correct rounding** (ADR 0003). Every transcendental is ganita's correctly rounded `ganita_f64_<f>_cr`, or
+  `_bdh_cr_rsqrt`, and gives the same bits on every target. Never pick a primitive because it matches glibc's bits.
+- **Composite functions** (ADR 0005). From 2.1 a function drops every rounding that a later step magnifies, and is held
+  at ≤ 2 ulp where it is well conditioned.
 - **Stdlib-first.** Use the Cyrius stdlib for everything it provides. Where it falls short, ship a local stand-in
   marked `UPSTREAM(Ln)` and file the gap upstream with the numbers (port plan §10).
 - **Never skip benchmarks.** The benchmark record is the proof. Speed is measured, not gated.
@@ -143,8 +145,8 @@ bug:
 - **Enums are append-only** with explicit values, never renumbered (the Cyrius form of `#[non_exhaustive]`). Variant
   names are global, so they carry the `BDH_` prefix. Property functions `match` with an `_ =>` arm.
 - **`#must_use` on all pure functions**, plus `#pure` where it applies.
-- **`#inline` on hot paths** where a benchmark shows it helps. It declines more than 2 parameters, a pointer
-  parameter, and a body with control flow or a `var`: write the helper as one expression, as the validators are.
+- **`#inline` on hot paths** where a benchmark shows it helps. Since cyrius 6.7.23 it takes up to 6 parameters and a
+  body of up to 64 tokens, with `if`s, early returns and locals.
 - **Every type has a JSON codec** (ADR 0004): serde_json's text byte for byte, with round-trip tests and golden rows.
 - **No aborts in library code.** `src/` never uses `+?`, `-?` or `*?` (they exit the process), `assert_fatal`,
   `panic`, `unwrap`, `result_unwrap` or `vec_push`. Errors return a value-form `Result` with a `BDH_ERR_*` code.
@@ -166,18 +168,16 @@ bug:
   - Never test an f64 for truth (`if (x)`, `!x`): it tests the raw bits (−0.0 is true). Compare explicitly.
 - **f32 hygiene.** An f32 left operand reads its right operand's low 32 bits: write `x + f32_from(1.0)`, never
   `x + 1.0`. Widen with an explicit conversion.
-- **Toolchain workarounds** (open issues at the pin; port plan §10).
-  - Bind a struct-returning call to a local before storing it into a field.
-  - Never put an attribute (`#must_use`, `#inline`) directly before a `var` or `const`; it attaches to the next fn.
-  - Write `?` propagation out on a `#must_use` call (the warning is a false positive).
-- **The correctly rounded primitives are vendored, never edited.** `src/crmath.cyr` and `src/crmath_data.cyr` come
-  from kimiya's, pramana's and ushma's tags through `scripts/vendor_crmath.py` (ADR 0003); a change goes upstream.
+- **A struct is never a `Result`'s payload:** the compiler refuses it (cyrius 6.7.21), so a struct goes out through a
+  pointer.
+- **The correctly rounded primitives are ganita's** (`lib/ganita.cyr`, ADR 0003), vendored with the toolchain and never
+  edited here; a change goes upstream.
 - **Constants and tables are generated, never typed by hand.** They come from `rust-old/src`'s text (the TK92
   constants, the AS241 coefficients, the enum tables, every `Default`).
 - **Names** (ADR 0002 row 15). `bdh_*` functions; `BDH_*` constants, enum members and error codes; `_bdh_*` private
   helpers; `Bdh*` types, whose `impl` methods mangle to `Bdh<Type>_<method>`. No name ends in `_str`, `_int` or
   `_cstr` (reserved suffixes).
-- Build with `cyrius build`, not raw `cat file | cc5` — the manifest auto-resolves deps
+- Build with `cyrius build`, not raw `cat file | cycc` — the manifest auto-resolves deps
 - Source files only need project includes — the stdlib auto-resolves from `cyrius.cyml`
 - `var buf[N]` = N **bytes**, not N entries
 - `p + n` on a typed pointer steps `n · sizeof(T)`, not n bytes
@@ -211,7 +211,7 @@ Root files (required):
   CONTRIBUTING.md    — fork, branch, cleanliness check, PR workflow
   SECURITY.md        — supported versions, scope, reporting
   CODE_OF_CONDUCT.md — Contributor Covenant
-  LICENSE            — GPL-3.0
+  LICENSE            — GPL-3.0-only
 
 docs/:
   development/bodh-port-plan.md    — the port plan of record

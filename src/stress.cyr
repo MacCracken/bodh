@@ -2,8 +2,9 @@
 # Lazarus & Folkman's appraisals (1984), coping's goodness of fit, Hobfoll's resource depletion (1989), the
 # stress-performance curve and burnout risk.
 #
-# Each function is 1.1.0's, in its operation order and check order. `resource_depletion` and `burnout_risk` take the
-# correctly rounded exp (src/crmath.cyr; ADR 0003), class C at 0 ulp; the rest is arithmetic, class B at 0 ulp. A
+# Each function is 1.1.0's, in its operation order and check order, but for burnout_risk's `1.0 - exp(−exposure)`,
+# rounded once here by the correctly rounded expm1 (ADR 0005). `resource_depletion` takes the correctly rounded exp
+# (ganita's, as expm1 is; ADR 0003). Those two are class C at 0 ulp; the rest is arithmetic, class B at 0 ulp. A
 # fallible function returns a value-form Result (ADR 0002 row 1). The SecondaryAppraisal travels by pointer (plan
 # §8.3): a null one is refused (row 20), as is a PrimaryAppraisal or CopingStrategy that is no member (row 17), before
 # any work.
@@ -42,9 +43,9 @@ fn bdh_stress_intensity(primary, secondary: *BdhSecondaryAppraisal): Result {
     if (e == BDH_ERR_NONE) { e = _bdh_validate_finite(se); }
     if (e != BDH_ERR_NONE) { return Err(e); }
     var threat_level: f64 = _bdh_primary_appraisal_threat_level(primary);
-    var c1: f64 = _bdh_clamp(pc, 0.0, 1.0);
-    var c2: f64 = _bdh_clamp(cr, 0.0, 1.0);
-    var c3: f64 = _bdh_clamp(se, 0.0, 1.0);
+    var c1: f64 = f64_clamp(pc, 0.0, 1.0);
+    var c2: f64 = f64_clamp(cr, 0.0, 1.0);
+    var c3: f64 = f64_clamp(se, 0.0, 1.0);
     var coping: f64 = c1 + c2 + c3;
     coping = coping / 3.0;
     var r: f64 = threat_level * (1.0 - coping);
@@ -79,7 +80,7 @@ fn bdh_coping_effectiveness(strategy, controllability: f64): Result {
         fit = 0.3 + 0.4 * (1.0 - controllability);
     }
     var pf: f64 = peak * fit;
-    var r: f64 = _bdh_clamp(pf, 0.0, 1.0);
+    var r: f64 = f64_clamp(pf, 0.0, 1.0);
     return Ok(r);
 }
 
@@ -98,11 +99,11 @@ fn bdh_resource_depletion(initial_resources: f64, stress_level: f64, duration: f
     if (e == BDH_ERR_NONE) { e = _bdh_validate_non_negative(duration); }
     if (e == BDH_ERR_NONE) { e = _bdh_validate_positive(depletion_rate); }
     if (e != BDH_ERR_NONE) { return Err(e); }
-    var s: f64 = _bdh_clamp(stress_level, 0.0, 1.0);
+    var s: f64 = f64_clamp(stress_level, 0.0, 1.0);
     var effective_rate: f64 = depletion_rate * s;
     var neg: f64 = -effective_rate;
     var x: f64 = neg * duration;
-    var ex: f64 = _bdh_cr_exp(x);
+    var ex: f64 = ganita_f64_exp_cr(x);
     var r: f64 = initial_resources * ex;
     e = _bdh_finite_result(r);
     if (e != BDH_ERR_NONE) { return Err(e); }
@@ -127,12 +128,13 @@ fn bdh_stress_performance(stress: f64, optimal_stress: f64, spread: f64, peak_pe
     var q: f64 = deviation / spread;
     var sq: f64 = q * q;
     var perf: f64 = peak_performance * (1.0 - sq);
-    var r: f64 = _bdh_max(perf, 0.0);
+    var r: f64 = f64_max(perf, 0.0);
     return Ok(r);
 }
 
 # Rust's `burnout_risk`: the probability of burnout from chronic stress, `1 − e^(−exposure)` clamped to [0, 1], the
-# exposure `max(intensity, 0) · duration / resilience`, on the correctly rounded exp. Err(InvalidParameter) if the
+# exposure `max(intensity, 0) · duration / resilience`, on the correctly rounded expm1, one rounding where 1.1.0's
+# `1.0 - exp(−exposure)` cancels for a small exposure (ADR 0005; ADR 0002 row 23). Err(InvalidParameter) if the
 # intensity is not finite, the duration negative or not finite, or the resilience not positive and finite, in that
 # order.
 #must_use
@@ -142,13 +144,13 @@ fn bdh_burnout_risk(stress_intensity: f64, duration: f64, resilience: f64): Resu
     if (e == BDH_ERR_NONE) { e = _bdh_validate_non_negative(duration); }
     if (e == BDH_ERR_NONE) { e = _bdh_validate_positive(resilience); }
     if (e != BDH_ERR_NONE) { return Err(e); }
-    var i: f64 = _bdh_max(stress_intensity, 0.0);
+    var i: f64 = f64_max(stress_intensity, 0.0);
     var exposure: f64 = i * duration;
     exposure = exposure / resilience;
     var neg: f64 = -exposure;
-    var ex: f64 = _bdh_cr_exp(neg);
-    var risk: f64 = 1.0 - ex;
-    var r: f64 = _bdh_clamp(risk, 0.0, 1.0);
+    var em: f64 = ganita_f64_expm1_cr(neg);
+    var risk: f64 = 0.0 - em;                     # not −em: a zero risk is +0.0, as `1.0 - 1.0` is
+    var r: f64 = f64_clamp(risk, 0.0, 1.0);
     return Ok(r);
 }
 
@@ -184,14 +186,14 @@ fn _bdh_secondary_appraisal_from_doc(doc, out): i64 {
     store64(&names + 8, "coping_resources");
     store64(&names + 16, "self_efficacy");
     var slots[24];
-    var e = _bdh_json_struct(_bdh_json_root(doc), &names, 3, &slots);
+    var e = _bdh_json_struct(doc, &names, 3, &slots);
     if (e != BDH_ERR_NONE) { return e; }
     var vals[24];
     for (var k = 0; k < 3; k = k + 1) {
         if (e == BDH_ERR_NONE) { e = _bdh_json_f64(load64(&slots + k * 8), &vals + k * 8); }
     }
     if (e != BDH_ERR_NONE) { return e; }
-    _bdh_copy_words(out, &vals, 3);
+    memcpy(out, &vals, 24);
     return BDH_ERR_NONE;
 }
 

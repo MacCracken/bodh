@@ -30,7 +30,7 @@ fn _t_err(t, v, code): i64 {
 #must_use
 fn _t_val(t, v): f64 {
     if (is_ok(t) == 0) {
-        var nan: f64 = _BDH_F64_NAN;
+        var nan: f64 = F64_NAN;
         return nan;
     }
     var x: f64 = v;
@@ -223,7 +223,7 @@ fn main(): i64 {
     var sq: f64 = f64_sqrt(r8);
     var half: f64 = 1.0 + sq;
     var hh: f64 = half / 2.0;
-    var lg: f64 = _bdh_cr_ln(hh);
+    var lg: f64 = ganita_f64_ln_cr(hh);
     var shift: f64 = lg / 1.5;
     var theta_max: f64 = 1.0 + shift;
     assert(_t_close(theta_max, 1.1780945939828085, t12) == 1, "θ_max = b + ln((1 + √(1 + 8c)) / 2) / a (Lord 1980)");
@@ -286,7 +286,7 @@ fn main(): i64 {
     var doc3 = "{\"guessing\":0,\"difficulty\":1}";
     assert_eq(BdhItemParameters_from_json(&back, doc3, strlen(doc3)), BDH_ERR_DESERIALIZE, "a missing field refuses");
     assert_eq(BdhItemParameters_from_json(0, doc, strlen(doc)), bad, "a null out");
-    var nan: f64 = _BDH_F64_NAN;
+    var nan: f64 = F64_NAN;
     var item4: BdhItemParameters = BdhItemParameters { 0.0, 1.0, 0.0 };
     item4.guessing = nan;
     store64(sb + 8, 0);

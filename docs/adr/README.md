@@ -23,7 +23,8 @@ Decisions about bodh — what we chose, the context, and the consequences we acc
 |---|---|---|
 | [0001](0001-cyrius-port-with-python-oracle.md) | Port to Cyrius as 2.0.0: Rust 1.1.0 as the functional spec, Python and MPFR as the oracle | Accepted 2026-12-02 |
 | [0002](0002-port-api-divergences.md) | API divergences from Rust 1.1.0 in the Cyrius 2.0 port | Accepted 2026-12-02 (rows appended as the port finds them) |
-| [0003](0003-correct-rounding-is-the-accuracy-target.md) | Correct rounding is the accuracy target | Accepted 2026-12-02; amended the same day (M0 part 3: the vendored `crmath` files, P7's probit measurement) |
-| [0004](0004-serde-compatible-json.md) | JSON byte-identical to serde_json | Accepted 2026-12-02; amended the same day (M1 part 3a: zmij 1.0.23; part 3b: the readers, `float_roundtrip`) |
+| [0003](0003-correct-rounding-is-the-accuracy-target.md) | Correct rounding is the accuracy target | Accepted 2026-12-02; amended the same day (M0 part 3: P7's probit measurement), 2026-12-08 (2.0.2: `_bdh_cr_rsqrt`) and 2026-12-24 (2.1.0: ganita's tier, in place of a vendored copy) |
+| [0004](0004-serde-compatible-json.md) | JSON byte-identical to serde_json | Accepted 2026-12-02; amended the same day (M1 part 3a: zmij 1.0.23; part 3b: the readers, `float_roundtrip`) and 2026-12-24 (2.1.0: bayan's own printers and number rules) |
+| [0005](0005-accuracy-of-composite-functions.md) | Accuracy of the composite functions from 2.1 | Accepted 2026-12-24 |
 
 The plan of record is [`docs/development/bodh-port-plan.md`](../development/bodh-port-plan.md).

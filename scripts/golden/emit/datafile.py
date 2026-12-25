@@ -75,8 +75,8 @@ def enum_source(module, enum, methods, struct_tables=(), fn_tables=(), tuple_tab
             if lit is None:
                 raise ValueError(f"{module}::{enum}::{method}::{v}: {table[v]!r} has no positional literal")
             out.append(f"        BDH_{E}_{upper(v)} => {{ return {lit}; }}\n")
-        out.append("        _ => {\n            var nan: f64 = _BDH_F64_NAN;\n            return nan;\n        }\n"
-                   "    }\n    var none: f64 = _BDH_F64_NAN;\n    return none;\n}\n")
+        out.append("        _ => {\n            var nan: f64 = F64_NAN;\n            return nan;\n        }\n"
+                   "    }\n    var none: f64 = F64_NAN;\n    return none;\n}\n")
     for method, struct in struct_tables:
         table = rustsrc.method_struct_table(ROOT, module, enum, method, struct)
         if set(table) != set(variants):
@@ -99,8 +99,8 @@ def enum_source(module, enum, methods, struct_tables=(), fn_tables=(), tuple_tab
                 if lit is None:
                     raise ValueError(f"{module}::{enum}::{method}::{v}.{name}: no positional literal")
                 out.append(f"        BDH_{E}_{upper(v)} => {{ return {lit}; }}\n")
-            out.append("        _ => {\n            var nan: f64 = _BDH_F64_NAN;\n            return nan;\n        }\n"
-                       "    }\n    var none: f64 = _BDH_F64_NAN;\n    return none;\n}\n")
+            out.append("        _ => {\n            var nan: f64 = F64_NAN;\n            return nan;\n        }\n"
+                       "    }\n    var none: f64 = F64_NAN;\n    return none;\n}\n")
     for method, arity in tuple_tables:
         table = rustsrc.method_tuple_table(ROOT, module, enum, method, arity)
         if set(table) != set(variants):
@@ -114,8 +114,8 @@ def enum_source(module, enum, methods, struct_tables=(), fn_tables=(), tuple_tab
                 if lit is None:
                     raise ValueError(f"{module}::{enum}::{method}::{v}[{k}]: no positional literal")
                 out.append(f"        BDH_{E}_{upper(v)} => {{ return {lit}; }}\n")
-            out.append("        _ => {\n            var nan: f64 = _BDH_F64_NAN;\n            return nan;\n        }\n"
-                       "    }\n    var none: f64 = _BDH_F64_NAN;\n    return none;\n}\n")
+            out.append("        _ => {\n            var nan: f64 = F64_NAN;\n            return nan;\n        }\n"
+                       "    }\n    var none: f64 = F64_NAN;\n    return none;\n}\n")
     for fn, binding in fn_tables:
         table = rustsrc.fn_match_table(ROOT, module, fn, binding, enum)
         if set(table) != set(variants):
@@ -128,8 +128,8 @@ def enum_source(module, enum, methods, struct_tables=(), fn_tables=(), tuple_tab
             if lit is None:
                 raise ValueError(f"{module}::{fn}::{binding}::{v}: no positional literal")
             out.append(f"        BDH_{E}_{upper(v)} => {{ return {lit}; }}\n")
-        out.append("        _ => {\n            var nan: f64 = _BDH_F64_NAN;\n            return nan;\n        }\n"
-                   "    }\n    var none: f64 = _BDH_F64_NAN;\n    return none;\n}\n")
+        out.append("        _ => {\n            var nan: f64 = F64_NAN;\n            return nan;\n        }\n"
+                   "    }\n    var none: f64 = F64_NAN;\n    return none;\n}\n")
     return "".join(out)
 
 

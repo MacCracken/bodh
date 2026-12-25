@@ -1,5 +1,5 @@
-# foundation.bcyr — benchmarks of M1's foundation: the validators, the Rust-semantics helpers, and the correctly
-# rounded primitives every class-C function calls (ADR 0003). Cyrius only: 1.1.0 has no criterion bench for its
+# foundation.bcyr — benchmarks of M1's foundation: the validators, the clamp, and ganita's correctly rounded functions,
+# which every class-C function calls (ADR 0003). Cyrius only: 1.1.0 has no criterion bench for its
 # crate-private validators and shims, so these are a baseline for the science modules' twins, not twins themselves.
 # Each loop feeds its result back into its argument, so no call can be skipped.
 
@@ -28,49 +28,57 @@ fn bm_unary(name, f) {
 # exp through a fn pointer (fncall1 passes the word).
 #must_use
 fn bm_exp(x: f64): f64 {
-    var r: f64 = _bdh_cr_exp(x);
+    var r: f64 = ganita_f64_exp_cr(x);
+    return r;
+}
+
+# expm1 of −x through a fn pointer: 1 − e^(−x), negated.
+#must_use
+fn bm_expm1(x: f64): f64 {
+    var n: f64 = -x;
+    var r: f64 = ganita_f64_expm1_cr(n);
     return r;
 }
 
 # ln through a fn pointer.
 #must_use
 fn bm_ln(x: f64): f64 {
-    var r: f64 = _bdh_cr_ln(x);
+    var r: f64 = ganita_f64_ln_cr(x);
     return r;
 }
 
 # log1p through a fn pointer.
 #must_use
 fn bm_log1p(x: f64): f64 {
-    var r: f64 = _bdh_cr_log1p(x);
+    var r: f64 = ganita_f64_log1p_cr(x);
     return r;
 }
 
 # log2 through a fn pointer.
 #must_use
 fn bm_log2(x: f64): f64 {
-    var r: f64 = _bdh_cr_log2(x);
+    var r: f64 = ganita_f64_log2_cr(x);
     return r;
 }
 
 # tanh through a fn pointer.
 #must_use
 fn bm_tanh(x: f64): f64 {
-    var r: f64 = _bdh_cr_tanh(x);
+    var r: f64 = ganita_f64_tanh_cr(x);
     return r;
 }
 
 # pow(x, 0.88), TK92's value exponent, through a fn pointer.
 #must_use
 fn bm_pow(x: f64): f64 {
-    var r: f64 = _bdh_cr_pow(x, 0.88);
+    var r: f64 = ganita_f64_pow_cr(x, 0.88);
     return r;
 }
 
 # atan2(x, 0.6), an Affect's angle, through a fn pointer.
 #must_use
 fn bm_atan2(x: f64): f64 {
-    var r: f64 = _bdh_cr_atan2(x, 0.6);
+    var r: f64 = ganita_f64_atan2_cr(x, 0.6);
     return r;
 }
 
@@ -84,13 +92,14 @@ fn bm_identity(x: f64): f64 {
 fn main(): i64 {
     alloc_init();
     bm_unary("call overhead (identity)", &bm_identity);
-    bm_unary("_bdh_cr_exp", &bm_exp);
-    bm_unary("_bdh_cr_ln", &bm_ln);
-    bm_unary("_bdh_cr_log1p", &bm_log1p);
-    bm_unary("_bdh_cr_log2", &bm_log2);
-    bm_unary("_bdh_cr_tanh", &bm_tanh);
-    bm_unary("_bdh_cr_pow (x^0.88)", &bm_pow);
-    bm_unary("_bdh_cr_atan2", &bm_atan2);
+    bm_unary("ganita_f64_exp_cr", &bm_exp);
+    bm_unary("ganita_f64_expm1_cr (-x)", &bm_expm1);
+    bm_unary("ganita_f64_ln_cr", &bm_ln);
+    bm_unary("ganita_f64_log1p_cr", &bm_log1p);
+    bm_unary("ganita_f64_log2_cr", &bm_log2);
+    bm_unary("ganita_f64_tanh_cr", &bm_tanh);
+    bm_unary("ganita_f64_pow_cr (x^0.88)", &bm_pow);
+    bm_unary("ganita_f64_atan2_cr", &bm_atan2);
 
     var b = bench_new("_bdh_validate_unit");
     var x: f64 = 0.25;

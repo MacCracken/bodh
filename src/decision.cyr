@@ -1,7 +1,7 @@
 # decision.cyr — decision-making: prospect theory, expected utility, anchoring, satisficing, regret and probability
 # weighting (port of Rust 1.1.0's src/decision.rs).
 #
-# Each function is 1.1.0's, in its operation order and check order, on the correctly rounded pow (src/crmath.cyr;
+# Each function is 1.1.0's, in its operation order and check order, on the correctly rounded pow (ganita's;
 # ADR 0003): prospect_theory_value's and probability_weighting's golden rows are class C at 0 ulp, the arithmetic ones
 # class B at 0 ulp, satisfice's class A. A fallible function returns a value-form Result: Ok with the f64 (or index), or
 # Err with a BDH_ERR_* code (ADR 0002 row 1). Where 1.1.0 returns a non-finite result without a finite_result check
@@ -33,11 +33,11 @@ fn bdh_prospect_theory_value(outcome: f64, reference: f64, alpha: f64, beta: f64
     var x: f64 = outcome - reference;
     var v: f64 = 0.0;
     if (x >= 0.0) {
-        v = _bdh_cr_pow(x, alpha);
+        v = ganita_f64_pow_cr(x, alpha);
     } else {
         var nl: f64 = -lambda;
         var nx: f64 = -x;
-        var p: f64 = _bdh_cr_pow(nx, beta);
+        var p: f64 = ganita_f64_pow_cr(nx, beta);
         v = nl * p;
     }
     e = _bdh_finite_result(v);
@@ -114,7 +114,7 @@ fn bdh_regret(chosen_outcome: f64, best_outcome: f64): Result {
     e = _bdh_validate_finite(best_outcome);
     if (e != BDH_ERR_NONE) { return Err(e); }
     var d: f64 = best_outcome - chosen_outcome;
-    var r: f64 = _bdh_max(d, 0.0);
+    var r: f64 = f64_max(d, 0.0);
     return Ok(r);
 }
 
@@ -133,14 +133,14 @@ fn bdh_probability_weighting(p: f64, gamma: f64): Result {
     if (p == 0.0) { return Ok(0.0); }
     var pm1: f64 = p - 1.0;
     var dist: f64 = f64_abs(pm1);
-    var eps: f64 = _BDH_F64_EPSILON;
+    var eps: f64 = F64_EPSILON;
     if (dist < eps) { return Ok(1.0); }
-    var pg: f64 = _bdh_cr_pow(p, gamma);
+    var pg: f64 = ganita_f64_pow_cr(p, gamma);
     var q: f64 = 1.0 - p;
-    var qg: f64 = _bdh_cr_pow(q, gamma);
+    var qg: f64 = ganita_f64_pow_cr(q, gamma);
     var sum: f64 = pg + qg;
     var inv: f64 = 1.0 / gamma;
-    var den: f64 = _bdh_cr_pow(sum, inv);
+    var den: f64 = ganita_f64_pow_cr(sum, inv);
     var w: f64 = pg / den;
     return Ok(w);
 }

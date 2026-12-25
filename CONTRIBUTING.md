@@ -34,9 +34,8 @@ cyrius test
 - No aborts in library code: errors return a `BDH_ERR_*` code.
 - Names: `bdh_*` functions, `Bdh*` types, `BDH_*` constants and members, `_bdh_*` private helpers. Enums are
   append-only, with explicit values.
-- Every transcendental goes through the correctly rounded `_bdh_cr_*` primitives (ADR 0003).
-- Generated and vendored files (`src/*_data.cyr`, `src/constants.cyr`, `src/crmath*.cyr`, `src/fmtf*.cyr`, `lib/`) are
-  never edited by hand.
+- Every transcendental is one of ganita's correctly rounded `ganita_f64_<f>_cr` (ADR 0003).
+- Generated and vendored files (`src/*_data.cyr`, `src/constants.cyr`, `lib/`) are never edited by hand.
 
 ## Testing
 
@@ -50,4 +49,4 @@ bash scripts/gates.sh                         # all of the above and more, on x8
 
 ## License
 
-By contributing, you agree that your contributions will be licensed under GPL-3.0 (see [LICENSE](LICENSE)).
+By contributing, you agree that your contributions will be licensed under GPL-3.0-only (see [LICENSE](LICENSE)).

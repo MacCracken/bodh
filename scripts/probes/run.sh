@@ -34,15 +34,19 @@ for t in elf pe aarch64; do
     fi
 done
 
-# The open cyrius issue the out-pointer shapes avoid: a small struct in a Result is read back as an address. Its repro
-# crashing means the issue is still open at the pin (informational: bodh never puts a struct in a Result).
+# What the out-pointer shapes avoid: a small struct in a Result was read back as an address through cyrius 6.7.20, and
+# 6.7.21 refuses one at compile time. A repro that builds and runs would mean a struct can be a Result's payload
+# (informational: bodh never puts one there).
 REPRO=../cyrius/docs/development/issues/repros/2026-11-08-small-struct-result-payload-read-as-address.cyr
 if [ -f "$REPRO" ]; then
-    cyrius build "$REPRO" "$W/srp" > /dev/null 2>&1
+    rm -f "$W/srp"
+    out=$(cyrius build "$REPRO" "$W/srp" 2>&1)
     { (ulimit -c 0; cd "$W" && exec ./srp) > /dev/null 2>&1; } 2> /dev/null   # no core file, no crash message
     rc=$?
-    if [ "$rc" -ne 0 ]; then
-        echo "probe small-struct Result: still open at the pin (the repro exits $rc), so the out-pointer shapes stay"
+    if echo "$out" | grep -q "a struct value cannot be a variant's payload"; then
+        echo "probe small-struct Result: refused at compile time, so the out-pointer shapes stay"
+    elif [ "$rc" -ne 0 ]; then
+        echo "probe small-struct Result: miscompiled at the pin (the repro exits $rc), so the out-pointer shapes stay"
     else
         echo "probe small-struct Result: the repro now passes; ADR 0002 rows 2-3 may be revisited"
     fi

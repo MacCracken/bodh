@@ -1,7 +1,7 @@
 # bridge.cyr — conversions between statistics outputs (pramana's, or any) and bodh's psychology parameters (port of
 # Rust 1.1.0's src/bridge.rs). Every input is a primitive; no statistics type crosses the boundary.
 #
-# Each function is 1.1.0's, in its operation order, on the correctly rounded exp, log1p and tanh (src/crmath.cyr;
+# Each function is 1.1.0's, in its operation order, on the correctly rounded exp, log1p and tanh (ganita's;
 # ADR 0003) and the builtin sqrt: its golden rows are class C at 0 ulp for those three primitives, class B at 0 ulp for
 # arithmetic and sqrt, class A for the clamp. Most bridges are infallible and return a bare f64, as in 1.1.0: an invalid
 # input maps to the neutral value each documents, and NaN propagates unless stated. A usize count is read as the u64
@@ -19,7 +19,7 @@
 #pure
 fn bdh_t_statistic_to_d_prime(t: f64, n): f64 {
     if (n == 0) { return 0.0; }
-    var nf: f64 = _bdh_u64_to_f64(n);
+    var nf: f64 = f64_from_u64(n);
     var s: f64 = f64_sqrt(nf);
     var d: f64 = t / s;
     return d;
@@ -31,10 +31,10 @@ fn bdh_t_statistic_to_d_prime(t: f64, n): f64 {
 #pure
 fn bdh_t_statistic_to_cohens_d(t: f64, n1, n2): f64 {
     if (n1 == 0 || n2 == 0) { return 0.0; }
-    var total = _bdh_usize_sat_add(n1, n2);
+    var total = u64_add_sat(n1, n2);
     if (total >= 0 && total < 3) { return 0.0; }
-    var f1: f64 = _bdh_u64_to_f64(n1);
-    var f2: f64 = _bdh_u64_to_f64(n2);
+    var f1: f64 = f64_from_u64(n1);
+    var f2: f64 = f64_from_u64(n2);
     var r1: f64 = 1.0 / f1;
     var r2: f64 = 1.0 / f2;
     var sum: f64 = r1 + r2;
@@ -48,7 +48,7 @@ fn bdh_t_statistic_to_cohens_d(t: f64, n1, n2): f64 {
 #must_use
 #pure
 fn bdh_variance_explained_to_reliability(proportion_explained: f64): f64 {
-    var r: f64 = _bdh_clamp(proportion_explained, 0.0, 1.0);
+    var r: f64 = f64_clamp(proportion_explained, 0.0, 1.0);
     return r;
 }
 
@@ -82,7 +82,7 @@ fn bdh_correlation_effect_size(r: f64, out): i64 {
 #must_use
 fn bdh_loglog_regression_to_learning_rate(intercept: f64, slope: f64, out): i64 {
     if (out == 0) { return BDH_ERR_INVALID_PARAMETER; }
-    var a: f64 = _bdh_cr_exp(intercept);
+    var a: f64 = ganita_f64_exp_cr(intercept);
     var b: f64 = -slope;
     store64(out, load64(&a));
     store64(out + 8, load64(&b));
@@ -96,16 +96,16 @@ fn bdh_loglog_regression_to_learning_rate(intercept: f64, slope: f64, out): i64 
 #pure
 fn bdh_smoothing_alpha_to_stability(alpha: f64): f64 {
     if (alpha != alpha) {
-        var nan: f64 = _BDH_F64_NAN;
+        var nan: f64 = F64_NAN;
         return nan;
     }
     if (alpha <= 0.0) {
-        var mx: f64 = _BDH_F64_MAX;
+        var mx: f64 = F64_MAX;
         return mx;
     }
     if (alpha >= 1.0) { return 0.0; }
     var na: f64 = -alpha;
-    var l: f64 = _bdh_cr_log1p(na);
+    var l: f64 = ganita_f64_log1p_cr(na);
     var m1: f64 = -1.0;
     var s: f64 = m1 / l;
     return s;
@@ -117,7 +117,7 @@ fn bdh_smoothing_alpha_to_stability(alpha: f64): f64 {
 #pure
 fn bdh_posterior_to_odds(posterior: f64): f64 {
     if (posterior >= 1.0) {
-        var mx: f64 = _BDH_F64_MAX;
+        var mx: f64 = F64_MAX;
         return mx;
     }
     if (posterior <= 0.0) { return 0.0; }
@@ -131,7 +131,7 @@ fn bdh_posterior_to_odds(posterior: f64): f64 {
 #must_use
 #pure
 fn bdh_logistic_coeff_to_odds_ratio(beta: f64): f64 {
-    var r: f64 = _bdh_cr_exp(beta);
+    var r: f64 = ganita_f64_exp_cr(beta);
     return r;
 }
 
@@ -150,7 +150,7 @@ fn bdh_variance_to_arousal(variance: f64, reference_variance: f64): f64 {
 #must_use
 #pure
 fn bdh_z_score_to_valence(z: f64): f64 {
-    var v: f64 = _bdh_cr_tanh(z);
+    var v: f64 = ganita_f64_tanh_cr(z);
     return v;
 }
 
@@ -163,13 +163,13 @@ fn bdh_z_score_to_valence(z: f64): f64 {
 fn bdh_f_statistic_to_eta_squared(f: f64, df_between, df_within): f64 {
     if (df_within == 0 || df_between == 0 || f != f || f <= 0.0) { return 0.0; }
     if (_bdh_is_finite(f) == 0) { return 1.0; }
-    var dfb: f64 = _bdh_u64_to_f64(df_between);
-    var dfw: f64 = _bdh_u64_to_f64(df_within);
+    var dfb: f64 = f64_from_u64(df_between);
+    var dfw: f64 = f64_from_u64(df_within);
     var num: f64 = f * dfb;
     var denom: f64 = num + dfw;
     if (denom < 0.000000000000001) { return 0.0; }
     var q: f64 = num / denom;
-    var eta: f64 = _bdh_clamp(q, 0.0, 1.0);
+    var eta: f64 = f64_clamp(q, 0.0, 1.0);
     return eta;
 }
 

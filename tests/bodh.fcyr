@@ -58,7 +58,7 @@ fn fz_cb_probe(doc, out): i64 {
     store64(&names + 16, "n");
     store64(&names + 24, "v");
     var sl[32];
-    var e = _bdh_json_struct(_bdh_json_root(doc), &names, 4, &sl);
+    var e = _bdh_json_struct(doc, &names, 4, &sl);
     if (e != BDH_ERR_NONE) { return e; }
     e = _bdh_json_f64(load64(&sl), out);
     if (e == BDH_ERR_NONE) { e = _bdh_json_f32(doc, load64(&sl + 8), out + 8); }

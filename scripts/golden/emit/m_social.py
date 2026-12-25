@@ -1,9 +1,10 @@
 """`social.tsv` (M5 part 4): Rust 1.1.0's src/social.rs, transcribed statement for statement and evaluated in binary64
-(port plan §3.1) on emit/model.py's validators and the correctly rounded exp and pow. validate.py re-derives every row
-from its own reading of the source.
+(port plan §3.1) on emit/model.py's validators and the correctly rounded pow and expm1: asch_conformity's
+`1.0 - exp(-k * n)` is rounded once, by expm1 (ADR 0002 row 23, ADR 0005). validate.py re-derives every row from its own
+reading of the source.
 
 Rows, each fn with one class (port plan §6):
-- `social::asch_conformity` i:group_size f:unanimity f:max_conformity f:k → f: or E: (C: exp);
+- `social::asch_conformity` i:group_size f:unanimity f:max_conformity f:k → f: or E: (C: expm1);
 - `social::social_impact` f:strength i:num_sources f:exponent, and `::social_impact_diffusion` f:total i:num_targets
   f:exponent → f: or E: (C: pow);
 - `social::kelley_attribution` CovariationInfo's three fields → e:AttributionType (A);
@@ -15,7 +16,7 @@ A usize at or past 2⁶³ keeps 1.1.0's value, noted ADR 0002 row 8 (the port re
 `attribution_type` call (port plan §2 item 8; 2.0.0's, unchanged in 2.1.0) is noted `bhava: attribution_type`: its
 three scores clamped to [0, 1] into kelley_attribution.
 The grid: 1.1.0's own test cases and bench inputs; each argument's edges with the others typical, and crosses of the
-counts with k or the exponent (exp and pow at their underflow and at n = 0, 1, 2⁵³, 2⁶³ − 1); the [0, 1] and (0, 1]
+counts with k or the exponent (expm1 and pow at their underflow and at n = 0, 1, 2⁵³, 2⁶³ − 1); the [0, 1] and (0, 1]
 ranges at their ends; kelley_attribution and the comparison's direction checks at 0.5 and at equal abilities from both
 sides; the finite_result refusals on overflow; and seeded calls."""
 from pathlib import Path
@@ -24,8 +25,8 @@ import rustsrc
 from . import datafile, enumrows, structrows
 from . import semantics as S
 from .grids import INF, MAXF, MIN_POSITIVE, NAN, TINY, Rng
-from .model import EDGES, Refusal, div, exp, finite_result, nxt, powf, prv, validate_finite, validate_non_negative, \
-    validate_positive
+from .model import EDGES, Refusal, div, finite_result, nxt, one_minus_exp, powf, prv, validate_finite, \
+    validate_non_negative, validate_positive
 from .tsv import Module, e, err, f, i, wire_list
 
 MOD = "social"
@@ -47,7 +48,7 @@ def asch_conformity(group_size, unanimity, max_conformity, k):
         raise Refusal("InvalidParameter")
     if not (0.0 <= max_conformity <= 1.0):
         raise Refusal("InvalidParameter")
-    size_effect = 1.0 - exp(-k * S.usize_as_f64(group_size))
+    size_effect = one_minus_exp(-k * S.usize_as_f64(group_size))
     return max_conformity * size_effect * unanimity
 
 

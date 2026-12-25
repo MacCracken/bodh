@@ -51,13 +51,11 @@ run() { # PAT=<grep -E> [TAILN=n] run <cmd...>
 }
 skip() { echo "=== SKIP: $*"; }
 
-# ── 1. The oracle: the corpus, its digests, the second model, the vendored primitives (Python + MPFR, no Rust) ──────
+# ── 1. The oracle: the corpus, its digests, the second model, the primitives (Python + MPFR, no Rust) ──────────────
 PAT='wrote|current|differs|error|Traceback' TAILN=6 run python3 -I -B scripts/golden/gen.py .
 PAT='digest|differs|missing' run python3 -I -B scripts/golden/gen.py . --digests
 PAT='constants|math|example:|validate:|FAIL|error|Traceback' TAILN=6 run python3 -I -B scripts/golden/validate.py .
 PAT='self-checks|FAIL' run python3 -I -B scripts/golden/mpfr_ref.py
-PAT='vendor_crmath' run python3 -I -B scripts/vendor_crmath.py . --check
-PAT='vendor_fmtf' run python3 -I -B scripts/vendor_fmtf.py . --check
 PAT='MISMATCH|DIFFER|cr_verify:|thresholds' TAILN=8 run python3 -I -B scripts/golden/cr_verify.py --quick --targets elf,aarch64,pe
 
 # ── 2. Build and bundle ──────────────────────────────────────────────────────────────────────────────────────────
@@ -179,7 +177,7 @@ if [ -f scripts/surface_parity.py ]; then
 else
     skip "scripts/surface_parity.py (M1, with the first public fn)"
 fi
-# Every UPSTREAM(Ln) note in src/ against the conversion ledger, docs/development/issues/README.md (2.0.1).
+# The conversion ledger and every UPSTREAM(Ln) note in src/, docs/development/issues/README.md (2.0.1).
 PAT='FAILED|unverified|upstream ledger' TAILN=8 run python3 -I -B scripts/upstream_ledger.py --check
 if [ -f scripts/rust_test_ledger.py ]; then
     PAT='LEDGER|STALE|rust-test ledger' run python3 -I -B scripts/rust_test_ledger.py . --check

@@ -4,6 +4,7 @@
 
 | Version | Language | Supported |
 |---|---|---|
+| 2.1.x | Cyrius | ✅ |
 | 2.0.x | Cyrius | ✅ |
 | 1.1.x and earlier | Rust | ❌ no further releases; move to 2.0 ([migration guide](docs/guides/migration-2.0.md)) |
 

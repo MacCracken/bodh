@@ -69,6 +69,12 @@ def exp(x):
     return mpfr_ref.cr("exp", x)
 
 
+def one_minus_exp(x):
+    """1 − e^x, one rounding: no math.rs primitive, but what 2.1 gives for 1.1.0's `1.0 - exp(x)` (ADR 0005). The
+    subtraction from 0.0 is exact and gives +0.0 for either zero, as `1.0 - 1.0` does."""
+    return 0.0 - mpfr_ref.cr("exp_m1", x)
+
+
 def ln(x):
     return mpfr_ref.cr("ln", x)
 

@@ -74,10 +74,10 @@ fn _bdh_comparison_direction_weight(v): f64 {
         BDH_COMPARISON_DIRECTION_LATERAL => { return -0.3; }
         BDH_COMPARISON_DIRECTION_DOWNWARD => { return -0.6; }
         _ => {
-            var nan: f64 = _BDH_F64_NAN;
+            var nan: f64 = F64_NAN;
             return nan;
         }
     }
-    var none: f64 = _BDH_F64_NAN;
+    var none: f64 = F64_NAN;
     return none;
 }

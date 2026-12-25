@@ -38,7 +38,7 @@ fn _t_err(t, v, code): i64 {
 #must_use
 fn _t_val(t, v): f64 {
     if (is_ok(t) == 0) {
-        var nan: f64 = _BDH_F64_NAN;
+        var nan: f64 = F64_NAN;
         return nan;
     }
     var x: f64 = v;
@@ -97,12 +97,12 @@ fn main(): i64 {
     var t5: f64 = 0.00001;
     var bad = BDH_ERR_INVALID_PARAMETER;
     var big: f64 = _t_f(0x7FE1CCF385EBC8A0);         # 1e308
-    var maxf: f64 = _BDH_F64_MAX;
+    var maxf: f64 = F64_MAX;
     var nbig: f64 = -big;
     var nmax: f64 = -maxf;
     var rec[64];
     var r = &rec;
-    var p88: f64 = _bdh_cr_pow(100.0, 0.88);
+    var p88: f64 = ganita_f64_pow_cr(100.0, 0.88);
 
     test_group("decision::test_prospect_theory_gain");
     var g1: f64 = _t_pt(200.0, 100.0);

@@ -31,7 +31,7 @@ fn _t_err(t, v, code): i64 {
 #must_use
 fn _t_val(t, v): f64 {
     if (is_ok(t) == 0) {
-        var nan: f64 = _BDH_F64_NAN;
+        var nan: f64 = F64_NAN;
         return nan;
     }
     var x: f64 = v;
@@ -110,9 +110,9 @@ fn main(): i64 {
     var t9: f64 = _t_f(0x3E112E0BE826D695);          # 1e-9
     var bad = BDH_ERR_INVALID_PARAMETER;
     var impossible = BDH_ERR_COMPUTATION_ERROR;
-    var inf: f64 = _BDH_F64_INFINITY;
-    var ninf: f64 = _BDH_F64_NEG_INFINITY;
-    var nan: f64 = _BDH_F64_NAN;
+    var inf: f64 = F64_INFINITY;
+    var ninf: f64 = F64_NEG_INFINITY;
+    var nan: f64 = F64_NAN;
     var ev = alloc(16 * 1024);
 
     test_group("bayesian::test_bayes_classic_medical");
