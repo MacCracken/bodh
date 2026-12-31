@@ -2842,3 +2842,29 @@ repro no longer builds: cyrius 6.7.21 refuses it.
 0 failed, 0 measured, 0 pending, 928 accepted`. Every step of the CI workflow exits 0 without a warning: 24 test files
 (1,297 checks beside the harness, on four builds), coverage 187 of 187 functions executed, and model 2 re-deriving
 every row.
+
+## 13. 2.1.1, three laws below 1 ulp (2026-12-31)
+
+kiran holds every function below 1 ulp and found three of bodh's past it, near W = 2D by any number of ulps
+([issue](issues/archived/2026-12-30-kiran-three-laws-beyond-one-ulp.md)). `src/mathx.cyr` has two helpers for them,
+`_bdh_log2_quotient` and `_bdh_exp_neg_quotient` (ADR 0005), which keep what the quotient's rounding drops. Both oracle
+models were rewritten, apart: gen.py in the same f64 operations with MPFR's expm1, validate.py on exact rationals, with
+its own expm1. They agree on every row, and the port matched both on the first replay.
+
+| | `fitts_law` | `hicks_law` | `ebbinghaus_forgetting` |
+|---|---|---|---|
+| golden rows, 2.1.0 → now | 886 → 1,192 | 656 → 756 | 937 → 1,237 |
+| moved, of 2.1.0's | 160 | 113 | 91 |
+| … nearer their true value / farther / ±∞ before | 54 / 0 / 106 | 112 / 1 / 0 | 90 / 1 / 0 |
+| the moved rows' largest error, before → after | 2.6·10¹² → 0.50 ulp | 1.27 → 0.50 ulp | 228 → 0.60 ulp |
+| P7, a study's range, before → after | 968 → 0.52 ulp | 1.28 → 0.50 ulp | 473 → 0.73 ulp |
+| P7, the sweep near 0 | 1.3·10¹⁵ → 0.50 ulp | — | — |
+
+- **The new rows**, on random streams of their own so that no older row changes: 2D from a quarter off W to one ulp;
+  a `b` whose product is subnormal; t / S from 0 to 760 at any S.
+- **The gate**: `validate.py` holds each of the three's golden rows below 1 ulp from the exact value, which it takes from
+  Python's decimal arithmetic at 60 digits, MPFR aside.
+- **The `_full` forms** add or multiply once more. 539 of their 11,223 rows move. `fitts_law_full` stays as conditioned
+  as a + b · ID is, and `ebbinghaus_forgetting_full` loses what a subnormal retention loses before the strength
+  multiplies it.
+

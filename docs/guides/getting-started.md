@@ -12,7 +12,7 @@ Declare bodh in your `cyrius.cyml` and run `cyrius deps`, which vendors the bund
 ```toml
 [deps.bodh]
 git = "https://github.com/MacCracken/bodh.git"
-tag = "2.1.0"
+tag = "2.1.1"
 modules = ["dist/bodh.cyr"]
 ```
 

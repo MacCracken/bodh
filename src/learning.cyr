@@ -2,7 +2,8 @@
 # src/learning.rs).
 #
 # Each function is 1.1.0's, in its operation order and check order, on the correctly rounded primitives
-# (ganita's; ADR 0003): its golden rows are class C at 0 ulp (rescorla_wagner's, arithmetic only, class B). A
+# (ganita's; ADR 0003), but for the retention, whose order is ADR 0005's: its golden rows are class C at 0 ulp
+# (rescorla_wagner's, arithmetic only, class B). A
 # fallible function returns a value-form Result: Ok with the f64, or Err with a BDH_ERR_* code (ADR 0002 row 1). A u32
 # parameter is an i64 word, refused with InvalidParameter before any work when it is outside [0, 2^32) (ADR 0002 row 8).
 #
@@ -14,7 +15,8 @@ const _BDH_LEARNING_U32_MAX = 4294967295;
 const _BDH_LEARNING_I32_MAX = 2147483647;
 
 # Rust's `ebbinghaus_forgetting`: retention `R = e^(−t / S)` after a time t, for a memory stability S (the 1/e time
-# constant). InvalidParameter if t is negative or not finite, or S is not positive and finite. R = 1 at t = 0.
+# constant). InvalidParameter if t is negative or not finite, or S is not positive and finite. R = 1 at t = 0. t / S
+# keeps its remainder (2.1.1, ADR 0005), and R is below 1 ulp from the exact value at every t and S.
 #must_use
 #pure
 fn bdh_ebbinghaus_forgetting(time: f64, stability: f64): Result {
@@ -22,9 +24,7 @@ fn bdh_ebbinghaus_forgetting(time: f64, stability: f64): Result {
     if (e != BDH_ERR_NONE) { return Err(e); }
     e = _bdh_validate_positive(stability);
     if (e != BDH_ERR_NONE) { return Err(e); }
-    var nt: f64 = -time;
-    var q: f64 = nt / stability;
-    var r: f64 = ganita_f64_exp_cr(q);
+    var r: f64 = _bdh_exp_neg_quotient(time, stability);
     return Ok(r);
 }
 

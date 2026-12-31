@@ -7,6 +7,41 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [2.1.1] - 2026-12-31 — Fitts', Hick's and Ebbinghaus' laws below 1 ulp
+
+kiran, porting its component for how somebody thinks, holds every function below 1 ulp from the exact value and found
+three of bodh's past it. No public name, signature or check order changes, and bhava calls none of the three.
+
+### Changed
+
+- **`bdh_fitts_law`, `bdh_hicks_law` and `bdh_ebbinghaus_forgetting` keep what a rounding dropped** (ADR 0005, ADR 0002
+  row 24). Each rounded a quotient or a logarithm that a later step magnifies.
+  - **Fitts**: the index near W = 2D was only its quotient's rounding error, off by any number of ulps. For D = 1.5 and W
+    one ulp above 3 it is −2.1356·10⁻¹⁶ bits, where 2.1.0 gave −1.6017·10⁻¹⁶. Within 0.6 ulp now at every D and W. Over a
+    study's range: 968 → 0.52 ulp.
+  - **Fitts, `Ok(±∞)`**: a 2D past the largest f64, or a 2D / W past the least or the largest, gives its logarithm:
+    D = 10³⁰⁰ and W = 10⁻³⁰⁰ are 1,994.16 bits, where 2.1.0 gave infinity.
+  - **Ebbinghaus**: exp magnified the quotient's rounding by t / S, up to 502 ulp. At most 0.75 ulp now, and 0.88 for a
+    subnormal retention. Where t is an exact multiple of S it stays the correctly rounded value. Over a study's range:
+    473 → 0.73 ulp.
+  - **Hick**: two roundings, 1.28 ulp, are one: 0.50.
+  - 364 of the three functions' 2,479 golden rows move: 256 nearer their true value, 106 from ±∞ to a number, and 2
+    farther, to 0.60 ulp at most. The `_full` forms take them along, and 539 of their 11,223 rows move. No other
+    function's value moves.
+
+### Added
+
+- **A gate at 1 ulp**: `validate.py` holds every golden row of the three below 1 ulp from the exact value, by Python's
+  decimal arithmetic at 60 digits. 706 golden rows where they were worst: 2D next to W, t / S from 0 to 760 at any S, and
+  slopes so small that the time is subnormal.
+- **Tests and benches** at arguments whose logarithm is no whole number, or whose quotient has a remainder.
+
+### Performance
+
+- 2.1.0's sources and 2.1.1's in alternation, six rounds, the fastest, at a load average of 18 to 23:
+  `bdh_ebbinghaus_forgetting(10, 3)` 72 → 149 ns and (1, 2) 74 → 108; `bdh_hicks_law(7, 0.155)` 142 → 174 and (8, 1) 41 →
+  43; `bdh_fitts_law(256, 5)` 149 → 144 and (256, 4) 45 → 40.
+
 ## [2.1.0] - 2026-12-24 — cyrius 6.7.24, every stand-in retired, and `1 − e^(−x)`
 
 The toolchain moves from cyrius 6.7.18 to 6.7.24, whose stdlib (with ganita 1.5.1 and bayan 1.11.7) has every fix bodh

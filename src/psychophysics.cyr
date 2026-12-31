@@ -1,12 +1,12 @@
 # psychophysics.cyr — relationships between physical stimuli and perception (port of Rust 1.1.0's
 # src/psychophysics.rs): the Weber-Fechner law, Stevens' power law, Fitts' law and Hick's law.
 #
-# Each function is 1.1.0's, in its operation order and check order, on the correctly rounded primitives
-# (ganita's; ADR 0003): its golden rows are class C at 0 ulp (weber_fraction's, arithmetic only, class B). A
-# fallible function returns a value-form Result: Ok with the f64 (bind it, `var t, v = bdh_fitts_law(d, w);
-# var id: f64 = v;`), or Err with a BDH_ERR_* code (ADR 0002 row 1). Where 1.1.0 returns a non-finite result without
-# a finite_result check (fitts_law's log2 of an overflowed or underflowed ratio, an infinite id times b), the port
-# returns it too.
+# Each function is 1.1.0's, in its operation order and check order, on the correctly rounded primitives (ganita's; ADR
+# 0003), but for Fitts' law and Hick's, whose logarithm is taken in the order of ADR 0005: its golden rows are class C
+# at 0 ulp (weber_fraction's, arithmetic only, class B). A fallible function returns a value-form Result: Ok with the
+# f64 (bind it, `var t, v = bdh_fitts_law(d, w); var id: f64 = v;`), or Err with a BDH_ERR_* code (ADR 0002 row 1).
+# Where 1.1.0 returns a non-finite result without a finite_result check (fitts_law_shannon's log2 of an overflowed
+# ratio, an id times a huge b), the port returns it too.
 #
 # StevensExponent's members, names and `value` table are generated into src/psychophysics_data.cyr from 1.1.0's text;
 # its JSON codec is here.
@@ -74,9 +74,10 @@ fn bdh_stevens_power_law(stimulus: f64, k: f64, exponent: f64): Result {
 }
 
 # Rust's `fitts_law`, Fitts' original 1954 index of difficulty `ID = log2(2D / W)`, in bits, for a distance D to the
-# target's centre and a target width W; negative when D < W / 2. InvalidParameter if D or W is not positive and
-# finite. 2D / W is (2 · D) / W, as 1.1.0 groups it: when 2 · D overflows the result is Ok(+∞), and when the quotient
-# underflows to 0 it is Ok(−∞).
+# target's centre and a target width W; negative when D < W / 2, and 0 when they are equal. InvalidParameter if D or W
+# is not positive and finite. The quotient keeps its remainder and is never formed (2.1.1, ADR 0005): the result is
+# within 0.6 ulp of the exact value at every D and W, near W = 2D too, and finite, where 1.1.0's 2 · D or (2 · D) / W
+# left binary64's range and gave Ok(±∞).
 #must_use
 #pure
 fn bdh_fitts_law(distance: f64, width: f64): Result {
@@ -84,9 +85,8 @@ fn bdh_fitts_law(distance: f64, width: f64): Result {
     if (e != BDH_ERR_NONE) { return Err(e); }
     e = _bdh_validate_positive(width);
     if (e != BDH_ERR_NONE) { return Err(e); }
-    var twice: f64 = 2.0 * distance;
-    var q: f64 = twice / width;
-    var id: f64 = ganita_f64_log2_cr(q);
+    var hi, lo = _bdh_log2_quotient(distance, width, 1);
+    var id: f64 = hi + lo;
     return Ok(id);
 }
 
@@ -106,7 +106,7 @@ fn bdh_fitts_law_shannon(distance: f64, width: f64): Result {
 }
 
 # Rust's `fitts_law_full`: movement time `MT = a + b · log2(2D / W)`. fitts_law's checks first, then a, then b; any
-# failure is InvalidParameter. An infinite index of difficulty gives an infinite or NaN time, as in 1.1.0.
+# failure is InvalidParameter.
 #must_use
 #pure
 fn bdh_fitts_law_full(distance: f64, width: f64, a: f64, b: f64): Result {
@@ -141,7 +141,9 @@ fn bdh_fitts_law_shannon_full(distance: f64, width: f64, a: f64, b: f64): Result
 
 # Rust's `hicks_law` (Hick-Hyman): the information component of decision time, `b · log2(n)`, for n equally likely
 # choices. InvalidParameter if n is 0 or b is not finite. `choices` is a usize: a word that is negative as an i64 (at or
-# past 2^63) is refused with InvalidParameter before any work (ADR 0002 row 8).
+# past 2^63) is refused with InvalidParameter before any work (ADR 0002 row 8). The logarithm is taken in two f64s and
+# the product rounded once (2.1.1, ADR 0005): within 0.6 ulp of the exact value, and 0.8 where that is subnormal. A huge
+# b gives Ok(±∞), as in 1.1.0.
 #must_use
 #pure
 fn bdh_hicks_law(choices, b: f64): Result {
@@ -149,8 +151,29 @@ fn bdh_hicks_law(choices, b: f64): Result {
     var e = _bdh_validate_finite(b);
     if (e != BDH_ERR_NONE) { return Err(e); }
     var n: f64 = f64_from(choices);
-    var lg: f64 = ganita_f64_log2_cr(n);
-    var rt: f64 = b * lg;
+    var hi, lo = _bdh_log2_quotient(n, 1.0, 0);
+    if (lo == 0.0 || b == 0.0) {                     # a power of 2, whose logarithm is exact, or a zero with b's sign
+        var whole: f64 = b * hi;
+        return Ok(whole);
+    }
+    # The exact product takes a b between 2^-900 and 2^900; another is brought there by 2^±300, and the result back.
+    var back: f64 = 1.0;
+    var size: f64 = f64_abs(b);
+    var far: f64 = 0x7830000000000000;               # 2^900
+    var near: f64 = 0x07B0000000000000;              # 2^-900
+    var up: f64 = 0x52B0000000000000;                # 2^300
+    var down: f64 = 0x2D30000000000000;              # 2^-300
+    if (size > far) {
+        b = b * down;
+        back = up;
+    }
+    if (size < near) {
+        b = b * up;
+        back = down;
+    }
+    var p, pe = _bdh_two_prod(b, hi);
+    var rt: f64 = p + (pe + (b * lo));
+    rt = rt * back;
     return Ok(rt);
 }
 

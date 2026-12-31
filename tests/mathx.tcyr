@@ -202,6 +202,34 @@ fn main(): i64 {
     assert(load64(&t4) == 0x6180000000000000, "(2^-1074)^(-1/2) = 2^537");
     assert(load64(&t5) == load64(&p5), "the largest double: pow's bits");
 
+    # bodh's own: a quotient under log2 and under exp in two f64s (2.1.1). The golden rows of Fitts', Hick's and
+    # Ebbinghaus' laws hold their values; here are the exact cases and where the branches turn.
+    test_group("mathx: _bdh_log2_quotient and _bdh_exp_neg_quotient (2.1.1)");
+    var third: f64 = 1.0 / 3.0;
+    var h1, l1 = _bdh_two_sum(1.0, third);
+    var h2, l2 = _bdh_two_sum(third, 1.0);
+    assert(l1 != 0.0 && h1 == h2 && l1 == l2, "1 + 1/3 leaves a remainder, the same in either order");
+    var back: f64 = (h1 - 1.0) + l1;
+    assert(back == third, "and sum and remainder give 1/3 back");
+    var y1, e1 = _bdh_split_two(tiny);
+    var y2, e2 = _bdh_split_two(6.0);
+    assert(y1 == 1.0 && e1 == 0 - 1074, "2^-1074 is 1 · 2^-1074");
+    assert(y2 == 1.5 && e2 == 2, "6 is 1.5 · 2^2");
+    var g1, d1 = _bdh_log2_quotient(8.0, 1.0, 0);
+    var g2, d2 = _bdh_log2_quotient(tiny, big, 0);
+    var g3, d3 = _bdh_log2_quotient(third, third, 0);
+    assert(g1 == 3.0 && d1 == 0.0, "log2(8) is 3 and nothing");
+    assert(g2 == -2098.0 && d2 > 0.0, "the least f64 over the largest: 2^-1074 / 2^1024 and a little more");
+    assert(g3 == 0.0 && d3 == 0.0, "a number over itself: 0");
+    var c54: f64 = 0x3C90000000000000;                           # 2^-54, and the f64 below it
+    var b54: f64 = 0x3C8FFFFFFFFFFFFF;
+    var v1: f64 = _bdh_exp_neg_quotient(c54, 1.0);
+    var v2: f64 = _bdh_exp_neg_quotient(b54, 1.0);
+    var v3: f64 = _bdh_exp_neg_quotient(big, tiny);
+    var v4: f64 = _bdh_exp_neg_quotient(746.0, 1.0);
+    assert(v1 == 1.0 && v2 == 1.0, "e^(-2^-54) rounds to 1");
+    assert(v3 == 0.0 && v4 == 0.0, "a quotient past every f64, and 746: 0");
+
     return assert_summary();
 }
 

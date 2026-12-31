@@ -34,7 +34,7 @@ Declare bodh in your `cyrius.cyml`, then run `cyrius deps`:
 ```toml
 [deps.bodh]
 git = "https://github.com/MacCracken/bodh.git"
-tag = "2.1.0"
+tag = "2.1.1"
 modules = ["dist/bodh.cyr"]
 ```
 
@@ -72,9 +72,9 @@ Every value bodh computes is checked against a reference: 1.1.0's function evalu
 order, with exp, expm1, ln, log2, log1p, pow, tanh and atan2 correctly rounded by MPFR
 ([ADR 0001](docs/adr/0001-cyrius-port-with-python-oracle.md),
 [ADR 0003](docs/adr/0003-correct-rounding-is-the-accuracy-target.md)). From 2.1, a function whose rounding errors grew
-is evaluated in a better order, so far `burnout_risk` and `asch_conformity`
-([ADR 0005](docs/adr/0005-accuracy-of-composite-functions.md)). Two Python models, written apart, produce
-the golden corpus, 286,298 rows. On x86_64 ELF, PE and aarch64 the port matches 285,370 of them bit for bit; the
+is evaluated in a better order, so far `burnout_risk`, `asch_conformity`, `fitts_law`, `hicks_law` and
+`ebbinghaus_forgetting` ([ADR 0005](docs/adr/0005-accuracy-of-composite-functions.md)). Two Python models, written apart, produce
+the golden corpus, 287,004 rows. On x86_64 ELF, PE and aarch64 the port matches 286,076 of them bit for bit; the
 other 928 are refusals the [API differences](docs/adr/0002-port-api-divergences.md) record (rows 8 and 16), each
 accepted only where its row's note names it. The oracle is Python's standard library and libmpfr; no Rust runs
 anywhere.

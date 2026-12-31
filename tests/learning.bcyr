@@ -38,6 +38,16 @@ fn main(): i64 {
     bench_batch_stop(b3, BM_N);
     bench_report(b3);
 
+    # Beside 1.1.0's own, whose t / S is exact: a quotient that has a remainder (2.1.1, ADR 0005).
+    var b4 = bench_new("learning/ebbinghaus_forgetting(10, 3)");
+    bench_batch_start(b4);
+    for (var m = 0; m < BM_N; m = m + 1) {
+        var t4, v4 = bdh_ebbinghaus_forgetting(10.0, 3.0);
+        sink = sink + t4 + v4;
+    }
+    bench_batch_stop(b4, BM_N);
+    bench_report(b4);
+
     if (sink == 7) { println("sink"); }
     return 0;
 }

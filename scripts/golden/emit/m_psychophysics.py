@@ -25,8 +25,8 @@ import rustsrc
 from . import datafile, enumrows, model
 from . import semantics as S
 from .grids import INF, MAXF, MIN_POSITIVE, NAN, TINY, Rng, pow2
-from .model import (EDGES, SUB_MAX, Refusal, around, finite_result, ln, log2, nxt, powf, prv,  # noqa: F401
-                    validate_finite, validate_non_negative, validate_positive)
+from .model import (EDGES, SUB_MAX, Refusal, around, finite_result, ln, log2, log2_quotient, nxt, powf,  # noqa: F401
+                    prv, two_prod, validate_finite, validate_non_negative, validate_positive)
 from .tsv import Module, f, i
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -65,7 +65,8 @@ def stevens_power_law(stimulus, k, exponent):
 def fitts_law(distance, width):
     validate_positive(distance)
     validate_positive(width)
-    return log2(2.0 * distance / width)
+    hi, lo = log2_quotient(distance, width, 1)              # log2(2.0 * distance / width), ADR 0005
+    return hi + lo
 
 
 def fitts_law_shannon(distance, width):
@@ -92,7 +93,16 @@ def hicks_law(choices, b):
     if choices == 0:
         raise Refusal("InvalidParameter")
     validate_finite(b)
-    return b * log2(S.usize_as_f64(choices))
+    hi, lo = log2_quotient(S.usize_as_f64(choices), 1.0, 0)  # b * log2(choices as f64), ADR 0005
+    if lo == 0.0 or b == 0.0:
+        return b * hi
+    back = 1.0
+    if abs(b) > pow2(900):
+        b, back = b * pow2(-300), pow2(300)
+    elif abs(b) < pow2(-900):
+        b, back = b * pow2(300), pow2(-300)
+    p, pe = two_prod(b, hi)
+    return (p + (pe + b * lo)) * back
 
 
 def hicks_law_full(choices, a, b):
@@ -179,6 +189,10 @@ def fitts_grid(r, shannon):
             g += [(d, 1.0), (d, 2.0), (d, 4.0)]
         for d in (TINY, 2.0 * TINY, 3.0 * TINY, SUB_MAX):
             g += [(d, 4.0), (d, 2.0), (d, 3.0), (d, 1e300)]
+        # 2 · d next to w, where the index is what the quotient lacks of 1: from a quarter off to one ulp, and none.
+        for k in range(2, 53):
+            for x in (1.0 + pow2(-k), 1.0 - pow2(-k), 1.0 + 3.0 * pow2(-k)):
+                g += [(x * 1.5, 3.0), (x * 5.0, 10.0)]
     for _ in range(300):
         g.append((r.log_uniform(-310.0, 308.0), r.log_uniform(-310.0, 308.0)))
     for _ in range(300):        # a pointing study's range: distances and widths in pixels or millimetres
@@ -208,6 +222,9 @@ def hicks_grid(r):
         g.append((c, r.signed_log_uniform(-3.0, 1.0)))
     for _ in range(100):
         g.append((r.int(1, 64), r.signed_log_uniform(300.0, 308.0)))
+    own = Rng(0x2110002)        # 2.1.1's rows, on a stream of their own: b so small that the time is subnormal
+    for _ in range(100):
+        g.append((own.int(1, 1000), own.signed_log_uniform(-320.0, -300.0)))
     return g
 
 

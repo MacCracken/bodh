@@ -5,8 +5,9 @@
 
 ## Version
 
-**2.1.0** in `VERSION`: the move to cyrius 6.7.24, every upstream stand-in retired (ledger L1–L9), and the first
-accuracy change of the 2.1 line (`burnout_risk` and `asch_conformity` on expm1, ADR 0005). Before it 2.0.2, a patch for
+**2.1.1** in `VERSION`: Fitts', Hick's and Ebbinghaus' laws below 1 ulp from the exact value (ADR 0005), which kiran
+asked for. Before it 2.1.0, the move to cyrius 6.7.24, every upstream stand-in retired (ledger L1–L9), and the first
+accuracy change of the 2.1 line (`burnout_risk` and `asch_conformity` on expm1, ADR 0005); 2.0.2, a patch for
 bhava's re-pin (kimiya 2.0.2's `const` tables with pramana 2.0.2 and ushma 2.0.1, no function pointer keeping the JSON
 readers alive, a correctly rounded t^(-1/2) at ACT-R's d = 0.5, bhava's call shapes in the corpus); 2.0.1, the P(-1)
 release; and 2.0.0, the port. `cyrius.cyml` reads it and `dist/bodh.cyr` carries it. The tags are the maintainer's to
@@ -136,6 +137,16 @@ Details in `port-parity.md` §12.
 | Corpus | ✅ 286,298 rows: 285,370 ok, 928 accepted (rows 8 and 16) |
 | `cr_verify.py` full | ✅ ganita's eight functions, expm1 among them, and `_bdh_cr_rsqrt`: 10,052,824 arguments a target, 0 mismatches on three targets |
 | Gates | ✅ every CI step on 6.7.24: one parity summary on ELF, `--bounds`, PE and aarch64; 24 test files; coverage 187 of 187; the probes on three targets |
+
+## 2.1.1 — three laws below 1 ulp
+
+Details in `port-parity.md` §13.
+
+| Step | Status |
+|---|---|
+| Accuracy | ✅ `fitts_law` 968 → 0.52 ulp, `hicks_law` 1.28 → 0.50 and `ebbinghaus_forgetting` 473 → 0.73 over a study's range; `fitts_law` is finite for every distance and width (ADR 0002 row 24) |
+| The gate | ✅ `validate.py` holds every golden row of the three below 1 ulp from its true value, by Python's decimal arithmetic |
+| Corpus | ✅ 287,004 rows: 286,076 ok, 928 accepted (rows 8 and 16) |
 
 ## Consumers
 

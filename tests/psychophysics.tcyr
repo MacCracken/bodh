@@ -209,6 +209,31 @@ fn main(): i64 {
     var l63: f64 = 63.0;
     assert(_t_ok_near(a32, b32, l63, t10) == 1, "2^63 − 1 choices is a usize: log2 rounds to 63");
 
+    # The values wanted are the f64s nearest the exact ones, from Python's decimal arithmetic at 60 digits.
+    test_group("psychophysics: Fitts' law keeps its quotient's remainder (2.1.1, ADR 0005)");
+    var a33, b33 = bdh_fitts_law(1.5, _t_f(0x4008000000000001));
+    assert_ulp(b33, 0xBCAEC709DC3A03FD, 1, "W one ulp above 2D: -2.1356e-16 bits, where 2.1.0 gave -1.6017e-16");
+    var a34, b34 = bdh_fitts_law(_t_f(0x4014000000000001), 10.0);
+    assert_ulp(b34, 0x3CB2776C50EF9BFE, 1, "and one a little narrower: 2.5627e-16 bits");
+    var a35, b35 = bdh_fitts_law(1.5, 3.0);
+    assert_eq(b35, 0, "W = 2D: +0");
+    var a36, b36 = bdh_fitts_law(_t_f(0x7E37E43C8800759C), _t_f(0x01A56E1FC2F8F359));
+    assert_ulp(b36, 0x409F28A09F1A8B89, 1, "2D / W past the largest f64: 1994.16 bits, where 2.1.0 gave infinity");
+    var a37, b37 = bdh_fitts_law(_t_f(1), _t_f(0x7E37E43C8800759C));
+    assert_ulp(b37, 0xC0A02B2827C6A2E2, 1, "2D / W below the least: -2069.58 bits, where 2.1.0 gave -infinity");
+
+    test_group("psychophysics: Hick's law rounds once (2.1.1, ADR 0005)");
+    var a38, b38 = bdh_hicks_law(3, 0.155);
+    assert_ulp(b38, 0x3FCF72168336B7AA, 1, "three choices at 0.155 s a bit: 0.24567 s");
+    var a39, b39 = bdh_hicks_law(1000, 0.15);
+    assert_ulp(b39, 0x3FF7EAFA5553DFE6, 1, "a thousand at 0.15: 1.49487 s");
+    var a40, b40 = bdh_hicks_law(1, -0.155);
+    assert_eq(b40, 0x8000000000000000, "one choice and a slope below 0: -0, as in 1.1.0");
+    var a41, b41 = bdh_hicks_law(3, _t_f(0x7FEFFFFFFFFFFFFF));
+    assert(is_ok(a41) == 1 && b41 == 0x7FF0000000000000, "the largest slope there is: infinity, as in 1.1.0");
+    var a42, b42 = bdh_hicks_law(3, _t_f(2));
+    assert_eq(b42, 3, "a slope of 2^-1073: 3.17 of the least subnormal, rounded");
+
     test_group("psychophysics: a value that is no StevensExponent (ADR 0002 row 17)");
     assert(bdh_stevens_exponent_name(6) == 0, "name(6) is 0");
     assert(bdh_stevens_exponent_name(0 - 1) == 0, "name(-1) is 0");

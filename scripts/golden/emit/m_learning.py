@@ -18,8 +18,8 @@ branch points ±1 ulp (exp's underflow to the subnormals and to 0; the exponent'
 underflow thresholds), and 300 or more seeded calls."""
 from . import datafile, enumrows, model
 from .grids import INF, MAXF, MIN_POSITIVE, NAN, TINY, Rng, pow2
-from .model import (EDGES, around, exp, finite_result, nxt, powf, powi, prv, validate_finite, validate_non_negative,
-                    validate_positive, validate_unit, Refusal)
+from .model import (EDGES, around, exp_neg_quotient, finite_result, nxt, powf, powi, prv, validate_finite,
+                    validate_non_negative, validate_positive, validate_unit, Refusal)
 from .tsv import Module, f, i
 
 MOD = "learning"
@@ -32,7 +32,7 @@ I32_MAX = (1 << 31) - 1
 def ebbinghaus_forgetting(time, stability):
     validate_non_negative(time)
     validate_positive(stability)
-    return exp(-time / stability)
+    return exp_neg_quotient(time, stability)                # exp(-time / stability), ADR 0005
 
 
 def ebbinghaus_forgetting_full(strength, time, stability):
@@ -85,6 +85,10 @@ def ebbinghaus_grid(r):
         g.append((r.log_uniform(-3.0, 4.0), r.log_uniform(-2.0, 4.0)))
     for _ in range(300):
         g.append((r.log_uniform(-310.0, 308.0), r.log_uniform(-310.0, 308.0)))
+    own = Rng(0x2110001)        # 2.1.1's rows, on a stream of their own so that the others stay: t / S from 0 to past
+    for _ in range(300):        # exp's underflow, where its remainder counts most, at any S
+        s = own.log_uniform(-320.0, 304.0)
+        g.append((own.uniform(0.0, 760.0) * s, s))
     return g
 
 

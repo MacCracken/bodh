@@ -5,9 +5,15 @@ bodh's own in the same format. An open issue's file is here; a closed one's is i
 
 ## Open
 
-None: bodh waits on no other repository, and carries no stand-in (2026-12-24, bodh 2.1.0). A new gap gets a row here
+None: bodh waits on no other repository, and carries no stand-in (2026-12-31, bodh 2.1.1). A new gap gets a row here
 (`Ledger`, `Addendum`, `Owning issue`, `bodh's stand-in`), its addendum beside this file, filed by appending it to the
 owning issue, and an `UPSTREAM(Ln)` marker on its stand-in in `src/`.
+
+## Closed, raised in bodh by others
+
+| Issue | From | Closed by |
+|---|---|---|
+| [three laws beyond 1 ulp](archived/2026-12-30-kiran-three-laws-beyond-one-ulp.md) | kiran | 2.1.1 (ADR 0005) |
 
 ## Retired
 

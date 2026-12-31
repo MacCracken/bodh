@@ -45,6 +45,28 @@ cancel, went from at most 0.5 ulp to at most 1.1. What the change does not reach
 binary64's normal range before 1.1.0's order divides it by r, subnormal or infinite: 24 of `burnout_risk`'s golden rows,
 at the range's edges, stay past 2 ulp for it.
 
+**Applied in 2.1.1** to `fitts_law`, `hicks_law` and `ebbinghaus_forgetting`, and by them to their `_full` forms. kiran,
+porting its cognition component, holds every function below 1 ulp and found these three past it
+([issue](../development/issues/archived/2026-12-30-kiran-three-laws-beyond-one-ulp.md)). bhava, the one project that pins
+bodh, doesn't call them, so they change in place.
+
+- **A quotient keeps its remainder.** `log2(2D / W)` near W = 2D and `e^(−t / S)` lose what the quotient's rounding
+  drops. `_bdh_log2_quotient` never forms the quotient: with the powers of 2 taken out it is (2 / ln 2) · atanh((x − y) /
+  (x + y)), whose difference is exact, in two f64s. `_bdh_exp_neg_quotient` takes r = t − qS from an exact product, and
+  gives 2^-k · (1 + expm1(y)) for y = k ln 2 − q − r / S, with ganita's correctly rounded expm1. Where r is 0 it stays the
+  correctly rounded e^(−q), 1.1.0's value.
+- **What is held.** Every golden row of the three lies below 1 ulp from its true value, by a gate in `validate.py` with
+  Python's decimal arithmetic: 0.50, 0.50 and 0.60 at most. By their roundings the bounds are 0.6, 0.6 (0.8 for a
+  subnormal product) and 0.75 ulp (0.88 for a subnormal retention); 700,000 seeded calls of Fitts' law reach 0.555, and
+  200,000 of the retention 0.745.
+- **Two results become finite.** 1.1.0's `2 · D` overflowed and its quotient underflowed, and Fitts' law gave Ok(±∞) for
+  logarithms of about ±1,500. It has the logarithm now. A `b` so large that Hick's product overflows still gives ±∞.
+- **`log2p1` isn't needed for it**, which the roadmap's wave c waited for. The Shannon form can take the same helper.
+
+It moves 364 of the three functions' 2,479 golden rows of 2.1.0, 256 of them nearer their true value, 2 farther (0.45 →
+0.60 and 0.498 → 0.502 ulp), and 106 from ±∞ to the logarithm. Of the `_full` forms' 11,223 it moves 539: they add or
+multiply once more, and stay as conditioned as they were.
+
 ## Consequences
 
 - **Positive** — each later wave of 2.1 has its target and its gate before it starts, and a reader can tell a defect

@@ -1364,7 +1364,131 @@ def log2(x):
     return mpfr_ref.cr("log2", x)
 
 
-# psychophysics.rs, one fn each. `info` collects what the coverage checks need (weber_fechner's branch and ratio).
+# From 2.1.1 (ADR 0005) the logarithm of Fitts' and Hick's laws and the exponential of Ebbinghaus' keep the quotient's
+# remainder. This is that order again, apart from model 1: a number that src/mathx.cyr holds in two f64s is an exact
+# rational here, split where the port splits it, and the error of a sum or a product is the rational difference and no
+# sequence of f64 operations. `R` rounds a rational once, to binary64.
+
+def R(q):
+    return from_bits(0) if q == 0 else round_rational(Fraction(q), F64)
+
+
+def round_53(q):
+    """A rational to 53 bits, to nearest, ties to even, at any exponent: binary64 without its limits."""
+    if q == 0:
+        return Fraction(0)
+    unit = Fraction(2) ** binade(abs(q))[1]
+    return Fraction(round_rational(q / unit, F64)) * unit
+
+
+def binade(x):
+    """x > 0 as (its significand in [1, 2), its exponent), both exact."""
+    q = Fraction(x)
+    e = q.numerator.bit_length() - q.denominator.bit_length()
+    if q < Fraction(2) ** e:
+        e -= 1
+    return q / Fraction(2) ** e, e
+
+
+LN2_60 = Fraction("0.693147180559945309417232121458176568075500134360255254120680")   # OEIS A002162
+TWO_OVER_LN2_Q = 2 / LN2_60
+C_HI = R(TWO_OVER_LN2_Q)
+C_LO = R(TWO_OVER_LN2_Q - Fraction(C_HI))
+LN2_42 = Fraction(math.floor(LN2_60 * 2 ** 42), 2 ** 42)
+LN2_REST = R(LN2_60 - LN2_42)
+ROOT_2 = Fraction(R(Fraction("1.41421356237309504880168872420969807856967187537694")))
+
+
+def log2_in_two(n, m, twos):
+    """log2(2^twos · n / m) as the two f64s src/mathx.cyr's _bdh_log2_quotient returns."""
+    (x, a), (y, b) = binade(n), binade(m)
+    k = a - b + twos
+    if x > Fraction(R(ROOT_2 * y)):
+        y, k = 2 * y, k + 1
+    elif y > Fraction(R(ROOT_2 * x)):
+        x, k = 2 * x, k - 1
+    d, h = x - y, Fraction(R(x + y))
+    tail = x + y - h
+    s = Fraction(R(d / h))
+    p = Fraction(R(s * h))
+    c = Fraction(R(d - p))                                                    # d − s · h, less s · tail, over h
+    c = Fraction(R(c - (s * h - p)))
+    c = Fraction(R(Fraction(R(c - Fraction(R(s * tail)))) / h))
+    t = Fraction(R(s * s))
+    u = Fraction(R(Fraction(1, 23)))
+    for j in (21, 19, 17, 15, 13, 11, 9, 7, 5, 3):
+        u = Fraction(R(Fraction(R(u * t)) + Fraction(R(Fraction(1, j)))))
+    u = Fraction(R(u * t))
+    g = Fraction(R(s * Fraction(C_HI)))
+    more = Fraction(R(c + Fraction(R(s * u))))
+    more = Fraction(R(Fraction(R(s * Fraction(C_LO))) + Fraction(R(Fraction(C_HI) * more))))
+    lo = Fraction(R(s * Fraction(C_HI) - g + more))
+    hi = Fraction(R(k + g))
+    return R(hi), R(k + g - hi + lo)
+
+
+def exp_minus_quotient(t, s, info):
+    """e^(−t / s), t >= 0 and s > 0 finite, as src/mathx.cyr's _bdh_exp_neg_quotient gives it. The powers of 2 that keep
+    its product in range change no rounding, since every quotient that reaches them is a normal number."""
+    q = ieee_div(t, s)
+    info["arg"] = neg(q)
+    if not is_finite_b(bits(q)) or Fraction(q) > 746:
+        return 0.0
+    if Fraction(q) < Fraction(1, 1 << 54):
+        return 1.0
+    q, s, t = Fraction(q), Fraction(s), Fraction(t)
+    missing = t - q * s
+    if missing == 0:
+        return exp(neg(R(q)))
+    p = round_53(q * s)
+    r = round_53(round_53(t - p - (q * s - p)) / s)
+    info["remainder"] = True
+    k = math.floor(Fraction(R(Fraction(R(q * Fraction(R(1 / LN2_60)))) + Fraction(1, 2))))
+    a, b = q - k * LN2_42, Fraction(R(k * Fraction(LN2_REST)))
+    y = Fraction(R(b - a))
+    yl = Fraction(R(b - a - y - r))
+    m = Fraction(one_minus_exp(R(y))) * -1
+    u = Fraction(R(1 + m))
+    e = Fraction(R(u + Fraction(R(1 + m - u + Fraction(R(yl * u))))))
+    return R(e / Fraction(2) ** k)
+
+
+# The gate on these three laws' values, by a third arithmetic, Python's decimal at 60 digits: below 1 ulp.
+
+TRUE_CTX = decimal.Context(prec=60, Emin=-10 ** 9, Emax=10 ** 9)
+
+
+def true_decimal(q):
+    return TRUE_CTX.divide(decimal.Decimal(q.numerator), decimal.Decimal(q.denominator))
+
+
+def true_log2(q):
+    """log2 of a positive rational: its powers of 2 apart, and next to 1 by atanh's series, as decimal's ln at 60 digits
+    keeps no more than 60 − 16 of what is left there."""
+    x, e = binade(q)
+    if x > Fraction(3, 2):
+        x, e = x / 2, e + 1
+    s = (x - 1) / (x + 1)
+    if abs(s) < Fraction(1, 1 << 20):
+        ln_x = 2 * s * (1 + s * s / 3 + s ** 4 / 5 + s ** 6 / 7)
+    else:
+        ln_x = Fraction(TRUE_CTX.ln(true_decimal(x)))
+    return e + ln_x / LN2_60
+
+
+def ulps_off(got, true):
+    """How far an f64 lies from a rational, in ulps of the f64 nearest that."""
+    if true == 0:
+        return Fraction(0) if got == 0.0 else Fraction(1 << 60)
+    near = round_rational(true, F64)
+    if math.isinf(near) or math.isinf(got):
+        return Fraction(0) if near == got else Fraction(1 << 60)
+    e = binade(near)[1] if near != 0.0 else -1022
+    return abs(Fraction(got) - true) / Fraction(2) ** (max(e, -1022) - 52)
+
+
+# psychophysics.rs, one fn each. `info` collects what the coverage checks need (weber_fechner's branch and ratio, and the
+# true value of a law that is held to 1 ulp).
 
 def pp_weber_fechner(s, r, k, info):
     v_positive(s)
@@ -1397,7 +1521,9 @@ def pp_stevens_power_law(s, k, n, info):
 def pp_fitts_law(d, w, info):
     v_positive(d)
     v_positive(w)
-    return log2(ieee_div(ieee_mul(2.0, d), w))          # `2.0 * distance / width` is (2.0 * distance) / width
+    hi, lo = log2_in_two(d, w, 1)                       # log2 of `2.0 * distance / width`, ADR 0005
+    info["true"] = true_log2(2 * Fraction(d) / Fraction(w))
+    return ieee_add(hi, lo, F64)
 
 
 def pp_fitts_law_shannon(d, w, info):
@@ -1408,6 +1534,7 @@ def pp_fitts_law_shannon(d, w, info):
 
 def pp_fitts_law_full(d, w, a, b, info):
     ident = pp_fitts_law(d, w, info)
+    info.pop("true")
     v_finite(a)
     v_finite(b)
     return ieee_add(a, ieee_mul(b, ident), F64)
@@ -1425,12 +1552,21 @@ def pp_hicks_law(n, b, info):
     if n == 0:
         raise Refusal(IP)
     v_finite(b)
-    return ieee_mul(b, log2(usize_as_f64(n)))
+    hi, lo = log2_in_two(usize_as_f64(n), 1.0, 0)       # `b * log2(choices as f64)`, ADR 0005
+    info["true"] = Fraction(b) * true_log2(Fraction(n))
+    if Fraction(lo) == 0 or Fraction(b) == 0:
+        return ieee_mul(b, hi)
+    # The product's error is exact and beside it b · lo, rounded; the sum is rounded to 53 bits at any size, and then,
+    # where that is subnormal or past the largest f64, once more.
+    p = round_53(Fraction(b) * Fraction(hi))
+    rest = round_53(Fraction(b) * Fraction(hi) - p + round_53(Fraction(b) * Fraction(lo)))
+    return R(round_53(p + rest))
 
 
 def pp_hicks_law_full(n, a, b, info):
     v_finite(a)                                         # before hicks_law's own checks
     info_component = pp_hicks_law(n, b, info)
+    info.pop("true")                                    # that of the component, not of the sum
     return ieee_add(a, info_component, F64)
 
 
@@ -1662,6 +1798,7 @@ def check_psychophysics(root, rows, notes):
     seen = {}                         # fn → the set of its outcomes ("ok" or an E: token)
     wf_branches, wf_ratios = set(), set()
     adr8 = 0
+    held = {}                         # fn → its rows held to 1 ulp (ADR 0005, 2.1.1)
     for k, fn, cls, ins, outs in rows:
         note = notes[k]
         if fn in PSY_FNS:
@@ -1699,6 +1836,10 @@ def check_psychophysics(root, rows, notes):
             if fn == PP + "weber_fechner" and outcome == "ok":
                 wf_branches.add(info["branch"])
                 wf_ratios.add(info["ratio"])
+            if outcome == "ok" and "true" in info:
+                held[fn] = held.get(fn, 0) + 1
+                if not ulps_off(outs[0], info["true"]) < 1:
+                    fails.append(f"line {k}: {fn}{tuple(ins)} = {outs[0]!r} is not below 1 ulp from the exact value")
             if note.startswith("ADR 0002 row 16"):
                 fails.append(f"line {k}: an ADR 0002 row 16 note on {fn}")
             continue
@@ -1721,6 +1862,8 @@ def check_psychophysics(root, rows, notes):
     for w, what in ((1 << 52, "f64::MIN_POSITIVE"), ((1 << 52) - 1, "the largest subnormal")):
         if w not in wf_ratios:
             fails.append(f"coverage: no weber_fechner Ok row whose ratio is {what}")
+    if set(held) != {PP + "fitts_law", PP + "hicks_law"}:
+        fails.append(f"coverage: only {sorted(held)} have rows held to 1 ulp")
     fails += se.coverage()
     return fails, len(variants), se.reads, se.mapped, adr8
 
@@ -1787,9 +1930,8 @@ def powi(x, n):
 def lrn_ebbinghaus_forgetting(time, stability, info):
     v_non_negative(time)
     v_positive(stability)
-    arg = ieee_div(neg(time), stability)                # `-time / stability` is (-time) / stability
-    info["arg"] = arg
-    return exp(arg)
+    info["true"] = Fraction(time) / Fraction(stability)  # the exponent, negated
+    return exp_minus_quotient(time, stability, info)    # `exp(-time / stability)`, ADR 0005
 
 
 def lrn_ebbinghaus_forgetting_full(strength, time, stability, info):
@@ -1856,6 +1998,7 @@ def check_learning(root, rows, notes):
             fails.append(f"{code[2:]} is no BodhError variant in rust-old/src/error.rs")
     seen = {}                         # fn → the set of its outcomes ("ok" or an E: token)
     eb_subnormal = eb_zero = False    # ebbinghaus_forgetting: a subnormal result; 0 from a finite exponent
+    eb_rest = False                   # and a time that is no exact multiple of the stability
     spacing = {}                      # (ease's bits, repetition) → the Ok result's bits, near the i32 limit
     for k, fn, cls, ins, outs in rows:
         note = notes[k]
@@ -1897,6 +2040,10 @@ def check_learning(root, rows, notes):
             w = bits(want)
             eb_subnormal |= 0 < w < 1 << 52
             eb_zero |= w == 0 and is_finite_b(bits(info["arg"]))
+            eb_rest |= "remainder" in info
+            true = Fraction(0) if info["true"] > 800 else Fraction(TRUE_CTX.exp(-true_decimal(info["true"])))
+            if not (outs[0] == 0.0 if true == 0 else ulps_off(outs[0], true) < 1):
+                fails.append(f"line {k}: {fn}{tuple(ins)} = {outs[0]!r} is not below 1 ulp from the exact value")
         elif fn == LR + "spaced_repetition_interval" and ins[0] in (I32_MAX, I32_MAX + 1, I32_MAX + 2):
             spacing[(bits(ins[1]), ins[0])] = bits(want)
     # Coverage: every fn, each outcome it can have, and the edges named in the docstring above.
@@ -1912,6 +2059,8 @@ def check_learning(root, rows, notes):
             fails.append(f"coverage: {fn} returns {sorted(extra)}, which rust-old/src's code cannot")
     if not eb_subnormal:
         fails.append("coverage: no ebbinghaus_forgetting Ok row with a subnormal result")
+    if not eb_rest:
+        fails.append("coverage: no ebbinghaus_forgetting Ok row whose quotient has a remainder")
     if not eb_zero:
         fails.append("coverage: no ebbinghaus_forgetting Ok row that rounds to 0 from a finite exponent")
     # 2^31 − 1, 2^31 and 2^31 + 1 at one ease a few ulps from 1 (not 1 itself): the exponents 2^31 − 2 and 2^31 − 1

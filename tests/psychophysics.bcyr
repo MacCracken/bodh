@@ -57,6 +57,25 @@ fn main(): i64 {
     bench_batch_stop(b5, BM_N);
     bench_report(b5);
 
+    # Beside 1.1.0's own, whose logarithms are whole numbers: two that are not (2.1.1, ADR 0005).
+    var b6 = bench_new("psychophysics/fitts_law(256, 5)");
+    bench_batch_start(b6);
+    for (var r = 0; r < BM_N; r = r + 1) {
+        var t6, v6 = bdh_fitts_law(256.0, 5.0);
+        sink = sink + t6 + v6;
+    }
+    bench_batch_stop(b6, BM_N);
+    bench_report(b6);
+
+    var b7 = bench_new("psychophysics/hicks_law(7, 0.155)");
+    bench_batch_start(b7);
+    for (var s = 0; s < BM_N; s = s + 1) {
+        var t7, v7 = bdh_hicks_law(7, 0.155);
+        sink = sink + t7 + v7;
+    }
+    bench_batch_stop(b7, BM_N);
+    bench_report(b7);
+
     if (sink == 7) { println("sink"); }
     return 0;
 }

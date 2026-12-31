@@ -9,7 +9,8 @@ hardening: the JSON readers' own nesting bound, the conversion-ledger check, eig
 upstream addenda filed; 2.0.2 (2026-12-08), for bhava's re-pin: kimiya 2.0.2's tables as `const` literals (with
 pramana 2.0.2 and ushma 2.0.1), no function pointer left to keep the JSON readers alive, a correctly rounded t^(-1/2)
 for ACT-R's d = 0.5, and bhava's call shapes labelled in the corpus; and 2.1.0 (2026-12-24), on cyrius 6.7.24: every
-upstream stand-in retired (ledger L1–L9), 2.1's accuracy rule (ADR 0005) and its wave b. The Rust line ended at 1.1.0
+upstream stand-in retired (ledger L1–L9), 2.1's accuracy rule (ADR 0005) and its wave b; and 2.1.1 (2026-12-31): Fitts',
+Hick's and Ebbinghaus' laws below 1 ulp, for kiran. The Rust line ended at 1.1.0
 (2026-12-01) and gets no further releases.
 
 **The release lines.** A 2.0.x patch changes no API and no output. A minor (2.1, 2.2, …) may add API, and 2.1 alone
@@ -40,7 +41,8 @@ The plan below takes 2.0.1's external review (2026-12-03, `port-parity.md` §10)
   memory, cognition and psychometrics calls since 2.0.2.
 - **Upstream requests** for 2.1's remaining waves. Neither is in cyrius 6.7.24's ganita 1.5.1 (each a ganita release and
   a toolchain that carries it, then a `cr_verify.py` sweep):
-  - `log2p1`, correctly rounded (IEEE 754-2019 recommended, C23; CORE-MATH has it);
+  - `log2p1`, correctly rounded (IEEE 754-2019 recommended, C23; CORE-MATH has it): no longer needed since 2.1.1, but
+    one rounding fewer than the series;
   - `erf` and `erfc` returning a double-double, for the probit's Newton step.
 - **The oracle.** `scripts/golden/mpfr_ref.py` has MPFR's `expm1` since 2.1.0. Add its `erf`, `erfc` and `log2p1` (MPFR
   4.2.2 has all three) with the waves that need them.
@@ -68,8 +70,8 @@ through both models. Wave b shipped in 2.1.0. Validated constructors for the pub
 **Wave a: needs only `_bdh_two_prod`, a TwoSum beside it and the correctly rounded primitives:**
 - **One helper, exp of a double-double argument**, exp(hi)·(1 − lo), with the quotient kept with its exact remainder
   (r = t − q·S; Boldo & Daumas 2002):
-  - Ebbinghaus, `exp(−t / S)` and its `_full` form: up to 502 ulp now, 0.99 ulp with the helper (measured, t / S in
-    [0, 700]);
+  - Ebbinghaus, `exp(−t / S)`: shipped in 2.1.1, from up to 502 ulp to at most 0.75, by 2^-k · (1 + expm1) in
+    `_bdh_exp_neg_quotient`, which the others below can take;
   - `resource_depletion` (rate · stress · duration as TwoProducts), `retrieval_probability`, `retrieval_latency`.
     **bhava 3.0 calls `retrieval_probability`** (noise 0.4): its 63 `bhava: retrieval_probability` rows move. Ship it
     opt-in or announce it to bhava first (the consumer rule above);
@@ -105,9 +107,9 @@ correctly rounded `expm1`: both functions within 1.8 ulp over a study's range, a
 (`port-parity.md` §12). Left for a later patch of the line: `burnout_risk`'s product `i · d`, which can leave the normal
 range before its division by r.
 
-**Wave c: needs `log2p1`:** Fitts' law as log2p1((2D − W) / W) for W/2 ≤ 2D ≤ 2W, and the Shannon form as
-log2p1(D / W), which also ends its 0 for D / W < 2⁻⁵³ (up to 968 ulp now). log1p(x) / ln 2 instead costs about one
-more ulp.
+**Wave c:** Fitts' law and Hick's shipped in 2.1.1, within 0.6 ulp, on `_bdh_log2_quotient`, an atanh series in two
+f64s that needs no `log2p1`. The Shannon form is left, with its 0 for D / W < 2⁻⁵³ (up to 8.7·10¹⁵ ulp now): log2(1 + D / W)
+is the same series at s = D / (D + 2W).
 
 **Wave d: needs `erf` / `erfc` returning a double-double:** the probit, AS241 then one Newton step whose residual
 Φ(x₀) − p is computed beyond binary64 (erf in |q| ≤ 0.425, erfc in the tails): ≤ 0.50 ulp everywhere (measured on

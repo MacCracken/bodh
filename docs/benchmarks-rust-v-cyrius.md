@@ -265,3 +265,17 @@ row, a median of 0.69 times 2.0.2's time, measured on a machine too loaded for t
   | reading a four-field struct | 9,549 | 4,692 | 0.49 |
   | `bdh_err_from_json` | 3,092 | 1,161 | 0.38 |
   | a work-table claim and release | 44 | 30 | 0.68 |
+- **2.1.1** (2026-12-31): Fitts', Hick's and Ebbinghaus' laws keep what their quotient's rounding drops (ADR 0005). The
+  benches of 2.1.0's sources and 2.1.1's, both on cyrius 6.7.24, in alternation, six rounds, each figure the fastest
+  round's mean, at a load average of 18 to 23 on 16 threads. The rows with other arguments are new: 1.1.0's own bench
+  the exact cases, a whole logarithm and a quotient without a remainder.
+
+  | | 2.1.0 (ns) | 2.1.1 (ns) | 2.1.1 ÷ 2.1.0 |
+  |---|---|---|---|
+  | `learning/ebbinghaus_forgetting`, (1, 2) | 74 | 108 | 1.46 |
+  | `learning/ebbinghaus_forgetting(10, 3)` | 72 | 149 | 2.07 |
+  | `psychophysics/fitts_law`, (256, 4) | 45 | 40 | 0.89 |
+  | `psychophysics/fitts_law(256, 5)` | 149 | 144 | 0.97 |
+  | `psychophysics/hicks_law`, (8, 1) | 41 | 43 | 1.05 |
+  | `psychophysics/hicks_law(7, 0.155)` | 142 | 174 | 1.23 |
+
